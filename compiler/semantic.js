@@ -1072,6 +1072,8 @@ const annotate = (node, parent = null, key = null) => {
 
   for (const x in node) {
     if (x[0] === '_' || x === 'label') continue;
+    // the name of a method is no reference to a binding of that name
+    if (x === 'key' && node.type === 'MethodDefinition' && !node.computed) continue;
     const value = node[x];
     if (value != null && typeof value === 'object') {
       if (Array.isArray(value)) {
