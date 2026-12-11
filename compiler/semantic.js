@@ -589,7 +589,7 @@ const analyze = (node, strict = false) => {
       for (const x of node.properties) {
         if (!x.method && x.kind !== 'get' && x.kind !== 'set') continue;
         x.value._homeOwner = node;
-        node._home ?? declHome(node);
+        if (node._home == null) declHome(node);
       }
       break;
 
