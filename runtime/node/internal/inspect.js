@@ -481,7 +481,7 @@ export function inspect(value, opts) {
 let currentDefaults = { ...defaultOptions };
 Object.defineProperty(inspect, 'defaultOptions', {
   get: () => currentDefaults,
-  set: options => Object.assign(currentDefaults, options)
+  set: options => { Object.assign(currentDefaults, options); }
 });
 inspect.custom = customInspect;
 inspect.colors = colors;
