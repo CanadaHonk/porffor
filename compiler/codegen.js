@@ -6034,6 +6034,7 @@ const generateTaggedTemplate = (scope, decl) => {
     const strings = quasis.map(x => x.value.raw);
     if (!expressions.length && (scope.topLevel || isRawCDefinitionBlock(strings[0]))) {
       rawHead.push(strings[0]);
+      rawHeadUnits.push(unitOf(scope));
       return valUndefined();
     }
 
@@ -6954,7 +6955,7 @@ const inferDirectCallParamTypes = root => {
   }
 };
 
-let globals, funcs, funcsByIndex, funcIndex, funcNameCollisions, currentFuncIndex, depth, data, dataUnits, dataKeys, dataCache, modular, rawHead, linkLibs, builtinGlobalInits, includedBuiltinGlobalInits, usedTypes, globalInfer, builtinFuncs, builtinVars, builtinPrototypeFuncs, builtinStaticFuncs, builtinPrototypeGetters, builtinPrototypeObjectGetters, topLevelFunc;
+let rawHeadUnits, globals, funcs, funcsByIndex, funcIndex, funcNameCollisions, currentFuncIndex, depth, data, dataUnits, dataKeys, dataCache, modular, rawHead, linkLibs, builtinGlobalInits, includedBuiltinGlobalInits, usedTypes, globalInfer, builtinFuncs, builtinVars, builtinPrototypeFuncs, builtinStaticFuncs, builtinPrototypeGetters, builtinPrototypeObjectGetters, topLevelFunc;
 
 export default (program, opts = {}) => {
   const entryName = opts.entryName ?? '#main';
@@ -6969,6 +6970,7 @@ export default (program, opts = {}) => {
   dataCache = new Map();
   modular = !!program._units;
   rawHead = [];
+  rawHeadUnits = [];
   linkLibs = new Set();
   builtinGlobalInits = [];
   includedBuiltinGlobalInits = new Set();
@@ -7187,7 +7189,7 @@ export default (program, opts = {}) => {
     linkLibs: [ ...linkLibs ],
     globals: renderGlobals,
     entry: entryName,
-    prefs: rawHead.length ? { ...Prefs, rawHead: [ Prefs.rawHead, ...rawHead ].filter(Boolean).join('\n') } : Prefs,
+    prefs: rawHead.length ? { ...Prefs, rawHead: [ Prefs.rawHead, ...rawHead ].filter(Boolean).join('\n'), rawHeadBlocks: [ ...(Prefs.rawHead ? [ Prefs.rawHead ] : []), ...rawHead ], rawHeadUnits: [ ...(Prefs.rawHead ? [ null ] : []), ...rawHeadUnits ] } : Prefs,
     usedTypes,
     bigints: mayHaveBigInt
   };

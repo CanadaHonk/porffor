@@ -13,6 +13,9 @@ import { encodeClone, decodeClone, uncloneable } from './v8.js';
 import { errWorkerUnserializableError } from './internal/errors.js';
 import * as uv from './internal/uv.js';
 
+// recv() for the ipc pipe below
+Porffor.c`#include <sys/socket.h>`;
+
 export const SHARE_ENV = Symbol.for('nodejs.worker_threads.SHARE_ENV');
 
 export const markAsUncloneable = object => {

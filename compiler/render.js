@@ -2035,6 +2035,41 @@ ${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr) 
   // raw c may call the link prototypes
   const rawHead = prefs.rawHead ? prefs.rawHead + '\n' : '';
 
+  // split builds: raw c including big library headers gets its own header, only for units using it
+  const LIBS = [
+    [ /#\s*include\s*<openssl\//, /\b(?:EVP|SSL|BIO|X509|ERR|RAND|PEM|OSSL|OPENSSL|EC|BN|RSA|HMAC|CRYPTO|ASN1|DH|DSA|OBJ|PKCS\d*|ENGINE|TLS|DTLS)_|\bSSL\b|\bBIO\b|\bX509\b|\bEVP\b/ ],
+    [ /#\s*include\s*<uv\.h>/, /\buv_|\bUV_/ ],
+    [ /#\s*include\s*<(?:zlib\.h|brotli\/|zstd)/, /\bz_stream|\b(?:deflate|inflate|crc32|adler32)\w*\s*\(|\bZ_[A-Z]|\bBrotli|\bBROTLI_|\bZSTD_/ ],
+    [ /#\s*include\s*<ada_c\.h>/, /\bada_/ ]
+  ];
+  let feats = null;
+  if (split && prefs.rawHeadBlocks?.length > 1) {
+    const all = prefs.rawHeadBlocks.map((b, i) => {
+      const rt = splitRuntime(b + '\n');
+      const lib = LIBS.find(([ inc ]) => inc.test(b));
+      return { i, b, unit: prefs.rawHeadUnits?.[i] ?? null, ...rt, names: declaredNames(rt.header), heavy: !!lib, api: lib?.[1] ?? null, name: `porf_h${i}.h` };
+    });
+    const refs = (text, f) => {
+      for (const n of f.names) if (text.includes(n) && new RegExp(`\\b${n}\\b`).test(text)) return true;
+      return false;
+    };
+    // so do blocks using one of those
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const f of all) if (!f.heavy && all.some(d => d.heavy && d.i < f.i && refs(f.b, d))) { f.heavy = true; changed = true; }
+    }
+    if (all.some(f => f.heavy)) feats = all;
+    if (feats) for (const f of feats) f.deps = f.heavy ? feats.filter(d => d.heavy && d.i < f.i && (refs(f.b, d) || (d.api && d.api.test(f.b)))) : [];
+    if (feats) feats.uses = (text, u, f) => f.unit === u || refs(text, f) || (f.api && f.api.test(text));
+  }
+  const featIncludes = (text, u) => {
+    if (!feats) return '';
+    const need = new Set();
+    const add = f => { if (need.has(f)) return; for (const d of f.deps) add(d); need.add(f); };
+    for (const f of feats) if (f.heavy && feats.uses(text, u, f)) add(f);
+    return feats.filter(f => need.has(f)).map(f => `#include "${f.name}"\n`).join('');
+  };
+
   const unitText = (u, parts) => {
     const text = [];
     if (split) {
@@ -2050,7 +2085,10 @@ ${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr) 
       text.push('\n');
       if (u === 'main') text.push(link.join(''));
     }
-    return text.concat(parts.chunks, parts.out).join('');
+    const out = text.concat(parts.chunks, parts.out).join('');
+    if (!feats) return out;
+    const at = out.indexOf('#include "porf.h"\n') + '#include "porf.h"\n'.length;
+    return out.slice(0, at) + featIncludes(out, u) + out.slice(at);
   };
 
   if (!split) {
@@ -2059,7 +2097,7 @@ ${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr) 
     return text.join('');
   }
 
-  const rt = splitRuntime(prelude.join('') + rawHead);
+  const rt = splitRuntime(prelude.join('') + (feats ? feats.filter(f => !f.heavy).map(f => f.b + '\n').join('') : rawHead));
   const header = rt.header +
     `extern const u8 porf_fnflags[];\n${usesSyncAsync ? 'extern const u8 porf_fnneeds_coro[];\n' : ''}extern const u16 porf_fnlen[];\nextern const u32 porf_fnname[];\n` +
     linkProtos.join('');
@@ -2070,10 +2108,57 @@ ${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr) 
   };
   const files = [
     { name: 'porf.h', c: header },
-    { name: 'porf_runtime.c', c: '#include "porf.h"\n' + runtimeRefs.map(proto).join('') + rt.impl }
+    { name: 'porf_runtime.c', c: '#include "porf.h"\n' + (feats ? feats.filter(f => f.heavy).map(f => `#include "${f.name}"\n`).join('') : '') + runtimeRefs.map(proto).join('') + rt.impl + (feats ? feats.filter(f => f.heavy).map(f => f.impl).join('') : '') }
   ];
+  if (feats) for (const f of feats) if (f.heavy) {
+    const deps = f.deps.map(d => `#include "${d.name}"\n`).join('');
+    files.push({ name: f.name, c: `#ifndef PORF_H${f.i}\n#define PORF_H${f.i}\n${deps}${f.header}\n#endif\n` });
+  }
   for (const u of unitOrder) if (unitParts[u]) files.push({ name: unitName(u), c: unitText(u, unitParts[u]) });
   return { files };
+};
+
+// names a header declares
+const declaredNames = text => {
+  const names = new Set();
+  const add = n => { if (n && !/^(?:void|int|char|short|long|float|double|unsigned|signed|const|static|inline|extern|struct|union|enum|typedef|return|if|else|sizeof|u8|u16|u32|u64|i32|i64|f32|f64|jsval|jsbits|size_t)$/.test(n)) names.add(n); };
+  for (const m of text.matchAll(/^\s*#\s*define\s+([A-Za-z_]\w*)/gm)) add(m[1]);
+  for (const m of text.matchAll(/\b(?:struct|union|enum)\s+([A-Za-z_]\w*)/g)) add(m[1]);
+  for (const m of text.matchAll(/\benum\s*\w*\s*\{([^}]*)\}/g)) for (const item of m[1].split(',')) add(item.trim().match(/^[A-Za-z_]\w*/)?.[0]);
+  // top-level items, without preprocessor lines and comments
+  const src = text.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\/\/[^\n]*/g, ' ').replace(/^\s*#[^\n]*(?:\\\n[^\n]*)*/gm, ' ');
+  let depth = 0, start = 0;
+  const items = [];
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '"' || c === "'") { for (i++; i < src.length && src[i] !== c; i++) if (src[i] === '\\') i++; continue; }
+    if (c === '{' || c === '(' || c === '[') depth++;
+    else if (c === '}' || c === ')' || c === ']') {
+      depth--;
+      // a function body ends an item, others run to their ;
+      if (c === '}' && depth === 0) {
+        const item = src.slice(start, i + 1), brace = item.indexOf('{');
+        if (brace !== -1 && item.slice(0, brace).includes('(') && !item.slice(0, brace).includes('=')) { items.push(item); start = i + 1; }
+      }
+    } else if (c === ';' && depth === 0) { items.push(src.slice(start, i + 1)); start = i + 1; }
+  }
+  for (let it of items) {
+    it = it.trim();
+    if (!it) continue;
+    if (it.startsWith('typedef')) {
+      const fp = it.match(/\(\s*\*\s*([A-Za-z_]\w*)\s*\)/);
+      if (fp) add(fp[1]);
+      else add(it.replace(/\{[\s\S]*\}/, ' ').match(/([A-Za-z_]\w*)\s*(?:\[[^\]]*\])*\s*;\s*$/)?.[1]);
+      continue;
+    }
+    const head = it.replace(/\{[\s\S]*$/, '').replace(/=[\s\S]*$/, '');
+    const fp = head.match(/\(\s*\*\s*([A-Za-z_]\w*)\s*\)\s*\(/);
+    if (fp) { add(fp[1]); continue; }
+    const fn = head.match(/([A-Za-z_]\w*)\s*\(/);
+    if (fn) { add(fn[1]); continue; }
+    for (const part of head.replace(/;\s*$/, '').split(',')) add(part.match(/([A-Za-z_]\w*)\s*(?:\[[^\]]*\])*\s*$/)?.[1]);
+  }
+  return [ ...names ];
 };
 
 // split runtime C into header declarations and implementation
