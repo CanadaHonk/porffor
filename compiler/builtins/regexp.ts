@@ -349,7 +349,6 @@ export const __Porffor_regex_rangesFromProp = (propIdx: i32): i32 => {
 
   const p1Start: i32 = __Porffor_regex_rangesTop;
   const p1Count: i32 = __Porffor_regex_rangesIntersect(baseStart, baseCount, xorCompStart, xorCompCount);
-  const p2Start: i32 = __Porffor_regex_rangesTop;
   const p2Count: i32 = __Porffor_regex_rangesIntersect(xorStart, nR, baseCompStart, baseCompCount);
 
   // compact both halves down to xorStart and normalize

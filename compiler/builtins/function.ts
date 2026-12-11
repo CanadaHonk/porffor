@@ -2,11 +2,11 @@
 import type {} from './porffor.d.ts';
 
 // `eval` is invalid syntax so work around
-export const _eval = (source: string) => {
+export const _eval = () => {
   throw new SyntaxError('Dynamic code evaluation is not supported');
 };
 
-export const Function = function (source: string) {
+export const Function = function () {
   throw new SyntaxError('Dynamic code evaluation is not supported');
 };
 

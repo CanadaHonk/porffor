@@ -1,5 +1,4 @@
 // node's ipc channel over a libuv ipc pipe: newline-delimited json messages
-import process from '../process.js';
 import { Buffer } from '../buffer.js';
 import { nextTick } from './loop.js';
 import { errIpcChannelClosed } from './errors.js';

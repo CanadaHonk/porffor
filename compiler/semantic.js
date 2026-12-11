@@ -284,11 +284,11 @@ const isBlockFunction = node => {
 const blockFunctionConflict = node => isBlockFunction(node) && lexicalConflict(node.id.name, scopes.lastFuncs.at(-1), scopes.length - 1);
 
 export const unknownValue = Symbol('Porffor.unknownValue');
-export const knownValue = (scope, node) => {
+export const knownValue = node => {
   if (!node) return undefined;
 
   if (node.type === 'Literal' && node.value !== undefined) return node.value;
-  if (node._resolvedVariable?.kind === 'const' && !node._tdz && node._resolvedVariable.node._declarator?.init) return knownValue(scope, node._resolvedVariable.node._declarator.init);
+  if (node._resolvedVariable?.kind === 'const' && !node._tdz && node._resolvedVariable.node._declarator?.init) return knownValue(node._resolvedVariable.node._declarator.init);
 
   if (node.type === 'TemplateLiteral') {
     let out = '';
@@ -297,7 +297,7 @@ export const knownValue = (scope, node) => {
       out += node.quasis[i].value.cooked;
 
       if (i < node.expressions.length) {
-        const value = knownValue(scope, node.expressions[i]);
+        const value = knownValue(node.expressions[i]);
         if (value === unknownValue) return unknownValue;
 
         out += String(value);
@@ -308,10 +308,10 @@ export const knownValue = (scope, node) => {
   }
 
   if (node.type === 'BinaryExpression') {
-    const left = knownValue(scope, node.left);
+    const left = knownValue(node.left);
     if (left === unknownValue) return unknownValue;
 
-    const right = knownValue(scope, node.right);
+    const right = knownValue(node.right);
     if (right === unknownValue) return unknownValue;
 
     switch (node.operator) {
@@ -328,7 +328,7 @@ export const knownValue = (scope, node) => {
 };
 
 const knownEvalSource = node => {
-  const value = knownValue(null, node);
+  const value = knownValue(node);
   return value === unknownValue ? null : String(value);
 };
 

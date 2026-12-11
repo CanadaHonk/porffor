@@ -88,8 +88,6 @@ const esc = (code, s) => `[${code}m${s}[0m`;
 const dim = s => esc(90, s);
 const bold = s => esc(1, s);
 
-// paths and labels are ascii; only our icons are double-width
-const iconW = 2;
 const catCell = c => `${ICON[c]} ${esc(FG[c], NAME[c])}`;
 const catPad = 15; // width of NAME column after icon
 

@@ -58,8 +58,6 @@ if (cluster.isPrimary) {
     if (!error) process.exit(status ?? 0);
   }
 
-  const veryStart = performance.now();
-
   const test262Path = join(__dirname, 'test262');
   let whatTests = process.argv.slice(2).find(x => x[0] !== '-') ?? '';
   if (whatTests.endsWith('/')) whatTests = whatTests.slice(0, -1);
@@ -252,7 +250,6 @@ if (cluster.isPrimary) {
   const profileStats = new Array(6).fill(0);
 
   const trackErrors = process.argv.includes('--errors');
-  const onlyTrackCompilerErrors = process.argv.includes('--compiler-errors-only');
   const logErrors = process.argv.includes('--log-errors');
   const dontWriteResults = process.argv.includes('--dont-write-results');
   const plainResults = process.argv.includes('--plain-results');
@@ -303,11 +300,10 @@ if (cluster.isPrimary) {
   const start = performance.now();
 
   const passFiles = [], failFiles = [], runtimeErrorFiles = [], nativeErrorFiles = [], compileErrorFiles = [], timeoutFiles = [];
-  let dirs = new Map(), features = new Map(), errors = new Map(), pagesUsed = new Map();
+  let dirs = new Map(), errors = new Map();
   let total = 0, passes = 0, fails = 0, compileErrors = 0, nativeErrors = 0, runtimeErrors = 0, timeouts = 0;
 
   const lastPassSet = new Set(lastResults.passes ?? []);
-  const lastFailSet = new Set(lastResults.fails ?? []);
   const lastRuntimeErrorSet = new Set(lastResults.runtimeErrors ?? []);
   const lastCompileErrorSet = new Set(lastResults.compileErrors ?? []);
   const lastNativeErrorSet = new Set(lastResults.nativeErrors ?? []);

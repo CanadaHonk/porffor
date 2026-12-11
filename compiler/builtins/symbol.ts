@@ -63,7 +63,7 @@ export const __Symbol_prototype_valueOf = function (this: Symbol) {
   return this;
 };
 
-export const __Symbol_prototype_Symbol_toPrimitive = function (this: Symbol, hint: any) {
+export const __Symbol_prototype_Symbol_toPrimitive = function (this: Symbol) {
   return this;
 };
 

@@ -48,7 +48,7 @@ Console.prototype.warn = function (...args) {
 };
 
 // devtools async stack tagging: the task just runs
-Console.prototype.createTask = function (name) {
+Console.prototype.createTask = function () {
   return { run: fn => fn() };
 };
 

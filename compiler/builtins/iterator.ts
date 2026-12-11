@@ -38,7 +38,7 @@ export const __Porffor_iterator_flattenable = (obj: any, allowStrings: boolean):
 export const __Porffor_iterator_closeThrow = (rec: any[]): void => {
   try {
     __Porffor_iterator_close(rec);
-  } catch (e) {}
+  } catch {}
 };
 
 export const __Porffor_iterator_callOrClose = (rec: any[], fn: any, value: any, counter: any): any => {

@@ -467,7 +467,7 @@ const stripSeps = str => {
 
 const readNumber = startsWithDot => {
   const start = pos;
-  let isFloat = startsWithDot, isBigInt = false, legacyOctal = false, octalLike = false;
+  let isFloat = startsWithDot, isBigInt = false, octalLike = false;
   digitsSawSep = false;
   digitsOverflow = false;
 
@@ -481,7 +481,7 @@ const readNumber = startsWithDot => {
     if (c2 >= 48 && c2 <= 57) {
       // legacy octal / non-octal decimal
       pos++;
-      let sawEight = false, val8 = 0, big = false;
+      let sawEight = false, val8 = 0;
       while (pos < inputLen) {
         const c = input.charCodeAt(pos);
         if (c >= 48 && c <= 55) {
@@ -495,7 +495,6 @@ const readNumber = startsWithDot => {
       if (input.charCodeAt(pos) === 95) raise(pos, 'Numeric separator is not allowed in legacy octal literals');
       octalLike = true;
       if (!sawEight) {
-        legacyOctal = true;
         // legacy octal cannot continue as float/exponent/bigint
         const c = input.charCodeAt(pos);
         if (c === 46 || c === 110 || c === 101 || c === 69) raise(pos, 'Invalid number');
@@ -1611,7 +1610,7 @@ const parseSubscript = (base, startPos, noCalls, maybeAsyncArrow, optionalChaine
   }
 
   if (ts) {
-    const tsResult = tsParseSubscript(base, startPos, noCalls, optional, optionalChained, noIn);
+    const tsResult = tsParseSubscript(base, startPos, noCalls, optional, optionalChained);
     if (tsResult) return tsResult;
   }
 
@@ -1766,7 +1765,7 @@ const parseExprAtom = (refDE, noIn, forNew) => {
 
     default:
       if (ts) {
-        const node = tsParseExprAtom(refDE, noIn, canBeArrow);
+        const node = tsParseExprAtom(refDE, noIn);
         if (node) return node;
       }
       unexpected();
@@ -2332,7 +2331,7 @@ const isUsingDecl = isFor => {
   return true;
 };
 
-const isAwaitUsingDecl = isFor => {
+const isAwaitUsingDecl = () => {
   if (!isContextual('await')) return false;
   const after = skipSpaceFrom(pos);
   for (let i = pos; i < after; i++) {
@@ -2374,7 +2373,7 @@ const parseStatement = (context, topLevel) => {
     if (context || wasInCaseList) raise(tokStart, 'Using declaration cannot appear in this position');
     starttype = T_VAR;
     kind = 'using';
-  } else if (isAwaitUsingDecl(false)) {
+  } else if (isAwaitUsingDecl()) {
     if (!canAwait()) raise(tokStart, 'Await using cannot appear outside of async function');
     if (topLevel && !isModule) raise(tokStart, 'Using declaration cannot appear in the top level when source type is `script`');
     if (context || wasInCaseList) raise(tokStart, 'Using declaration cannot appear in this position');
@@ -2736,7 +2735,7 @@ const parseForStatement = () => {
 
   const isLet_ = isLetDeclaration(null);
   const isUsing_ = !isLet_ && isUsingDecl(true);
-  const isAwaitUsing_ = !isLet_ && !isUsing_ && isAwaitUsingDecl(true);
+  const isAwaitUsing_ = !isLet_ && !isUsing_ && isAwaitUsingDecl();
   if (tokKind === T_VAR || tokKind === T_CONST || isLet_ || isUsing_ || isAwaitUsing_) {
     const kind = isLet_ ? 'let' : isUsing_ ? 'using' : isAwaitUsing_ ? 'await using' : tokValue;
     const varStart = tokStart;
@@ -4256,7 +4255,7 @@ const tsCanFollowTypeArgs = () => {
 };
 
 // TS in subscript position: x! and f<T> calls/instantiations
-const tsParseSubscript = (base, startPos, noCalls, optional, optionalChained, noIn) => {
+const tsParseSubscript = (base, startPos, noCalls, optional, optionalChained) => {
   if (tokKind === T_PREFIX && tokValue === '!' && !newlineBefore) {
     next();
     return { type: 'TSNonNullExpression', start: startPos, end: prevEnd, expression: base };
@@ -4346,7 +4345,7 @@ const tsParseArrowTail = (start, isAsync, noIn, typeParameters) => {
 };
 
 // expression-start '<': generic arrow or type assertion
-const tsParseExprAtom = (refDE, noIn, canBeArrow) => {
+const tsParseExprAtom = (refDE, noIn) => {
   if (tokKind !== T_LT) return null;
   const start = tokStart;
 

@@ -4,7 +4,7 @@ import {
   Bin, Un, Select, Convert, CONVERT_SIGNED, StrJoin, CONVERT_RANGE_KNOWN, CONVERT_CHECKED,
   Reinterpret, Box, JvType, JvNum, JvPtr, JvBits, JvIsNum, Eq, Add, Cmp, JvTruthy, JvFalsy, JvNullish,
   Load, Store, MemCopy, MemFill,
-  If, Loop, Break, Continue, BlockStmt, TypeSwitch, Return, Unreachable,
+  If, Loop, Break, Continue, BlockStmt, TypeSwitch, Return,
   Call, CallDynamic, Try, Throw, ThrowNew, Await, Yield,
   Alloc, GcBarrier, ArrGet, ArrSet, ArrLenSet, LenGet, LenSet, RawC, FuncIdx, FuncRec
 } from './ir.js';
@@ -2151,7 +2151,7 @@ const canReferenceCheck = (scope, v) => {
 
 const generateIRIntrinsic = (scope, op, args) => {
   const a = i => {
-    const v = knownValue(scope, args[i]);
+    const v = knownValue(args[i]);
     return v !== unknownValue && typeof v === 'number' ? Const(Number.isInteger(v) ? T.i32 : T.f64, v) : generate(scope, args[i]);
   };
   const rawPtr = v => v[N_TYPE] === T.ptr || v[N_TYPE] === T.u32 || v[N_TYPE] === T.i32 ? v : JvPtr(v);
@@ -2164,7 +2164,7 @@ const generateIRIntrinsic = (scope, op, args) => {
   if (m = /^(load|store)(Un)?(\w+)$/.exec(op)) {
     const ct = m[3] === 'Jv' ? 'jsval' : m[3].toLowerCase();
     const unaligned = m[2] != null;
-    const off = args[1] == null ? 0 : knownValue(scope, args[1]);
+    const off = args[1] == null ? 0 : knownValue(args[1]);
     if (typeof off !== 'number') throw new Error(`Porffor.IR.${op}: offset must be a compile-time constant`);
     if (m[1] === 'load') return Load(ct, rawPtr(a(0)), off, unaligned);
     const ptr = rawPtr(a(0));
@@ -2203,7 +2203,7 @@ const depdWrapperBody = (scope, node) => {
   const parts = [];
   const flatten = x => x.type === 'BinaryExpression' && x.operator === '+' ? (flatten(x.left), flatten(x.right)) : parts.push(x);
   flatten(node);
-  const values = parts.map(x => knownValue(scope, x));
+  const values = parts.map(x => knownValue(x));
   const hole = values.indexOf(unknownValue);
   if (hole === -1 || parts[hole].type !== 'Identifier' || values.some((x, i) => i !== hole && typeof x !== 'string')) return unknownValue;
   const before = values.slice(0, hole).join(''), after = values.slice(hole + 1).join('');
@@ -2270,7 +2270,7 @@ const generateCall = (scope, decl) => {
 
   // new Function with compile-time-known strings compiles right here
   if (!decl._funcIdx && name === 'Function') {
-    const knowns = decl.arguments.map(x => knownValue(scope, x));
+    const knowns = decl.arguments.map(x => knownValue(x));
     if (knowns.at(-1) === unknownValue) knowns[knowns.length - 1] = depdWrapperBody(scope, decl.arguments.at(-1));
     if (knowns.every(x => x !== unknownValue)) {
       const code = knowns.length ? String(knowns[knowns.length - 1]) : '';
@@ -3368,7 +3368,7 @@ const propertyNameForError = decl => {
   const prop = getProperty(decl, true);
   if (prop.type === 'Literal' && prop.value !== undefined) return String(prop.value);
 
-  const value = knownValue(null, prop);
+  const value = knownValue(prop);
   if (value !== unknownValue && value !== undefined) return String(value);
 };
 
@@ -3624,7 +3624,7 @@ const generateAssign = (scope, decl, valueUnused = false) => {
     const globalThisName = op === '=' && globalThisBindingName(scope, decl.left);
     const objectType = getNodeType(scope, object);
     const objectKnown = knownType(scope, objectType);
-    const objectKnownValue = knownValue(scope, object);
+    const objectKnownValue = knownValue(object);
 
     // opt: do not mark prototype funcs as referenced to optimize this in them
     if (object?.property?.name === 'prototype' && isFuncType(decl.right.type)) decl.right._doNotMarkFuncRef = true;
@@ -4115,7 +4115,7 @@ const getComptimeFlag = (scope, node) => {
   const { quasis, expressions } = node.quasi;
   let out = quasis[0].value.raw;
   for (let i = 0; i < expressions.length; i++) {
-    const value = knownValue(scope, expressions[i]);
+    const value = knownValue(expressions[i]);
     if (value === unknownValue) return null;
     out += value + quasis[i + 1].value.raw;
   }
@@ -5323,7 +5323,7 @@ const generateMember = (scope, decl, objValue = null) => {
   if (demanded && mayBeIterator(known)) iteratorDemands.add(demanded);
   const propertyType = getNodeType(scope, property);
   const propertyKnown = knownType(scope, propertyType);
-  const objectKnownValue = knownValue(scope, object);
+  const objectKnownValue = knownValue(object);
 
   const obj = reuse(scope, objectValue);
 

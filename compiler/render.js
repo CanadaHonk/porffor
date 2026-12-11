@@ -4,7 +4,7 @@ import {
   FN_ASYNC, FN_GENERATOR, FN_ASYNC_GENERATOR,
   CONVERT_RANGE_KNOWN, CONVERT_SIGNED, CONVERT_CHECKED
 } from './ir.js';
-import { TYPES, TYPE_NAMES, ITERATOR_TYPES } from './types.js';
+import { TYPES, ITERATOR_TYPES } from './types.js';
 import { ieee754_binary64 } from './encoding.js';
 
 // C type per IR value type
@@ -570,7 +570,6 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
           return [op === '==' ? eq : `!${eq}`, op === '==' ? P_POSTFIX : P_UNARY];
         }
         const prec = BIN_PREC[op];
-        const ct = CT[node[N_B][N_TYPE]] ?? CT[node[N_TYPE]];
         let l = rx(node[N_B], prec);
         let r = rx(node[N_C], prec + 1);
         if (op === '<<' || op === '>>') {

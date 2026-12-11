@@ -1638,7 +1638,7 @@ export const __Date_prototype_toISOString = function (this: any) {
 
 // 21.4.4.37 Date.prototype.toJSON (key)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.tojson
-export const __Date_prototype_toJSON = function (this: any, key: any) {
+export const __Date_prototype_toJSON = function (this: any) {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1729,7 +1729,7 @@ export const __ecma262_DateString = (tv: number): bytestring => {
 
 // 21.4.4.41.3 TimeZoneString (tv)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-timezonestring
-export const __ecma262_TimeZoneString = (tv: number) => {
+export const __ecma262_TimeZoneString = () => {
   // todo: time zone support
   return '+0000 (UTC)';
 };
@@ -1751,7 +1751,7 @@ export const __ecma262_ToDateString = (tv: number) => {
 
   __Porffor_bytestring_appendStr(out, __ecma262_TimeString(t));
 
-  __Porffor_bytestring_appendStr(out, __ecma262_TimeZoneString(tv));
+  __Porffor_bytestring_appendStr(out, __ecma262_TimeZoneString());
   return out;
 };
 
@@ -1785,7 +1785,7 @@ export const __Date_prototype_toTimeString = function (this: any) {
   const out: bytestring = Porffor.malloc(64);
   Porffor.IR.storeI32(out, 0, 0);
   __Porffor_bytestring_appendStr(out, __ecma262_TimeString(t));
-  __Porffor_bytestring_appendStr(out, __ecma262_TimeZoneString(tv));
+  __Porffor_bytestring_appendStr(out, __ecma262_TimeZoneString());
   return out;
 };
 

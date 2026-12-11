@@ -59,7 +59,6 @@ export const __Porffor_object_ownKeys = (_obj: any, kind: i32): any[] => {
   const denseLen: i32 = indicesLen;
 
   const obj: any = __Porffor_object_underlying(_obj);
-  let stringsStart: i32 = 0;
   if (Porffor.type(obj) == Porffor.TYPES.object) {
     const size: i32 = Porffor.IR.loadU16(obj, 0);
 
