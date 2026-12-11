@@ -579,9 +579,12 @@ export const __ecma262_ParseRFC7231OrToString = (string: bytestring): number => 
   let h: number = 0;
   let min: number = 0;
   let s: number = 0;
+  // GMT+hhmm offset
   let tz: number = 0;
+  let tzSign: number = 1;
 
   let n: number = 0;
+  let digits: boolean = false;
   let nInd: number = 0;
 
   const len: i32 = string.length;
@@ -592,14 +595,12 @@ export const __ecma262_ParseRFC7231OrToString = (string: bytestring): number => 
     if (Porffor.fastAnd(chr >= 48, chr <= 57)) { // 0-9
       n *= 10;
       n += chr - 48;
+      digits = true;
       continue;
     }
 
-    if (chr == 45) { // -
-      if (nInd == 4) n = -n;
-    }
-
-    if (n > 0) {
+    // a field ends at any non-digit, zero fields (00:44) included
+    if (digits) {
       if (nInd == 0) y = n;
         else if (nInd == 1) h = n;
         else if (nInd == 2) min = n;
@@ -607,13 +608,17 @@ export const __ecma262_ParseRFC7231OrToString = (string: bytestring): number => 
         else if (nInd == 4) tz = n;
 
       n = 0;
+      digits = false;
       nInd++;
     }
+
+    if (Porffor.fastAnd(chr == 45, nInd == 4)) tzSign = -1; // -
   }
 
+  const offset: number = tzSign * (Math.trunc(tz / 100) * 60 + tz % 100);
   return __ecma262_TimeClip(__ecma262_MakeDate(
     __ecma262_MakeDay(y, m, dt),
-    __ecma262_MakeTime(h, min, s, 0)
+    __ecma262_MakeTime(h, min - offset, s, 0)
   ));
 };
 
