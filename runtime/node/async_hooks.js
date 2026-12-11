@@ -114,4 +114,7 @@ export class AsyncResource {
 export const executionAsyncId = () => 1;
 export const triggerAsyncId = () => 0;
 
-export default { AsyncLocalStorage, AsyncResource, createHook, executionAsyncId, triggerAsyncId };
+const topLevelResource = {};
+export const executionAsyncResource = () => topLevelResource;
+
+export default { AsyncLocalStorage, AsyncResource, createHook, executionAsyncId, executionAsyncResource, triggerAsyncId };

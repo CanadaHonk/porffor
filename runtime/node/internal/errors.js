@@ -134,6 +134,7 @@ export const errInvalidFileUrlPath = (reason, input) => Object.assign(make(TypeE
 export const errInvalidTuple = (name, tuple) => make(TypeError, 'ERR_INVALID_TUPLE', `${name} must be an iterable ${tuple} tuple`);
 export const errEncodingNotSupported = encoding => make(RangeError, 'ERR_ENCODING_NOT_SUPPORTED', `The "${encoding}" encoding is not supported`);
 export const errEncodingInvalidEncodedData = encoding => codedError(TypeError, 'ERR_ENCODING_INVALID_ENCODED_DATA', `The encoded data was not valid for encoding ${encoding}`);
+export const errFalsyValueRejection = reason => Object.assign(make(Error, 'ERR_FALSY_VALUE_REJECTION', 'Promise was rejected with falsy value'), { reason });
 export const errZlibInitializationFailed = (message = 'Initialization failed') => make(Error, 'ERR_ZLIB_INITIALIZATION_FAILED', message);
 
 export const abortError = (cause, message = 'The operation was aborted') => {

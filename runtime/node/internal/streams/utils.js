@@ -1,4 +1,5 @@
 import { errInvalidArgValue } from '../errors.js';
+import { validateInteger } from '../validators.js';
 
 // shared with readable-stream and web streams
 const kIsDestroyed = Symbol.for('nodejs.stream.destroyed');
@@ -6,7 +7,15 @@ const kIsErrored = Symbol.for('nodejs.stream.errored');
 const kIsReadable = Symbol.for('nodejs.stream.readable');
 const kIsDisturbed = Symbol.for('nodejs.stream.disturbed');
 
-export const getDefaultHighWaterMark = objectMode => objectMode ? 16 : 64 * 1024;
+let defaultHighWaterMark = 64 * 1024, defaultObjectHighWaterMark = 16;
+
+export const getDefaultHighWaterMark = objectMode => objectMode ? defaultObjectHighWaterMark : defaultHighWaterMark;
+
+export const setDefaultHighWaterMark = (objectMode, value) => {
+  validateInteger(value, 'value', 0);
+  if (objectMode) defaultObjectHighWaterMark = value;
+    else defaultHighWaterMark = value;
+};
 
 export const getHighWaterMark = (options, objectMode, duplexKey) => {
   const hwm = options?.highWaterMark ?? (duplexKey ? options?.[duplexKey] : null);

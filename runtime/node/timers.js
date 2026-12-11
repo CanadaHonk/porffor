@@ -33,4 +33,6 @@ const promisify = Symbol.for('nodejs.util.promisify.custom');
 setTimeout[promisify] = promises.setTimeout;
 setImmediate[promisify] = promises.setImmediate;
 
-export default { setTimeout, clearTimeout, setImmediate, clearImmediate, setInterval, clearInterval };
+export { promises };
+
+export default { setTimeout, clearTimeout, setImmediate, clearImmediate, setInterval, clearInterval, promises };

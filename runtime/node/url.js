@@ -1,10 +1,10 @@
 import process from './process.js';
 import { resolve as resolvePath } from './path.js';
-import querystring from './querystring.js';
+import querystring, { unescapeBuffer } from './querystring.js';
 import { encodeUtf8 } from './internal/bytes.js';
 import { errInvalidArgType, errInvalidArgValue, errInvalidTuple, errInvalidUrl } from './internal/errors.js';
-import { validateString } from './internal/validators.js';
-import { isURL, fileURLObjectToPath } from './internal/file-url.js';
+import { validateObject, validateString } from './internal/validators.js';
+import { isURL, fileURLObjectPathname, fileURLObjectToPath } from './internal/file-url.js';
 import './c-helpers.js';
 
 // whatwg urls are ada's: a url keeps ada's normalised href and where its components start in it
@@ -490,11 +490,16 @@ Object.defineProperties(URL.prototype, {
 export const domainToASCII = domain => adaIdna(`${domain}`, 0);
 export const domainToUnicode = domain => adaIdna(`${domain}`, 1);
 
-export const fileURLToPath = path => {
-  if (typeof path === 'string') path = new URL(path);
-    else if (!isURL(path)) throw errInvalidArgType('path', [ 'string', 'URL' ], path);
-  return fileURLObjectToPath(path);
+const toFileURL = path => {
+  if (typeof path === 'string') return new URL(path);
+  if (!isURL(path)) throw errInvalidArgType('path', [ 'string', 'URL' ], path);
+  return path;
 };
+
+export const fileURLToPath = path => fileURLObjectToPath(toFileURL(path));
+
+// percent-decoded bytes, not utf-8
+export const fileURLToPathBuffer = path => unescapeBuffer(fileURLObjectPathname(toFileURL(path)));
 
 // file paths percent-encode everything but these
 const filePathSafe = new Int8Array(128);
@@ -507,6 +512,24 @@ export const pathToFileURL = filepath => {
   let path = '';
   for (const byte of encodeUtf8(resolved.toWellFormed())) path += filePathSafe[byte] === 1 ? String.fromCharCode(byte) : `%${byte < 16 ? '0' : ''}${byte.toString(16).toUpperCase()}`;
   return new URL(`file://${path}`);
+};
+
+export const urlToHttpOptions = url => {
+  validateObject(url, 'url');
+  const options = {
+    __proto__: null,
+    ...url,
+    protocol: url.protocol,
+    hostname: url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname,
+    hash: url.hash,
+    search: url.search,
+    pathname: url.pathname,
+    path: `${url.pathname || ''}${url.search || ''}`,
+    href: url.href
+  };
+  if (url.port !== '') options.port = Number(url.port);
+  if (url.username || url.password) options.auth = `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`;
+  return options;
 };
 
 const hostlessProtocol = new Set([ 'javascript', 'javascript:' ]);
@@ -981,4 +1004,6 @@ Url.prototype.parseHost = function parseHost() {
   if (host) this.hostname = host;
 };
 
-export default { Url, parse, resolve, format, URL, URLSearchParams, domainToASCII, domainToUnicode, pathToFileURL, fileURLToPath };
+export default {
+  Url, parse, resolve, format, URL, URLSearchParams, domainToASCII, domainToUnicode, pathToFileURL, fileURLToPath, fileURLToPathBuffer, urlToHttpOptions
+};

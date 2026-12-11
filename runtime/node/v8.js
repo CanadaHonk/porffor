@@ -2,6 +2,7 @@ import process from './process.js';
 import { Buffer } from './buffer.js';
 import { DOMException } from './internal/domexception.js';
 import { errNotBuildingSnapshot } from './internal/errors.js';
+import { validateString } from './internal/validators.js';
 
 // porffor has one heap, measured by the process' resident size
 const heapSizeLimit = 4 * 1024 ** 3;
@@ -112,6 +113,10 @@ export const decodeClone = (x, refs = [], ports = [], buffers = false) => {
 export const serialize = value => Buffer.from(JSON.stringify(encodeClone(value)));
 export const deserialize = buffer => decodeClone(JSON.parse(Buffer.from(buffer.buffer, buffer.byteOffset, buffer.byteLength).toString()), [], [], true);
 
+export const cachedDataVersionTag = () => 0;
+
+export const setFlagsFromString = flags => validateString(flags, 'flags');
+
 const notBuilding = () => {
   throw errNotBuildingSnapshot();
 };
@@ -123,4 +128,4 @@ export const startupSnapshot = {
   setDeserializeMainFunction: notBuilding
 };
 
-export default { getHeapStatistics, serialize, deserialize, startupSnapshot };
+export default { cachedDataVersionTag, getHeapStatistics, serialize, deserialize, setFlagsFromString, startupSnapshot };

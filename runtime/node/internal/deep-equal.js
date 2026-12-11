@@ -37,14 +37,17 @@ const objectEqual = (a, b, strict, memos) => {
   if (Object.prototype.toString.call(a) !== Object.prototype.toString.call(b)) return false;
 
   const indexed = Array.isArray(a) || ArrayBuffer.isView(a);
+  const partial = strict === 'partial';
   if (Array.isArray(a)) {
-    if (a.length !== b.length) return false;
+    if (a.length !== b.length && !partial) return false;
   } else if (types.isDate(a)) {
     if (a.getTime() !== b.getTime()) return false;
   } else if (types.isRegExp(a)) {
     if (a.source !== b.source || a.flags !== b.flags || a.lastIndex !== b.lastIndex) return false;
   } else if (ArrayBuffer.isView(a)) {
-    if (a[Symbol.toStringTag] !== b[Symbol.toStringTag] || a.byteLength !== b.byteLength) return false;
+    if (a[Symbol.toStringTag] !== b[Symbol.toStringTag]) return false;
+    if (partial) return partialArrayEquiv(a, b, strict, memos);
+    if (a.byteLength !== b.byteLength) return false;
     // loose float arrays compare by value: 0 equals -0, NaN equals nothing
     if (!strict && (a instanceof Float32Array || a instanceof Float64Array)) {
       for (let i = 0; i < a.length; i++) {
@@ -66,11 +69,11 @@ const objectEqual = (a, b, strict, memos) => {
   }
 
   const keys = ownKeys(b, strict, indexed);
-  if (keys.length !== ownKeys(a, strict, indexed).length) return false;
+  if (!partial && keys.length !== ownKeys(a, strict, indexed).length) return false;
   for (const key of keys) {
     if (!isEnumerable(a, key)) return false;
   }
-  const iterate = Array.isArray(a) ? arrayEquiv : types.isSet(a) ? setEquiv : types.isMap(a) ? mapEquiv : types.isNativeError(a) ? errorEquiv : null;
+  const iterate = Array.isArray(a) ? (partial ? partialArrayEquiv : arrayEquiv) : types.isSet(a) ? (partial ? partialSetEquiv : setEquiv) : types.isMap(a) ? (partial ? partialMapEquiv : mapEquiv) : types.isNativeError(a) ? errorEquiv : null;
   if (iterate === null && keys.length === 0) return true;
   if ((iterate === setEquiv || iterate === mapEquiv) && a.size !== b.size) return false;
 
@@ -93,6 +96,16 @@ const objectEqual = (a, b, strict, memos) => {
 const arrayEquiv = (a, b, strict, memos) => {
   for (let i = 0; i < a.length; i++) {
     if (Object.hasOwn(a, i) !== Object.hasOwn(b, i) || !innerDeepEqual(a[i], b[i], strict, memos)) return false;
+  }
+  return true;
+};
+
+// b as a subsequence of a
+const partialArrayEquiv = (a, b, strict, memos) => {
+  let i = 0;
+  for (const item of b) {
+    while (i < a.length && !innerDeepEqual(a[i], item, 'partial', memos)) i++;
+    if (i++ === a.length) return false;
   }
   return true;
 };
@@ -136,4 +149,9 @@ const mapEquiv = (a, b, strict, memos) => {
   return matchRest(rest, others, (x, y) => innerDeepEqual(x[0], y[0], strict, memos) && innerDeepEqual(x[1], y[1], strict, memos));
 };
 
+const partialSetEquiv = (a, b, strict, memos) => matchRest(b, [ ...a ], (expected, actual) => innerDeepEqual(actual, expected, 'partial', memos));
+
+const partialMapEquiv = (a, b, strict, memos) => matchRest(b, [ ...a ], (expected, actual) => innerDeepEqual(actual[0], expected[0], 'partial', memos) && innerDeepEqual(actual[1], expected[1], 'partial', memos));
+
+// strict is true, false or 'partial'
 export const deepEqual = (a, b, strict) => innerDeepEqual(a, b, strict);

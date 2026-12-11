@@ -5,6 +5,7 @@ import { setTimeout, clearTimeout } from './timers.js';
 import { stripVTControlCharacters } from './internal/inspect.js';
 import { abortError, errUseAfterClose } from './internal/errors.js';
 import { clearLine, clearScreenDown, cursorTo, moveCursor } from './internal/readline/callbacks.js';
+import promises from './readline/promises.js';
 
 // \r\n, \n, \r not followed by \n, line separator or paragraph separator
 const lineEnding = /\r?\n|\r(?!\n)|\u2028|\u2029/g;
@@ -709,4 +710,12 @@ export const createInterface = (input, output, completer, terminal) => new Inter
 
 export { clearLine, clearScreenDown, cursorTo, moveCursor };
 
-export default { Interface, createInterface, clearLine, clearScreenDown, cursorTo, emitKeypressEvents, moveCursor };
+export { promises };
+
+// readline/promises imports this module
+export default {
+  Interface, createInterface, clearLine, clearScreenDown, cursorTo, emitKeypressEvents, moveCursor,
+  get promises() {
+    return promises;
+  }
+};

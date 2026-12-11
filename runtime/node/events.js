@@ -1,4 +1,5 @@
 import { nextTick } from './internal/loop.js';
+import { eventTargetListeners } from './internal/event_target.js';
 import { errInvalidArgType, errOutOfRange, errUnhandledError, abortError, inspect } from './internal/errors.js';
 
 const kCapture = Symbol('kCapture');
@@ -380,6 +381,8 @@ export const on = (emitter, event, options = {}) => {
   };
 };
 
+export const getEventListeners = (emitter, name) => typeof emitter.listeners === 'function' ? emitter.listeners(name) : eventTargetListeners(emitter, name);
+
 // the dispose removes the listener before it runs
 export const addAbortListener = (signal, listener) => {
   let removed = false;
@@ -417,5 +420,7 @@ EventEmitter.on = on;
 EventEmitter.getMaxListeners = getMaxListeners;
 EventEmitter.setMaxListeners = setMaxListeners;
 EventEmitter.listenerCount = listenerCount;
+EventEmitter.getEventListeners = getEventListeners;
+EventEmitter.addAbortListener = addAbortListener;
 
 export default EventEmitter;

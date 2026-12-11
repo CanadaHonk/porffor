@@ -1,7 +1,7 @@
 import { encodeUtf8, encodeLatin1, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes } from './internal/bytes.js';
 import { errBufferOutOfBounds, errInvalidArgType, errInvalidArgValue, errOutOfRange, errStringTooLong, errUnknownEncoding } from './internal/errors.js';
-import { validateInteger, validateNumber } from './internal/validators.js';
-import { Blob } from './internal/blob.js';
+import { validateInteger, validateNumber, validateString } from './internal/validators.js';
+import { Blob, File } from './internal/blob.js';
 import { DOMException } from './internal/domexception.js';
 
 export const kMaxLength = 2 ** 53 - 1;
@@ -626,9 +626,22 @@ export const isUtf8 = input => {
   return isUtf8Bytes(bytes, bytes.length);
 };
 
-export { Blob };
+export const isAscii = input => {
+  const bytes = isAnyArrayBuffer(input) ? new Uint8Array(input) : bytesOf(input);
+  for (let i = 0; i < bytes.length; i++) {
+    if (bytes[i] > 0x7f) return false;
+  }
+  return true;
+};
 
-const buffer = { Buffer, SlowBuffer, isUtf8, kMaxLength, kStringMaxLength, btoa, atob, constants, Blob };
+export const isLatin1 = input => {
+  validateString(input, 'input');
+  return !/[^\x00-\xff]/.test(input);
+};
+
+export { Blob, File };
+
+const buffer = { Buffer, SlowBuffer, isUtf8, isAscii, isLatin1, kMaxLength, kStringMaxLength, btoa, atob, constants, Blob, File };
 Object.defineProperty(buffer, 'INSPECT_MAX_BYTES', {
   enumerable: true,
   get: () => INSPECT_MAX_BYTES,

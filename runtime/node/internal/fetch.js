@@ -103,6 +103,14 @@ export class Headers {
     if (!found) list.push(key, value);
   }
 
+  getSetCookie() {
+    const list = this._entries(), out = [];
+    for (let i = 0; i < list.length; i += 2) {
+      if (list[i] === 'set-cookie') out.push(list[i + 1]);
+    }
+    return out;
+  }
+
   // sorted by name, values combined (set-cookie kept apart)
   _combined() {
     const list = this._entries(), out = [];

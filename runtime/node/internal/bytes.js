@@ -172,6 +172,20 @@ export const errnoName = err => {
   return [ code, message ];
 };
 
+export const errnoCount = () => {
+  let out = 0;
+  Porffor.c`out = sizeof(porf_node_errors) / sizeof(porf_node_errors[0]);`;
+  return out;
+};
+
+// [ name, errno ] of the ith known error
+export const errnoAt = i => {
+  let name, value = 0;
+  Porffor.c`name = porf_node_cstr(porf_node_errors[(i32)porf_jv_val(i)].name);
+value = porf_node_errors[(i32)porf_jv_val(i)].err;`;
+  return [ name, value ];
+};
+
 // errno -> node-style system error
 export const errnoError = (err, syscall, path, dest) => {
   const [ code, message ] = errnoName(err);

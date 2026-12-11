@@ -4,6 +4,7 @@ import { codedError, errInvalidArgType, errInvalidArgValue } from './internal/er
 
 const kReadableOperator = {
   deepStrictEqual: 'Expected values to be strictly deep-equal:',
+  partialDeepStrictEqual: 'Expected values to be partially and strictly deep-equal:',
   strictEqual: 'Expected values to be strictly equal:',
   strictEqualObject: 'Expected "actual" to be reference-equal to "expected":',
   deepEqual: 'Expected values to be loosely deep-equal:',
@@ -83,7 +84,7 @@ export class AssertionError extends Error {
   constructor({ message, actual, expected, operator }) {
     if (message != null) {
       super(String(message));
-    } else if (operator === 'deepStrictEqual' || operator === 'strictEqual') {
+    } else if (operator === 'deepStrictEqual' || operator === 'strictEqual' || operator === 'partialDeepStrictEqual') {
       super(createErrDiff(actual, expected, operator));
     } else if (operator === 'notStrictEqual' || operator === 'notDeepStrictEqual') {
       const base = operator === 'notStrictEqual' && isObjectLike(actual) ? kReadableOperator.notStrictEqualObject : kReadableOperator[operator];
@@ -160,6 +161,10 @@ export function notDeepEqual(actual, expected, ...message) {
 
 export function notDeepStrictEqual(actual, expected, ...message) {
   if (isDeepEqual(actual, expected, true)) innerFail(actual, expected, 'notDeepStrictEqual', message);
+}
+
+export function partialDeepStrictEqual(actual, expected, ...message) {
+  if (!isDeepEqual(actual, expected, 'partial')) innerFail(actual, expected, 'partialDeepStrictEqual', message);
 }
 
 export function strictEqual(actual, expected, ...message) {
@@ -306,7 +311,10 @@ export function ifError(err) {
   throw new AssertionError({ actual: err, expected: null, operator: 'ifError', message: `ifError got unwanted exception: ${message}` });
 }
 
-const methods = { ok, fail, equal, notEqual, deepEqual, deepStrictEqual, notDeepEqual, notDeepStrictEqual, strictEqual, notStrictEqual, throws, doesNotThrow, rejects, doesNotReject, match, doesNotMatch, ifError, AssertionError };
+const methods = {
+  ok, fail, equal, notEqual, deepEqual, deepStrictEqual, notDeepEqual, notDeepStrictEqual, partialDeepStrictEqual, strictEqual, notStrictEqual,
+  throws, doesNotThrow, rejects, doesNotReject, match, doesNotMatch, ifError, AssertionError
+};
 
 const assert = (...args) => innerOk(args.length, ...args);
 Object.assign(assert, methods);

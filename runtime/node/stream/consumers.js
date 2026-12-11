@@ -12,6 +12,8 @@ export const arrayBuffer = async stream => (await blob(stream)).arrayBuffer();
 
 export const buffer = async stream => Buffer.from(await arrayBuffer(stream));
 
+export const bytes = async stream => new Uint8Array(await arrayBuffer(stream));
+
 export const text = async stream => {
   const decoder = new TextDecoder();
   let str = '';
@@ -21,4 +23,4 @@ export const text = async stream => {
 
 export const json = async stream => JSON.parse(await text(stream));
 
-export default { arrayBuffer, blob, buffer, json, text };
+export default { arrayBuffer, blob, buffer, bytes, json, text };

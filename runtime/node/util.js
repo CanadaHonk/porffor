@@ -3,8 +3,13 @@ import * as types from './util/types.js';
 import { deepEqual } from './internal/deep-equal.js';
 import { TextEncoder, TextDecoder } from './internal/encoding.js';
 import { inspect, format, formatWithOptions, stripVTControlCharacters } from './internal/inspect.js';
-import { errnoName } from './internal/bytes.js';
-import { errInvalidArgType, errInvalidArgValue, errOutOfRange, errParseArgsInvalidOptionValue, errParseArgsUnexpectedPositional, errParseArgsUnknownOption } from './internal/errors.js';
+import { AbortController, AbortSignal } from './internal/event_target.js';
+import { nextTick } from './internal/loop.js';
+import { errnoName, errnoCount, errnoAt, signalNames, signalNumber } from './internal/bytes.js';
+import {
+  errFalsyValueRejection, errInvalidArgType, errInvalidArgValue, errOutOfRange, errParseArgsInvalidOptionValue, errParseArgsUnexpectedPositional,
+  errParseArgsUnknownOption
+} from './internal/errors.js';
 import { validateFunction, validateOneOf } from './internal/validators.js';
 
 export { types, TextEncoder, TextDecoder, inspect, format, formatWithOptions, stripVTControlCharacters };
@@ -42,6 +47,20 @@ export function promisify(original) {
 }
 promisify.custom = kCustomPromisified;
 
+export function callbackify(original) {
+  validateFunction(original, 'original');
+  function callbackified(...args) {
+    const last = args.pop();
+    validateFunction(last, 'last argument');
+    const callback = last.bind(this);
+    original.apply(this, args).then(value => nextTick(callback, null, value), reason => nextTick(callback, reason || errFalsyValueRejection(reason)));
+  }
+  const descriptors = Object.getOwnPropertyDescriptors(original);
+  if (typeof descriptors.length.value === 'number') descriptors.length.value++;
+  if (typeof descriptors.name.value === 'string') descriptors.name.value += 'Callbackified';
+  return Object.defineProperties(callbackified, descriptors);
+}
+
 const codesWarned = new Set();
 export function deprecate(fn, msg, code) {
   let warned = false;
@@ -60,6 +79,8 @@ export function deprecate(fn, msg, code) {
   if (fn.prototype) deprecated.prototype = fn.prototype;
   return deprecated;
 }
+
+export const isArray = deprecate(Array.isArray, 'The `util.isArray` API is deprecated. Please use `Array.isArray()` instead.', 'DEP0044');
 
 let debugEnabled;
 const testDebugEnabled = section => {
@@ -87,12 +108,59 @@ export const debuglog = (set, cb) => {
   return logger;
 };
 
-export const isDeepStrictEqual = (a, b) => deepEqual(a, b, true);
+export const debug = debuglog;
 
-export const getSystemErrorName = err => {
+export const isDeepStrictEqual = (a, b) => deepEqual(a, b, true);
+export const isPartialDeepStrictEqual = (a, b) => deepEqual(a, b, 'partial');
+
+const validateErrno = err => {
   if (typeof err !== 'number') throw errInvalidArgType('err', 'number', err);
   if (err >= 0 || !Number.isSafeInteger(err)) throw errOutOfRange('err', 'a negative integer', err);
+};
+
+export const getSystemErrorName = err => {
+  validateErrno(err);
   return errnoName(-err)[0];
+};
+
+export const getSystemErrorMessage = err => {
+  validateErrno(err);
+  return errnoName(-err)[1];
+};
+
+export const getSystemErrorMap = () => {
+  const map = new Map();
+  for (let i = 0; i < errnoCount(); i++) {
+    const err = errnoAt(i)[1];
+    map.set(-err, errnoName(err));
+  }
+  return map;
+};
+
+export const toUSVString = string => `${string}`.toWellFormed();
+
+export const aborted = (signal, resource) => {
+  if (!(signal instanceof AbortSignal)) throw errInvalidArgType('signal', 'AbortSignal', signal);
+  if (resource === null || (typeof resource !== 'object' && typeof resource !== 'function')) throw errInvalidArgType('resource', 'object', resource);
+  if (signal.aborted) return Promise.resolve();
+  const { promise, resolve } = Promise.withResolvers();
+  signal.addEventListener('abort', () => resolve(), { once: true });
+  return promise;
+};
+
+export const transferableAbortSignal = signal => {
+  if (!(signal instanceof AbortSignal)) throw errInvalidArgType('signal', 'AbortSignal', signal);
+  return signal;
+};
+export const transferableAbortController = () => new AbortController();
+
+export const markPromiseAsHandled = promise => {
+  promise.then(undefined, () => {});
+};
+
+export const convertProcessSignalToExitCode = signalCode => {
+  validateOneOf(signalCode, 'signalCode', signalNames);
+  return 128 + signalNumber(signalCode);
 };
 
 const shouldColorize = stream => {
@@ -245,6 +313,7 @@ export const parseArgs = (config = {}) => {
 };
 
 export default {
-  format, formatWithOptions, inspect, inherits, promisify, deprecate, debuglog, isDeepStrictEqual, getSystemErrorName,
-  stripVTControlCharacters, styleText, parseArgs, types, TextEncoder, TextDecoder
+  format, formatWithOptions, inspect, inherits, promisify, callbackify, deprecate, debuglog, debug, isDeepStrictEqual, isPartialDeepStrictEqual,
+  getSystemErrorName, getSystemErrorMessage, getSystemErrorMap, isArray, toUSVString, aborted, transferableAbortSignal, transferableAbortController,
+  markPromiseAsHandled, convertProcessSignalToExitCode, stripVTControlCharacters, styleText, parseArgs, types, TextEncoder, TextDecoder
 };

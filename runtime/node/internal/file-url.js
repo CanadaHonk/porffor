@@ -4,10 +4,15 @@ import { errInvalidUrlScheme, errInvalidFileUrlHost, errInvalidFileUrlPath } fro
 
 export const isURL = self => Boolean(self?.href && self.protocol && self.auth === undefined && self.path === undefined);
 
-export const fileURLObjectToPath = url => {
+// still percent-encoded
+export const fileURLObjectPathname = url => {
   if (url.protocol !== 'file:') throw errInvalidUrlScheme('file');
   if (url.hostname !== '') throw errInvalidFileUrlHost(platform);
-  const pathname = url.pathname;
-  if (/%2f/i.test(pathname)) throw errInvalidFileUrlPath('must not include encoded / characters', url);
+  if (/%2f/i.test(url.pathname)) throw errInvalidFileUrlPath('must not include encoded / characters', url);
+  return url.pathname;
+};
+
+export const fileURLObjectToPath = url => {
+  const pathname = fileURLObjectPathname(url);
   return pathname.includes('%') ? decodeURIComponent(pathname) : pathname;
 };

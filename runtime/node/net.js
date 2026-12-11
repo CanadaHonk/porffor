@@ -8,11 +8,27 @@ import {
   errSocketClosed, errServerNotRunning, errServerAlreadyListen, errMissingArgs, errInvalidIpAddress, errInvalidArgType, errOutOfRange, validatePort,
   errSocketClosedBeforeConnection
 } from './internal/errors.js';
-import { validateNumber, validateInteger, validateString, validateFunction } from './internal/validators.js';
+import { validateNumber, validateInteger, validateInt32, validateString, validateFunction } from './internal/validators.js';
 import { isIP, isIPv4, isIPv6 } from './internal/ip.js';
 import * as uv from './internal/uv.js';
 
 export { isIP, isIPv4, isIPv6 };
+
+let autoSelectFamily = true, autoSelectFamilyAttemptTimeout = 500;
+
+export const getDefaultAutoSelectFamily = () => autoSelectFamily;
+
+export const setDefaultAutoSelectFamily = value => {
+  if (typeof value !== 'boolean') throw errInvalidArgType('value', 'boolean', value);
+  autoSelectFamily = value;
+};
+
+export const getDefaultAutoSelectFamilyAttemptTimeout = () => autoSelectFamilyAttemptTimeout;
+
+export const setDefaultAutoSelectFamilyAttemptTimeout = value => {
+  validateInt32(value, 'value', 1);
+  autoSelectFamilyAttemptTimeout = Math.max(value, 10);
+};
 
 // a uv handle whose events go to owner._onuv while it is owner's current (or closing) handle
 const openHandle = (owner, pipe) => {
@@ -237,7 +253,7 @@ const connectAll = (socket, addresses, port, localAddress, localPort) => {
       socket._connectAttempt.timer = startTimeout(() => {
         errors.push(connectException(uv.ETIMEDOUT, address, port));
         if (socket.connecting) next();
-      }, 2500);
+      }, autoSelectFamilyAttemptTimeout);
     }
   };
   next();
@@ -617,4 +633,7 @@ Object.defineProperty(V, 'listening', {
 
 export const createServer = (options, listener) => new Server(options, listener);
 
-export default { Socket, Server, connect, createConnection, createServer, isIP, isIPv4, isIPv6 };
+export default {
+  Socket, Server, connect, createConnection, createServer, isIP, isIPv4, isIPv6, getDefaultAutoSelectFamily, setDefaultAutoSelectFamily,
+  getDefaultAutoSelectFamilyAttemptTimeout, setDefaultAutoSelectFamilyAttemptTimeout
+};

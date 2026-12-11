@@ -8,8 +8,9 @@ import { constants, Dirent, Stats, getOptions, getValidatedPath } from './intern
 import { ReadStream, WriteStream } from './internal/fs/streams.js';
 import { watch, watchFile, unwatchFile } from './internal/fs/watchers.js';
 import { createInterface } from './readline.js';
+import { Blob } from './internal/blob.js';
 
-export { constants, Stats, ReadStream, WriteStream, watch, watchFile, unwatchFile };
+export { constants, Dirent, Stats, ReadStream, WriteStream, watch, watchFile, unwatchFile };
 
 const { S_IFDIR, S_IFLNK } = constants;
 
@@ -398,6 +399,12 @@ export function mkdtemp(prefix, options, cb) {
 
 export const mkdtempSync = (prefix, options) => binding.mkdtemp(prefix, getOptions(options).encoding);
 
+export const mkdtempDisposableSync = (prefix, options) => {
+  const path = mkdtempSync(prefix, options), fullPath = resolve(`${path}`);
+  const remove = () => binding.rm(fullPath, true, false);
+  return { __proto__: null, path, remove, [Symbol.dispose]: remove };
+};
+
 const encodePath = (path, encoding) => encoding === 'buffer' ? Buffer.from(path)
   : encoding == null || encoding === 'utf8' || encoding === 'utf-8' ? path : Buffer.from(path).toString(encoding);
 
@@ -525,6 +532,10 @@ export const opendirSync = (path, options) => {
   return new Dir(path, dirents(path, binding.readdir(path, getOptions(options).encoding)));
 };
 
+export const openAsBlobSync = (path, options) => new Blob([ readFileSync(path) ], { type: options?.type });
+
+export const openAsBlob = (path, options) => promises.readFile(getValidatedPath(path)).then(data => new Blob([ data ], { type: options?.type }));
+
 export function createReadStream(path, options) {
   return new ReadStream(path, options);
 }
@@ -643,7 +654,7 @@ class FileHandle {
 }
 
 // a whole directory read up front
-class Dir {
+export class Dir {
   #entries;
   #index = 0;
 
@@ -698,6 +709,11 @@ export const promises = {
   lstat: promisify(lstat),
   mkdir: promisify(mkdir),
   mkdtemp: (prefix, options) => promise(cb => binding.mkdtemp(prefix, getOptions(options).encoding, cb)),
+  mkdtempDisposable: async (prefix, options) => {
+    const path = await promises.mkdtemp(prefix, options), fullPath = resolve(`${path}`);
+    const remove = () => promise(cb => binding.rm(fullPath, true, false, cb));
+    return { __proto__: null, path, remove, [Symbol.asyncDispose]: remove };
+  },
   open: async (path, flags, mode) => new FileHandle(await promise(cb => binding.open(path, flags, mode, cb))),
   opendir: promisify(opendir),
   readFile: (path, options) => promise(cb => readFile(fdOf(path), options, cb)),
@@ -717,9 +733,10 @@ export const promises = {
 
 export default {
   access, accessSync, appendFile, appendFileSync, chmod, chmodSync, chown, chownSync, close, closeSync, constants, copyFile, copyFileSync, cp, cpSync,
-  createReadStream, createWriteStream, exists, existsSync, fchmod, fchmodSync, fchown, fchownSync, fdatasync, fdatasyncSync, fstat, fstatSync, fsync, fsyncSync, ftruncate, ftruncateSync, futimes, futimesSync,
-  lchown, lchownSync, link, linkSync, lstat, lstatSync, mkdir, mkdirSync, mkdtemp, mkdtempSync, open, openSync, opendir, opendirSync, promises, read, readFile, readFileSync,
-  readSync, readdir, readdirSync, readlink, readlinkSync, realpath, realpathSync, rename, renameSync, rm, rmSync, rmdir, rmdirSync, stat,
-  statSync, symlink, symlinkSync, unlink, unlinkSync, unwatchFile, utimes, utimesSync, watch, watchFile, write, writeFile, writeFileSync, writeSync,
-  writev, Stats, ReadStream, WriteStream, FileReadStream: ReadStream, FileWriteStream: WriteStream
+  createReadStream, createWriteStream, exists, existsSync, fchmod, fchmodSync, fchown, fchownSync, fdatasync, fdatasyncSync, fstat, fstatSync, fsync, fsyncSync,
+  ftruncate, ftruncateSync, futimes, futimesSync, lchown, lchownSync, link, linkSync, lstat, lstatSync, mkdir, mkdirSync, mkdtemp, mkdtempSync,
+  mkdtempDisposableSync, open, openAsBlob, openAsBlobSync, openSync, opendir, opendirSync, promises, read, readFile, readFileSync, readSync, readdir,
+  readdirSync, readlink, readlinkSync, realpath, realpathSync, rename, renameSync, rm, rmSync, rmdir, rmdirSync, stat, statSync, symlink, symlinkSync,
+  unlink, unlinkSync, unwatchFile, utimes, utimesSync, watch, watchFile, write, writeFile, writeFileSync, writeSync, writev, Dir, Dirent, Stats, ReadStream,
+  WriteStream, FileReadStream: ReadStream, FileWriteStream: WriteStream
 };

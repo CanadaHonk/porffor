@@ -1,6 +1,6 @@
 import process from './process.js';
 import { Buffer } from './buffer.js';
-import { signalNumber, signalNames } from './internal/bytes.js';
+import { signalNumber, signalNames, errnoCount, errnoAt } from './internal/bytes.js';
 import { systemError } from './internal/errors.js';
 
 Porffor.link`static libuv`;
@@ -161,19 +161,6 @@ export const userInfo = options => {
   checkError(err, 'uv_os_get_passwd');
   if (options?.encoding === 'buffer') return { uid, gid, username: Buffer.from(username), homedir: Buffer.from(homedir), shell: shell === null ? null : Buffer.from(shell) };
   return { uid, gid, username, homedir, shell };
-};
-
-const errnoCount = () => {
-  let out = 0;
-  Porffor.c`out = sizeof(porf_node_errors) / sizeof(porf_node_errors[0]);`;
-  return out;
-};
-
-const errnoAt = i => {
-  let name, value = 0;
-  Porffor.c`name = porf_node_cstr(porf_node_errors[(i32)porf_jv_val(i)].name);
-value = porf_node_errors[(i32)porf_jv_val(i)].err;`;
-  return [ name, value ];
 };
 
 const errno = {};

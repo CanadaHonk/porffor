@@ -1,31 +1,32 @@
-import { encodeUtf8, decodeUtf8 } from './internal/bytes.js';
+import { Buffer } from './buffer.js';
+import { encodeUtf8 } from './internal/bytes.js';
 import { errInvalidUri } from './internal/errors.js';
 
 const hexValue = b => b >= 48 && b <= 57 ? b - 48 : (b | 32) >= 97 && (b | 32) <= 102 ? (b | 32) - 87 : -1;
 
-// percent-decodes the valid escapes as utf-8, leaving the rest as they are
-export const percentDecode = s => {
-  const bytes = encodeUtf8(s);
-  const out = new Uint8Array(bytes.length);
+// valid escapes decoded, the rest kept
+export const unescapeBuffer = (s, decodeSpaces) => {
+  const bytes = encodeUtf8(`${s}`);
+  const out = Buffer.allocUnsafe(bytes.length);
   let n = 0;
   for (let i = 0; i < bytes.length; i++) {
     const hi = bytes[i] === 37 && i + 2 < bytes.length ? hexValue(bytes[i + 1]) : -1;
     const lo = hi === -1 ? -1 : hexValue(bytes[i + 2]);
-    if (lo === -1) {
-      out[n++] = bytes[i];
-    } else {
+    if (lo !== -1) {
       out[n++] = hi * 16 + lo;
       i += 2;
+    } else {
+      out[n++] = decodeSpaces && bytes[i] === 43 ? 32 : bytes[i];
     }
   }
-  return decodeUtf8(out, 0, n);
+  return out.subarray(0, n);
 };
 
 export const unescape = s => {
   try {
     return decodeURIComponent(s);
   } catch {
-    return percentDecode(s);
+    return unescapeBuffer(s).toString();
   }
 };
 
@@ -87,4 +88,6 @@ export const parse = (qs, sep, eq, options) => {
   return obj;
 };
 
-export default { unescape, escape, stringify, parse };
+export { stringify as encode, parse as decode };
+
+export default { unescape, unescapeBuffer, escape, stringify, parse, encode: stringify, decode: parse };

@@ -197,6 +197,7 @@ export const globals = {
   process: [ 'process', 'default' ],
   Buffer: [ 'buffer', 'Buffer' ],
   global: [ 'internal/web', 'global', true ],
+  navigator: [ 'internal/web', 'navigator' ],
   setTimeout: [ 'timers', 'setTimeout', true ],
   setInterval: [ 'timers', 'setInterval', true ],
   setImmediate: [ 'timers', 'setImmediate', true ],

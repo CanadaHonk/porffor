@@ -5,6 +5,18 @@ import { validateFunction } from './validators.js';
 
 export const global = globalThis;
 
+const nav = navigator;
+
+const cpuCount = () => {
+  let out = 0;
+  Porffor.c`out = sysconf(_SC_NPROCESSORS_ONLN);`;
+  return out;
+};
+
+// node's navigator is the global one, extended
+export { nav as navigator };
+Object.defineProperty(nav, 'hardwareConcurrency', { value: cpuCount(), enumerable: true });
+
 const resolved = Promise.resolve();
 export const queueMicrotask = callback => {
   validateFunction(callback, 'callback');

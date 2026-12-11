@@ -10,7 +10,7 @@ const reportLater = err => nextTick(() => {
 
 const channels = new Map();
 
-class Channel {
+export class Channel {
   constructor(name) {
     this._subscribers = [];
     this._stores = new Map();
@@ -187,4 +187,4 @@ class TracingChannel {
 
 export const tracingChannel = nameOrChannels => new TracingChannel(nameOrChannels);
 
-export default { channel, subscribe, unsubscribe, hasSubscribers, tracingChannel };
+export default { Channel, channel, subscribe, unsubscribe, hasSubscribers, tracingChannel };

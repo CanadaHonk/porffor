@@ -4,7 +4,7 @@ import { Buffer } from './buffer.js';
 import { Transform } from './stream.js';
 import { DOMException } from './internal/domexception.js';
 import { codedError, errInvalidArgType, errInvalidArgValue, errOutOfRange } from './internal/errors.js';
-import { validateString, validateFunction, validateObject, validateInt32, validateUint32 } from './internal/validators.js';
+import { validateString, validateFunction, validateObject, validateInteger, validateInt32, validateUint32, validateOneOf } from './internal/validators.js';
 import { nextTick } from './internal/loop.js';
 import { adoptBytes } from './internal/bytes.js';
 
@@ -403,6 +403,52 @@ export const getFips = () => 0;
 export const getCiphers = () => nativeNames(1);
 export const getCurves = () => nativeNames(2);
 
+const cipherModes = { 0: 'stream', 1: 'ecb', 2: 'cbc', 3: 'cfb', 4: 'ofb', 5: 'ctr', 6: 'gcm', 7: 'ccm', 65537: 'xts', 65538: 'wrap', 65539: 'ocb' };
+
+export const getCipherInfo = (nameOrNid, options) => {
+  if (typeof nameOrNid !== 'string') validateInt32(nameOrNid, 'nameOrNid');
+  if (options !== undefined) validateObject(options, 'options');
+  const keyLength = options?.keyLength ?? -1, ivLength = options?.ivLength ?? -1;
+  if (keyLength !== -1) validateInt32(keyLength, 'options.keyLength', 0);
+  if (ivLength !== -1) validateInt32(ivLength, 'options.ivLength', 0);
+  const byName = typeof nameOrNid === 'string' ? 1 : 0;
+  let name, nid = 0, modeId = 0, keyLen = 0, ivLen = 0, blockSize = 0, ok = 0;
+  Porffor.c`{
+  char *s = porf_jv_val(byName) ? porf_node_bytes(nameOrNid, NULL) : NULL;
+  const EVP_CIPHER *cipher = s ? EVP_get_cipherbyname(s) : EVP_get_cipherbynid((i32)porf_jv_val(nameOrNid));
+  free(s);
+  if (cipher) {
+    const i32 kl = (i32)porf_jv_val(keyLength), il = (i32)porf_jv_val(ivLength);
+    modeId = EVP_CIPHER_get_mode(cipher);
+    keyLen = EVP_CIPHER_get_key_length(cipher);
+    ivLen = EVP_CIPHER_get_iv_length(cipher);
+    ok = 1;
+    if (kl >= 0 || il >= 0) {
+      // ccm ivs are 7 to 13 bytes
+      EVP_CIPHER_CTX *c = EVP_CIPHER_CTX_new();
+      ok = EVP_CipherInit_ex(c, cipher, NULL, NULL, NULL, 1) > 0;
+      if (ok && kl >= 0) ok = EVP_CIPHER_CTX_set_key_length(c, kl) > 0;
+      if (ok && il >= 0) {
+        if (modeId == EVP_CIPH_CCM_MODE) ok = il >= 7 && il <= 13;
+          else if (modeId == EVP_CIPH_GCM_MODE || modeId == EVP_CIPH_OCB_MODE) ok = EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_AEAD_SET_IVLEN, il, NULL) > 0;
+          else ok = il == ivLen;
+      }
+      if (kl >= 0) keyLen = kl;
+      if (il >= 0) ivLen = il;
+      EVP_CIPHER_CTX_free(c);
+      ERR_clear_error();
+    }
+    const char *sn = OBJ_nid2sn(EVP_CIPHER_get_nid(cipher));
+    name = porf_bstr_of(sn, strlen(sn));
+    nid = EVP_CIPHER_get_nid(cipher);
+    blockSize = EVP_CIPHER_get_block_size(cipher);
+  }
+}`;
+  if (ok === 0) return undefined;
+  const mode = cipherModes[modeId];
+  return { __proto__: null, mode, name: name.toLowerCase(), nid, keyLength: keyLen, blockSize: mode === 'stream' ? undefined : blockSize, ivLength: ivLen === 0 ? undefined : ivLen };
+};
+
 const fillRandom = view => {
   Porffor.c`for (u32 at = 0, n = porf_crypto_len(view); at < n; at += 256) if (getentropy((unsigned char*)porf_crypto_in(view) + at, n - at < 256 ? n - at : 256)) abort();`;
   return view;
@@ -417,6 +463,19 @@ export const randomFillSync = (buf, offset = 0, size) => {
   if (end > bytes.length) throw errOutOfRange('size + offset', `<= ${bytes.length}`, end);
   fillRandom(bytes.subarray(start, end));
   return buf;
+};
+
+export const randomFill = (buf, offset, size, callback) => {
+  if (typeof offset === 'function') {
+    callback = offset;
+    offset = 0;
+  } else if (typeof size === 'function') {
+    callback = size;
+    size = undefined;
+  }
+  validateFunction(callback, 'callback');
+  randomFillSync(buf, offset, size);
+  nextTick(callback, null, buf);
 };
 
 export const randomBytes = (size, callback) => {
@@ -450,13 +509,28 @@ export const randomInt = (min, max, callback) => {
   nextTick(callback, undefined, min + x % range);
 };
 
+const formatUUID = b => {
+  let out = '';
+  for (let i = 0; i < 16; i++) out += (i === 4 || i === 6 || i === 8 || i === 10 ? '-' : '') + (b[i] < 16 ? '0' : '') + b[i].toString(16);
+  return out;
+};
+
 export const randomUUID = () => {
   const b = fillRandom(new Uint8Array(16));
   b[6] = b[6] & 0x0f | 0x40;
   b[8] = b[8] & 0x3f | 0x80;
-  let out = '';
-  for (let i = 0; i < 16; i++) out += (i === 4 || i === 6 || i === 8 || i === 10 ? '-' : '') + (b[i] < 16 ? '0' : '') + b[i].toString(16);
-  return out;
+  return formatUUID(b);
+};
+
+// unix ms in the first 6 bytes
+export const randomUUIDv7 = options => {
+  if (options !== undefined) validateObject(options, 'options');
+  const b = fillRandom(new Uint8Array(16));
+  const now = Date.now();
+  for (let i = 0; i < 6; i++) b[i] = Math.floor(now / 2 ** (40 - i * 8)) & 0xff;
+  b[6] = b[6] & 0x0f | 0x70;
+  b[8] = b[8] & 0x3f | 0x80;
+  return formatUUID(b);
 };
 
 export const getRandomValues = array => {
@@ -494,6 +568,11 @@ export const pbkdf2Sync = (password, salt, iterations, keylen, digest) => {
 }`;
   if (!ok) throw codedError(TypeError, 'ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${digest}`);
   return out;
+};
+
+export const pbkdf2 = (password, salt, iterations, keylen, digest, callback) => {
+  validateFunction(callback, 'callback');
+  nextTick(callback, null, pbkdf2Sync(password, salt, iterations, keylen, digest));
 };
 
 // [ der, private ] of a pem/der key or pem certificate, 0 when invalid, -1 when it needs a passphrase
@@ -905,6 +984,32 @@ export const generateKeyPairSync = (type, options = {}) => {
     publicKey: options.publicKeyEncoding ? publicKey.export(options.publicKeyEncoding) : publicKey,
     privateKey: options.privateKeyEncoding ? privateKey.export(options.privateKeyEncoding) : privateKey
   };
+};
+
+export const generateKeyPair = (type, options, callback) => {
+  if (typeof options === 'function') {
+    callback = options;
+    options = undefined;
+  }
+  validateFunction(callback, 'callback');
+  const { publicKey, privateKey } = generateKeyPairSync(type, options);
+  nextTick(callback, null, publicKey, privateKey);
+};
+Object.defineProperty(generateKeyPair, Symbol.for('nodejs.util.promisify.customArgs'), { value: [ 'publicKey', 'privateKey' ] });
+
+export const generateKeySync = (type, options) => {
+  validateString(type, 'type');
+  validateObject(options, 'options');
+  const { length } = options;
+  if (type === 'hmac') validateInteger(length, 'options.length', 8, 2 ** 31 - 1);
+    else if (type === 'aes') validateOneOf(length, 'options.length', [ 128, 192, 256 ]);
+    else throw errInvalidArgValue('type', type, 'must be a supported key type');
+  return createSecretKey(randomBytes(Math.floor(length / 8)));
+};
+
+export const generateKey = (type, options, callback) => {
+  validateFunction(callback, 'callback');
+  nextTick(callback, null, generateKeySync(type, options));
 };
 
 const isDigest = name => {
@@ -1405,6 +1510,7 @@ export const constants = {
 
 export default {
   Hash, Hmac, KeyObject, Sign, Verify, X509Certificate, constants, createHash, createHmac, createPrivateKey, createPublicKey, createSecretKey,
-  createSign, createVerify, generateKeyPairSync, getCiphers, getCurves, getFips, getHashes, getRandomValues, hash, pbkdf2Sync, pseudoRandomBytes: randomBytes,
-  randomBytes, randomFillSync, randomInt, randomUUID, sign, subtle, timingSafeEqual, verify, webcrypto
+  createSign, createVerify, generateKey, generateKeySync, generateKeyPair, generateKeyPairSync, getCipherInfo, getCiphers, getCurves, getFips, getHashes,
+  getRandomValues, hash, pbkdf2, pbkdf2Sync, pseudoRandomBytes: randomBytes, randomBytes, randomFill, randomFillSync, randomInt, randomUUID, randomUUIDv7,
+  sign, subtle, timingSafeEqual, verify, webcrypto
 };

@@ -2,7 +2,7 @@ import { EventEmitter } from './events.js';
 import { Buffer } from './buffer.js';
 import { Stream, Readable, finished } from './stream.js';
 import * as net from './net.js';
-import { URL } from './url.js';
+import { URL, urlToHttpOptions } from './url.js';
 import { STATUS_CODES } from './internal/status.js';
 import { nextTick } from './internal/loop.js';
 import { setTimeout, clearTimeout, setInterval, clearInterval } from './timers.js';
@@ -15,7 +15,7 @@ import {
   errStreamDestroyed, errStreamNullValues, errStreamAlreadyFinished, errInvalidArgType, errUnescapedCharacters, errHttpRequestTimeout, errOutOfRange,
   errMethodNotImplemented, abortError, errServerNotRunning, errServerAlreadyListen, validatePort
 } from './internal/errors.js';
-import { validateNumber } from './internal/validators.js';
+import { validateInteger, validateNumber } from './internal/validators.js';
 
 export { METHODS, STATUS_CODES };
 
@@ -29,6 +29,12 @@ export const validateHeaderValue = (name, value) => {
   if (value === undefined) throw errHttpInvalidHeaderValue(value, name);
   if (!isFieldValue(`${value}`)) throw errInvalidChar('header content', name);
 };
+
+export const isValidHeaderName = name => typeof name === 'string' && isToken(name);
+export const isValidHeaderValue = value => value !== undefined && isFieldValue(`${value}`);
+
+// no parser pool to size
+export const setMaxIdleHTTPParsers = max => validateInteger(max, 'max', 1);
 
 export const connResetException = message => {
   const err = new Error(message);
@@ -1415,23 +1421,6 @@ const setRequestSocket = (agent, req, socket) => {
 export const globalAgent = new Agent({ keepAlive: true, timeout: 5000 });
 Agent.globalAgent = globalAgent;
 
-const urlToHttpOptions = url => {
-  const options = {
-    __proto__: null,
-    ...url,
-    protocol: url.protocol,
-    hostname: url.hostname.startsWith('[') ? url.hostname.slice(1, -1) : url.hostname,
-    hash: url.hash,
-    search: url.search,
-    pathname: url.pathname,
-    path: `${url.pathname || ''}${url.search || ''}`,
-    href: url.href
-  };
-  if (url.port !== '') options.port = Number(url.port);
-  if (url.username || url.password) options.auth = `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`;
-  return options;
-};
-
 export function ClientRequest(input, options, callback) {
   OutgoingMessage.call(this);
   const fromUrl = typeof input === 'string' || input instanceof URL;
@@ -1864,7 +1853,7 @@ export const get = (url, options, callback) => {
 
 const http = {
   METHODS, STATUS_CODES, Agent, ClientRequest, IncomingMessage, OutgoingMessage, Server, ServerResponse,
-  createServer, request, get, validateHeaderName, validateHeaderValue, maxHeaderSize
+  createServer, request, get, validateHeaderName, validateHeaderValue, isValidHeaderName, isValidHeaderValue, setMaxIdleHTTPParsers, maxHeaderSize
 };
 Object.defineProperty(http, 'globalAgent', {
   get() { return Agent.globalAgent; },

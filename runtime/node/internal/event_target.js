@@ -156,8 +156,14 @@ export class MessageEvent extends Event {
   }
 }
 
+let targetListeners;
+
 export class EventTarget {
   #listeners = new Map();
+
+  static {
+    targetListeners = (target, type) => (target.#listeners.get(`${type}`) ?? []).map(x => x.listener);
+  }
 
   addEventListener(type, listener, options = undefined) {
     if (listener == null) return;
@@ -190,6 +196,8 @@ export class EventTarget {
     return 'EventTarget';
   }
 }
+
+export const eventTargetListeners = (target, type) => targetListeners(target, type);
 
 const kConstruct = Symbol('kConstruct');
 let abortSignal;
