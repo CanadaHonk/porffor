@@ -815,7 +815,7 @@ export const __Object_prototype_toString = function (this: any) {
   const t: i32 = Porffor.type(this);
   let builtinTag: any = 'Object';
   if (__Array_isArray(this)) builtinTag = 'Array';
-    else if (t == Porffor.TYPES.function) builtinTag = 'Function';
+    else if (t == Porffor.TYPES.function) builtinTag = __Porffor_funcLut_coroKind(this) == 1 ? 'AsyncFunction' : 'Function';
     else if (Porffor.fastAnd(t >= Porffor.TYPES.error, t <= Porffor.TYPES.suppressederror)) builtinTag = 'Error';
     else if (Porffor.fastOr(t == Porffor.TYPES.boolean, t == Porffor.TYPES.booleanobject)) builtinTag = 'Boolean';
     else if (Porffor.fastOr(t == Porffor.TYPES.number, t == Porffor.TYPES.numberobject)) builtinTag = 'Number';
