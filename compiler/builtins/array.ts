@@ -102,9 +102,7 @@ export const __Porffor_array_iteratorCloseThrow = (iterator: any): void => {
 // 23.1.2.1 Array.from (items [, mapper [, thisArg]])
 // https://tc39.es/ecma262/#sec-array.from
 export const __Array_from = function (this: any, items: any, mapper: any = undefined, thisArg: any = undefined): any {
-  // 1. Let C be the this value.
-  const C: any = this;
-  const custom: boolean = Porffor.fastAnd(C !== Array, ecma262.IsConstructor(C));
+  const custom: boolean = Porffor.fastAnd(this !== Array, ecma262.IsConstructor(this));
 
   // 2. If mapper is undefined, let mapping be false.
   // 3. Else, if IsCallable(mapper) is false, throw a TypeError exception; else let mapping be true.
@@ -136,7 +134,7 @@ export const __Array_from = function (this: any, items: any, mapper: any = undef
     if (Porffor.type(usingIterator) != Porffor.TYPES.function) throw new TypeError('Symbol.iterator is not a function');
 
     // a. If IsConstructor(C) is true, let A be ? Construct(C); else let A be ! ArrayCreate(0).
-    const A: any = custom ? Porffor.call(C, [], null, C) : Porffor.array.new(4);
+    const A: any = custom ? Porffor.call(this, [], null, this) : Porffor.array.new(4);
 
     // b. Let iteratorRecord be ? GetIteratorFromMethod(items, usingIterator).
     const iterator: any = usingIterator.call(items);
@@ -183,7 +181,7 @@ export const __Array_from = function (this: any, items: any, mapper: any = undef
   const len: number = __Porffor_array_lengthOf(arrayLike);
 
   // 9. If IsConstructor(C) is true, let A be ? Construct(C, « 𝔽(len) »); else let A be ? ArrayCreate(len).
-  const A: any = custom ? Porffor.call(C, [ len ], null, C) : __Porffor_array_create(len);
+  const A: any = custom ? Porffor.call(this, [ len ], null, this) : __Porffor_array_create(len);
 
   // 10. Let k be 0.
   // 11. Repeat, while k < len,
@@ -208,9 +206,7 @@ export const __Array_from = function (this: any, items: any, mapper: any = undef
 // 23.1.2.2 Array.fromAsync (items [, mapper [, thisArg]])
 // https://tc39.es/proposal-array-from-async/
 export const __Array_fromAsync = async function (this: any, items: any, mapper: any = undefined, thisArg: any = undefined) {
-  // 1. Let C be the this value.
-  const C: any = this;
-  const custom: boolean = Porffor.fastAnd(C !== Array, ecma262.IsConstructor(C));
+  const custom: boolean = Porffor.fastAnd(this !== Array, ecma262.IsConstructor(this));
 
   // 3.a. If mapper is undefined, let mapping be false.
   // 3.b. Else, if IsCallable(mapper) is false, throw a TypeError exception; else let mapping be true.
@@ -233,7 +229,7 @@ export const __Array_fromAsync = async function (this: any, items: any, mapper: 
   // f. If iteratorRecord is not undefined, then
   if (Porffor.fastOr(usingAsyncIterator != null, usingSyncIterator != null)) {
     // i. If IsConstructor(C) is true, let A be ? Construct(C); else let A be ! ArrayCreate(0).
-    const A: any = custom ? Porffor.call(C, [], null, C) : Porffor.array.new(4);
+    const A: any = custom ? Porffor.call(this, [], null, this) : Porffor.array.new(4);
 
     // e. Let iteratorRecord be GetIteratorFromMethod (sync iterators act as CreateAsyncFromSyncIterator).
     const isAsync: boolean = usingAsyncIterator != null;
@@ -303,7 +299,7 @@ export const __Array_fromAsync = async function (this: any, items: any, mapper: 
   const len: number = __Porffor_array_lengthOf(arrayLike);
 
   //   iv. If IsConstructor(C) is true, let A be ? Construct(C, « 𝔽(len) »); else let A be ? ArrayCreate(len).
-  const A: any = custom ? Porffor.call(C, [ len ], null, C) : __Porffor_array_create(len);
+  const A: any = custom ? Porffor.call(this, [ len ], null, this) : __Porffor_array_create(len);
 
   //   v. Let k be 0.
   //   vi. Repeat, while k < len,
