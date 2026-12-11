@@ -8,6 +8,7 @@ import childProcess from './child_process.js' with { type: 'text' };
 import nodeConsole from './console.js' with { type: 'text' };
 import constants from './constants.js' with { type: 'text' };
 import crypto from './crypto.js' with { type: 'text' };
+import dgram from './dgram.js' with { type: 'text' };
 import diagnosticsChannel from './diagnostics_channel.js' with { type: 'text' };
 import dns from './dns.js' with { type: 'text' };
 import dnsPromises from './dns/promises.js' with { type: 'text' };
@@ -104,6 +105,7 @@ export default {
   [root + 'console.js']: nodeConsole,
   [root + 'constants.js']: constants,
   [root + 'crypto.js']: crypto,
+  [root + 'dgram.js']: dgram,
   [root + 'diagnostics_channel.js']: diagnosticsChannel,
   [root + 'dns.js']: dns,
   [root + 'dns/promises.js']: dnsPromises,

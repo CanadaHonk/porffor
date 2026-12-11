@@ -8,7 +8,7 @@ Porffor.link`static libuv`;
 Porffor.c`
 #include <uv.h>
 
-enum { PORF_UV_READ = 1, PORF_UV_CONNECTION, PORF_UV_CONNECT, PORF_UV_WRITE, PORF_UV_SHUTDOWN, PORF_UV_CLOSE, PORF_UV_DNS, PORF_UV_EXIT, PORF_UV_WORK };
+enum { PORF_UV_READ = 1, PORF_UV_CONNECTION, PORF_UV_CONNECT, PORF_UV_WRITE, PORF_UV_SHUTDOWN, PORF_UV_CLOSE, PORF_UV_DNS, PORF_UV_EXIT, PORF_UV_WORK, PORF_UV_RECV, PORF_UV_SEND };
 
 typedef struct { i32 kind, id; i64 status; char *data; size_t len; } porf_uv_event;
 static porf_uv_event *porf_uv_events;
@@ -23,13 +23,15 @@ static void porf_uv_push(i32 kind, i32 id, i64 status, char *data, size_t len) {
 }
 
 typedef struct {
-  union { uv_handle_t handle; uv_stream_t stream; uv_tcp_t tcp; uv_pipe_t pipe; uv_process_t process; } h;
+  union { uv_handle_t handle; uv_stream_t stream; uv_tcp_t tcp; uv_pipe_t pipe; uv_process_t process; uv_udp_t udp; } h;
   i32 id;
 } porf_uv_handle;
 
 typedef struct { uv_write_t req; char data[]; } porf_uv_write;
 typedef struct { uv_getaddrinfo_t req; i32 id; } porf_uv_dns;
 typedef struct { uv_work_t req; i32 id; void (*run)(void*); void *arg; } porf_uv_work;
+typedef struct { uv_udp_send_t req; i32 id; char data[]; } porf_uv_send;
+typedef struct { struct sockaddr_storage addr; char data[]; } porf_uv_datagram;
 
 static uv_loop_t *porf_uv_loop;
 static uv_timer_t porf_uv_wake;
@@ -102,6 +104,23 @@ static i32 porf_uv_name(const struct sockaddr *addr, char *s, i32 *family) {
   uv_ip4_name((const struct sockaddr_in*)addr, s, 64);
   *family = 4;
   return ntohs(((const struct sockaddr_in*)addr)->sin_port);
+}
+
+static void porf_uv_recv_cb(uv_udp_t *h, ssize_t n, const uv_buf_t *buf, const struct sockaddr *addr, unsigned flags) {
+  if (n == 0 && addr == NULL) return;
+  porf_uv_datagram *d = NULL;
+  if (n >= 0) {
+    d = malloc(sizeof(porf_uv_datagram) + n);
+    memcpy(&d->addr, addr, addr->sa_family == AF_INET6 ? sizeof(struct sockaddr_in6) : sizeof(struct sockaddr_in));
+    memcpy(d->data, buf->base, n);
+  }
+  porf_uv_push(PORF_UV_RECV, PORF_UV_ID(h), n, (char*)d, n > 0 ? n : 0);
+}
+
+static void porf_uv_send_cb(uv_udp_send_t *req, i32 status) {
+  porf_uv_send *s = (porf_uv_send*)req;
+  porf_uv_push(PORF_UV_SEND, s->id, status, NULL, 0);
+  free(s);
 }
 
 static void porf_uv_exit_cb(uv_process_t *p, i64 status, i32 signal) {
@@ -197,13 +216,15 @@ uv_unref((uv_handle_t*)&porf_uv_wake);`;
 };
 init();
 
-export const READ = 1, CONNECTION = 2, CONNECT = 3, WRITE = 4, SHUTDOWN = 5, CLOSE = 6, DNS = 7, EXIT = 8, WORK = 9;
+export const READ = 1, CONNECTION = 2, CONNECT = 3, WRITE = 4, SHUTDOWN = 5, CLOSE = 6, DNS = 7, EXIT = 8, WORK = 9, RECV = 10, SEND = 11;
 export const EOF = -4095;
-export const [ ETIMEDOUT, EADDRINUSE ] = (() => {
-  let timedOut = 0, inUse = 0;
+export const [ ETIMEDOUT, EADDRINUSE, EBADF, EINVAL ] = (() => {
+  let timedOut = 0, inUse = 0, badFd = 0, invalid = 0;
   Porffor.c`timedOut = UV_ETIMEDOUT;
-inUse = UV_EADDRINUSE;`;
-  return [ timedOut, inUse ];
+inUse = UV_EADDRINUSE;
+badFd = UV_EBADF;
+invalid = UV_EINVAL;`;
+  return [ timedOut, inUse, badFd, invalid ];
 })();
 
 // event targets by id: a handle's or request's callback(kind, status, data, extra) and its async context
@@ -222,13 +243,34 @@ export const release = id => {
   freeIds.push(id);
 };
 
+// copies a datagram into bytes and frees it, returns node's rinfo
+const adoptDatagram = (p, bytes) => {
+  const size = bytes.length;
+  let ip, family = 0, port = 0;
+  Porffor.c`{
+  porf_uv_datagram *d = (porf_uv_datagram*)(u64)porf_jv_val(p);
+  char s[64];
+  i32 f;
+  port = porf_uv_name((struct sockaddr*)&d->addr, s, &f);
+  family = f;
+  ip = porf_bstr_of(s, strlen(s));
+  memcpy(porf_node_u8(bytes), d->data, (size_t)porf_jv_val(size));
+  free(d);
+}`;
+  return { address: ip, family: family === 4 ? 'IPv4' : 'IPv6', port, size };
+};
+
 const dispatch = (kind, id, status, p, n) => {
   const callback = callbacks[id], context = contexts[id];
-  let data = null;
+  let data = null, extra = n;
   if (kind === READ && status > 0) data = adoptBytes(p, n);
     else if (kind === DNS) data = adoptString(p, n);
-  if (kind === CLOSE || kind === DNS || kind === WORK) release(id);
-  invoke(callback, undefined, [ kind, status, data, n ], context);
+    else if (kind === RECV && status >= 0) {
+      data = new Uint8Array(n);
+      extra = adoptDatagram(p, data);
+    }
+  if (kind === CLOSE || kind === DNS || kind === WORK || kind === SEND) release(id);
+  invoke(callback, undefined, [ kind, status, data, extra ], context);
   drain();
 };
 
@@ -549,7 +591,7 @@ export const setTypeOfService = (handle, tos) => {
   return err;
 };
 
-// { address, family, port } of either end of a tcp handle, undefined if not connected/bound
+// { address, family, port } of either end of a tcp or udp handle, undefined if not connected/bound
 export const address = (handle, peer) => {
   let ip, family = 0, port = 0, err = 0;
   Porffor.c`{
@@ -557,7 +599,8 @@ export const address = (handle, peer) => {
   struct sockaddr *a = (struct sockaddr*)&addr;
   i32 len = sizeof(addr);
   porf_uv_handle *h = PORF_UV_H(handle);
-  err = porf_jv_val(peer) ? uv_tcp_getpeername(&h->h.tcp, a, &len) : uv_tcp_getsockname(&h->h.tcp, a, &len);
+  if (h->h.handle.type == UV_UDP) err = porf_jv_val(peer) ? uv_udp_getpeername(&h->h.udp, a, &len) : uv_udp_getsockname(&h->h.udp, a, &len);
+    else err = porf_jv_val(peer) ? uv_tcp_getpeername(&h->h.tcp, a, &len) : uv_tcp_getsockname(&h->h.tcp, a, &len);
   if (err == 0) {
     char s[64];
     i32 f;
@@ -618,4 +661,141 @@ export const uvExceptionWithHostPort = (err, syscall, address, port) => {
   error.address = address;
   if (port) error.port = port;
   return error;
+};
+
+export const udpNew = id => {
+  let p = 0;
+  Porffor.c`{
+  porf_uv_handle *h = porf_uv_new(porf_jv_val(id));
+  uv_udp_init(porf_uv_loop, &h->h.udp);
+  p = (f64)(u64)h;
+}`;
+  return p;
+};
+
+export const udpOpen = (handle, fd) => {
+  let err = 0;
+  Porffor.c`err = uv_udp_open(&PORF_UV_H(handle)->h.udp, (uv_os_sock_t)porf_jv_val(fd));`;
+  return err;
+};
+
+// flags: 1 ipv6Only, 2 reuseAddr, 4 reusePort
+export const udpBind = (handle, host, port, flags) => {
+  let err = 0;
+  Porffor.c`{
+  struct sockaddr_storage addr;
+  const i32 f = (i32)porf_jv_val(flags);
+  err = porf_uv_sockaddr(host, porf_jv_val(port), &addr);
+  if (err == 0) err = uv_udp_bind(&PORF_UV_H(handle)->h.udp, (struct sockaddr*)&addr, (f & 1 ? UV_UDP_IPV6ONLY : 0) | (f & 2 ? UV_UDP_REUSEADDR : 0) | (f & 4 ? UV_UDP_REUSEPORT : 0));
+}`;
+  return err;
+};
+
+// no port disconnects
+export const udpConnect = (handle, host, port) => {
+  let err = 0;
+  Porffor.c`{
+  struct sockaddr_storage addr;
+  const struct sockaddr *to = NULL;
+  if (porf_jv_val(port)) {
+    err = porf_uv_sockaddr(host, porf_jv_val(port), &addr);
+    to = (struct sockaddr*)&addr;
+  }
+  if (err == 0) err = uv_udp_connect(&PORF_UV_H(handle)->h.udp, to);
+}`;
+  return err;
+};
+
+export const udpRecvStart = handle => {
+  Porffor.c`uv_udp_recv_start(&PORF_UV_H(handle)->h.udp, porf_uv_alloc, porf_uv_recv_cb);`;
+};
+
+// size + 1 sent now, 0 queued (a SEND event to id follows), else an error. no port sends to the connected peer
+export const udpSend = (handle, id, bytes, host, port) => {
+  const n = bytes.length;
+  let status = 0;
+  Porffor.c`{
+  uv_udp_t *u = &PORF_UV_H(handle)->h.udp;
+  char *data = porf_node_u8(bytes);
+  const size_t len = (size_t)porf_jv_val(n);
+  struct sockaddr_storage addr;
+  const struct sockaddr *to = NULL;
+  if (porf_jv_val(port)) {
+    status = porf_uv_sockaddr(host, porf_jv_val(port), &addr);
+    to = (struct sockaddr*)&addr;
+  }
+  if (status == 0) {
+    uv_buf_t buf = uv_buf_init(data, len);
+    const i32 sent = uv_udp_try_send(u, &buf, 1, to);
+    if (sent >= 0) status = sent + 1;
+    else if (sent != UV_EAGAIN && sent != UV_ENOSYS) status = sent;
+    else {
+      porf_uv_send *s = malloc(sizeof(porf_uv_send) + len);
+      s->id = (i32)porf_jv_val(id);
+      memcpy(s->data, data, len);
+      buf = uv_buf_init(s->data, len);
+      status = uv_udp_send(&s->req, u, &buf, 1, to, porf_uv_send_cb);
+      if (status) free(s);
+    }
+  }
+}`;
+  return status;
+};
+
+// empty source: from any source, empty iface: the default interface
+export const udpMembership = (handle, group, iface, source, join) => {
+  let err = 0;
+  Porffor.c`{
+  char *g = porf_node_bytes(group, NULL), *i = porf_node_bytes(iface, NULL), *s = porf_node_bytes(source, NULL);
+  uv_udp_t *u = &PORF_UV_H(handle)->h.udp;
+  const uv_membership m = porf_jv_val(join) ? UV_JOIN_GROUP : UV_LEAVE_GROUP;
+  err = *s ? uv_udp_set_source_membership(u, g, *i ? i : NULL, s, m) : uv_udp_set_membership(u, g, *i ? i : NULL, m);
+  free(g);
+  free(i);
+  free(s);
+}`;
+  return err;
+};
+
+// option: 0 broadcast, 1 ttl, 2 multicast ttl, 3 multicast loopback
+export const udpSet = (handle, option, value) => {
+  let err = 0;
+  Porffor.c`{
+  uv_udp_t *u = &PORF_UV_H(handle)->h.udp;
+  const i32 v = (i32)porf_jv_val(value), o = (i32)porf_jv_val(option);
+  err = o == 0 ? uv_udp_set_broadcast(u, v) : o == 1 ? uv_udp_set_ttl(u, v) : o == 2 ? uv_udp_set_multicast_ttl(u, v) : uv_udp_set_multicast_loop(u, v);
+}`;
+  return err;
+};
+
+export const udpSetMulticastInterface = (handle, iface) => {
+  let err = 0;
+  Porffor.c`{
+  char *s = porf_node_bytes(iface, NULL);
+  err = uv_udp_set_multicast_interface(&PORF_UV_H(handle)->h.udp, s);
+  free(s);
+}`;
+  return err;
+};
+
+// size 0 reads, else sets. the size or an error
+export const bufferSize = (handle, size, recv) => {
+  let out = 0;
+  Porffor.c`{
+  i32 v = (i32)(u32)porf_jv_val(size);
+  uv_handle_t *h = &PORF_UV_H(handle)->h.handle;
+  const i32 err = porf_jv_val(recv) ? uv_recv_buffer_size(h, &v) : uv_send_buffer_size(h, &v);
+  out = err ? err : v;
+}`;
+  return out;
+};
+
+// queued bytes, or queued sends if count
+export const udpSendQueue = (handle, count) => {
+  let out = 0;
+  Porffor.c`{
+  uv_udp_t *u = &PORF_UV_H(handle)->h.udp;
+  out = porf_jv_val(count) ? uv_udp_get_send_queue_count(u) : uv_udp_get_send_queue_size(u);
+}`;
+  return out;
 };

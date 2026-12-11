@@ -94,6 +94,14 @@ export const systemError = (code, prefix, info) => {
   if (info.dest !== undefined) err.dest = info.dest;
   return err;
 };
+export const errSocketAlreadyBound = () => make(Error, 'ERR_SOCKET_ALREADY_BOUND', 'Socket is already bound');
+export const errSocketBadType = () => make(TypeError, 'ERR_SOCKET_BAD_TYPE', 'Bad socket type specified. Valid types are: udp4, udp6');
+export const errSocketBadBufferSize = () => make(TypeError, 'ERR_SOCKET_BAD_BUFFER_SIZE', 'Buffer size must be a positive integer');
+export const errSocketBufferSize = info => systemError('ERR_SOCKET_BUFFER_SIZE', 'Could not get or set buffer size', info);
+export const errSocketDgramIsConnected = () => make(Error, 'ERR_SOCKET_DGRAM_IS_CONNECTED', 'Already connected');
+export const errSocketDgramNotConnected = () => make(Error, 'ERR_SOCKET_DGRAM_NOT_CONNECTED', 'Not connected');
+export const errSocketDgramNotRunning = () => make(Error, 'ERR_SOCKET_DGRAM_NOT_RUNNING', 'Not running');
+export const errInvalidFdType = type => make(TypeError, 'ERR_INVALID_FD_TYPE', `Unsupported fd type: ${type}`);
 export const errServerNotRunning = () => make(Error, 'ERR_SERVER_NOT_RUNNING', 'Server is not running.');
 export const errServerAlreadyListen = () => make(Error, 'ERR_SERVER_ALREADY_LISTEN', 'Listen method has been called more than once without closing.');
 export const errHttpHeadersSent = action => make(Error, 'ERR_HTTP_HEADERS_SENT', `Cannot ${action} headers after they are sent to the client`);
