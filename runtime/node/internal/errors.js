@@ -37,10 +37,29 @@ const describeType = value => {
   return `type string (${value.includes("'") ? JSON.stringify(value) : `'${value}'`})`;
 };
 
-// a phrase ("of type string", "an instance of Buffer") or a list of type and class names
+const kTypes = [ 'string', 'function', 'number', 'object', 'Function', 'Object', 'boolean', 'bigint', 'symbol' ];
+
+// a phrase ("of type string", "an instance of Buffer") or a list of names
 const describeExpected = expected => {
   if (typeof expected === 'string' && /^(of type|an? |one of)/.test(expected)) return expected;
-  return [ expected ].flat().map(x => /^[A-Z]/.test(x) && x !== 'Function' && x !== 'Object' ? `an instance of ${x}` : `of type ${x.toLowerCase()}`).join(' or ');
+  const types = [], instances = [], other = [];
+  for (const x of [ expected ].flat()) {
+    if (kTypes.includes(x)) types.push(x.toLowerCase());
+      else if (/^([A-Z][a-z0-9]*)+$/.test(x)) instances.push(x);
+      else other.push(x);
+  }
+  if (instances.length > 0 && types.includes('object')) {
+    types.splice(types.indexOf('object'), 1);
+    instances.push('Object');
+  }
+
+  const list = items => items.length > 2 ? `${items.slice(0, -1).join(', ')}, or ${items[items.length - 1]}` : items.join(' or ');
+  const parts = [];
+  if (types.length > 0) parts.push(`${types.length > 1 ? 'one of type' : 'of type'} ${list(types)}`);
+  if (instances.length > 0) parts.push(`an instance of ${list(instances)}`);
+  if (other.length > 1) parts.push(`one of ${list(other)}`);
+    else if (other.length === 1) parts.push(`${other[0].toLowerCase() !== other[0] ? 'an ' : ''}${other[0]}`);
+  return parts.join(' or ');
 };
 
 const argLabel = name => name.endsWith(' argument') ? name : `"${name}" ${name.includes('.') ? 'property' : 'argument'}`;
