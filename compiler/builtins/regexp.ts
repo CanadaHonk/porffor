@@ -3458,8 +3458,6 @@ export const __Porffor_regex_attempt = (code: i32, inputPtr: i32, inputLen: i32,
       if (exhausted) return -1;
     }
   }
-
-  return -1;
 };
 
 export const __Porffor_regex_inputSubstring = (input: bytestring|string, inputType: i32, start: i32, end: i32): bytestring|string => {

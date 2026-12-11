@@ -22,6 +22,5 @@ var $262 = {
   // },
   get agent() {
     throw new Error('$262.agent is unsupported');
-    return null;
   }
 };
