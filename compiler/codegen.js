@@ -2352,7 +2352,14 @@ const generateCall = (scope, decl) => {
         if (objectHackAssigned.has(x)) continue;
 
         const owner = protoOwnerOf(x);
-        const builtinCallNode = {
+        // f.call(t, ...args) without a rest array or a Function.prototype.call frame
+        const builtinCallNode = x === '__Function_prototype_call' && !args.some(a => a?.type === 'SpreadElement') ? {
+          type: 'CallExpression',
+          optional: decl.optional,
+          callee: targetIdent,
+          arguments: args.slice(1),
+          _thisArg: args[0] ?? DEFAULT_VALUE
+        } : {
           type: 'CallExpression',
           optional: decl.optional,
           callee: { type: 'Identifier', name: x },
