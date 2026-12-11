@@ -30,6 +30,14 @@ export const validateObject = (value, name, nullable = false) => {
   if ((value === null && !nullable) || Array.isArray(value) || (typeof value !== 'object' && value !== null)) throw errInvalidArgType(name, 'Object', value);
 };
 
+export const validateBoolean = (value, name) => {
+  if (typeof value !== 'boolean') throw errInvalidArgType(name, 'boolean', value);
+};
+
+export const validateAbortSignal = (signal, name) => {
+  if (signal !== undefined && (signal === null || typeof signal !== 'object' || !('aborted' in signal))) throw errInvalidArgType(name, 'AbortSignal', signal);
+};
+
 export const validateOneOf = (value, name, oneOf) => {
   if (!oneOf.includes(value)) throw errInvalidArgValue(name, value, `must be one of: ${oneOf.map(x => typeof x === 'string' ? `'${x}'` : String(x)).join(', ')}`);
 };

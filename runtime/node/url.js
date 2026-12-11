@@ -810,6 +810,8 @@ export function resolve(source, relative) {
   return parse(source, false, true).resolve(relative);
 }
 
+export const resolveObject = (source, relative) => source ? parse(source, false, true).resolveObject(relative) : relative;
+
 Url.prototype.resolve = function resolve(relative) {
   return this.resolveObject(parse(relative, false, true)).format();
 };
@@ -1005,5 +1007,6 @@ Url.prototype.parseHost = function parseHost() {
 };
 
 export default {
-  Url, parse, resolve, format, URL, URLSearchParams, domainToASCII, domainToUnicode, pathToFileURL, fileURLToPath, fileURLToPathBuffer, urlToHttpOptions
+  Url, parse, resolve, resolveObject, format, URL, URLSearchParams, domainToASCII, domainToUnicode, pathToFileURL, fileURLToPath, fileURLToPathBuffer,
+  urlToHttpOptions
 };

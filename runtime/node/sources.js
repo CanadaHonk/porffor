@@ -21,9 +21,12 @@ import http2 from './http2.js' with { type: 'text' };
 import https from './https.js' with { type: 'text' };
 import inspector from './inspector.js' with { type: 'text' };
 import internalBlob from './internal/blob.js' with { type: 'text' };
+import internalBlocklist from './internal/blocklist.js' with { type: 'text' };
 import internalBytes from './internal/bytes.js' with { type: 'text' };
+import internalDebounce from './internal/debounce.js' with { type: 'text' };
 import internalDeepEqual from './internal/deep-equal.js' with { type: 'text' };
 import internalDomexception from './internal/domexception.js' with { type: 'text' };
+import internalDotenv from './internal/dotenv.js' with { type: 'text' };
 import internalEncoding from './internal/encoding.js' with { type: 'text' };
 import internalErrors from './internal/errors.js' with { type: 'text' };
 import internalEventTarget from './internal/event_target.js' with { type: 'text' };
@@ -34,6 +37,7 @@ import internalFsStreams from './internal/fs/streams.js' with { type: 'text' };
 import internalFsUtils from './internal/fs/utils.js' with { type: 'text' };
 import internalFsWatchers from './internal/fs/watchers.js' with { type: 'text' };
 import internalFileUrl from './internal/file-url.js' with { type: 'text' };
+import internalGlob from './internal/glob.js' with { type: 'text' };
 import internalHost from './internal/host.js' with { type: 'text' };
 import internalHttpParser from './internal/http-parser.js' with { type: 'text' };
 import internalInspect from './internal/inspect.js' with { type: 'text' };
@@ -45,10 +49,12 @@ import internalReadlineCallbacks from './internal/readline/callbacks.js' with { 
 import internalServe from './internal/serve.js' with { type: 'text' };
 import internalStatus from './internal/status.js' with { type: 'text' };
 import internalStdin from './internal/stdin.js' with { type: 'text' };
+import internalStreamsCompose from './internal/streams/compose.js' with { type: 'text' };
 import internalStreamsDestroy from './internal/streams/destroy.js' with { type: 'text' };
 import internalStreamsDuplex from './internal/streams/duplex.js' with { type: 'text' };
 import internalStreamsEndOfStream from './internal/streams/end-of-stream.js' with { type: 'text' };
 import internalStreamsLegacy from './internal/streams/legacy.js' with { type: 'text' };
+import internalStreamsOperators from './internal/streams/operators.js' with { type: 'text' };
 import internalStreamsPipeline from './internal/streams/pipeline.js' with { type: 'text' };
 import internalStreamsReadable from './internal/streams/readable.js' with { type: 'text' };
 import internalStreamsTransform from './internal/streams/transform.js' with { type: 'text' };
@@ -62,6 +68,8 @@ import internalValidators from './internal/validators.js' with { type: 'text' };
 import internalWeb from './internal/web.js' with { type: 'text' };
 import internalWebstreamsAdapters from './internal/webstreams/adapters.js' with { type: 'text' };
 import internalWebstreamsCompression from './internal/webstreams/compression.js' with { type: 'text' };
+import internalWebstreamsEncoding from './internal/webstreams/encoding.js' with { type: 'text' };
+import internalWebstreamsQueuingstrategies from './internal/webstreams/queuingstrategies.js' with { type: 'text' };
 import internalWebstreamsReadablestream from './internal/webstreams/readablestream.js' with { type: 'text' };
 import internalWebstreamsTransformstream from './internal/webstreams/transformstream.js' with { type: 'text' };
 import internalWebstreamsWritablestream from './internal/webstreams/writablestream.js' with { type: 'text' };
@@ -118,9 +126,12 @@ export default {
   [root + 'https.js']: https,
   [root + 'inspector.js']: inspector,
   [root + 'internal/blob.js']: internalBlob,
+  [root + 'internal/blocklist.js']: internalBlocklist,
   [root + 'internal/bytes.js']: internalBytes,
+  [root + 'internal/debounce.js']: internalDebounce,
   [root + 'internal/deep-equal.js']: internalDeepEqual,
   [root + 'internal/domexception.js']: internalDomexception,
+  [root + 'internal/dotenv.js']: internalDotenv,
   [root + 'internal/encoding.js']: internalEncoding,
   [root + 'internal/errors.js']: internalErrors,
   [root + 'internal/event_target.js']: internalEventTarget,
@@ -131,6 +142,7 @@ export default {
   [root + 'internal/fs/utils.js']: internalFsUtils,
   [root + 'internal/fs/watchers.js']: internalFsWatchers,
   [root + 'internal/file-url.js']: internalFileUrl,
+  [root + 'internal/glob.js']: internalGlob,
   [root + 'internal/host.js']: internalHost,
   [root + 'internal/http-parser.js']: internalHttpParser,
   [root + 'internal/inspect.js']: internalInspect,
@@ -142,10 +154,12 @@ export default {
   [root + 'internal/serve.js']: internalServe,
   [root + 'internal/status.js']: internalStatus,
   [root + 'internal/stdin.js']: internalStdin,
+  [root + 'internal/streams/compose.js']: internalStreamsCompose,
   [root + 'internal/streams/destroy.js']: internalStreamsDestroy,
   [root + 'internal/streams/duplex.js']: internalStreamsDuplex,
   [root + 'internal/streams/end-of-stream.js']: internalStreamsEndOfStream,
   [root + 'internal/streams/legacy.js']: internalStreamsLegacy,
+  [root + 'internal/streams/operators.js']: internalStreamsOperators,
   [root + 'internal/streams/pipeline.js']: internalStreamsPipeline,
   [root + 'internal/streams/readable.js']: internalStreamsReadable,
   [root + 'internal/streams/transform.js']: internalStreamsTransform,
@@ -159,6 +173,8 @@ export default {
   [root + 'internal/web.js']: internalWeb,
   [root + 'internal/webstreams/adapters.js']: internalWebstreamsAdapters,
   [root + 'internal/webstreams/compression.js']: internalWebstreamsCompression,
+  [root + 'internal/webstreams/encoding.js']: internalWebstreamsEncoding,
+  [root + 'internal/webstreams/queuingstrategies.js']: internalWebstreamsQueuingstrategies,
   [root + 'internal/webstreams/readablestream.js']: internalWebstreamsReadablestream,
   [root + 'internal/webstreams/transformstream.js']: internalWebstreamsTransformstream,
   [root + 'internal/webstreams/writablestream.js']: internalWebstreamsWritablestream,
@@ -230,6 +246,9 @@ export const globals = {
   DOMException: [ 'internal/domexception', 'DOMException' ],
   performance: [ 'perf_hooks', 'performance', true ],
   PerformanceObserver: [ 'perf_hooks', 'PerformanceObserver' ],
+  PerformanceEntry: [ 'perf_hooks', 'PerformanceEntry' ],
+  PerformanceMark: [ 'perf_hooks', 'PerformanceMark' ],
+  PerformanceMeasure: [ 'perf_hooks', 'PerformanceMeasure' ],
   'Error.captureStackTrace': [ 'internal/web', 'captureStackTrace' ],
   ReadableStream: [ 'internal/webstreams/readablestream', 'ReadableStream' ],
   ReadableStreamDefaultReader: [ 'internal/webstreams/readablestream', 'ReadableStreamDefaultReader' ],
@@ -237,6 +256,11 @@ export const globals = {
   WritableStreamDefaultWriter: [ 'internal/webstreams/writablestream', 'WritableStreamDefaultWriter' ],
   TransformStream: [ 'internal/webstreams/transformstream', 'TransformStream' ],
   CompressionStream: [ 'internal/webstreams/compression', 'CompressionStream' ],
+  DecompressionStream: [ 'internal/webstreams/compression', 'DecompressionStream' ],
+  TextEncoderStream: [ 'internal/webstreams/encoding', 'TextEncoderStream' ],
+  TextDecoderStream: [ 'internal/webstreams/encoding', 'TextDecoderStream' ],
+  CountQueuingStrategy: [ 'internal/webstreams/queuingstrategies', 'CountQueuingStrategy' ],
+  ByteLengthQueuingStrategy: [ 'internal/webstreams/queuingstrategies', 'ByteLengthQueuingStrategy' ],
   MessageChannel: [ 'worker_threads', 'MessageChannel' ],
   // a forked child's ipc channel
   'process.send': [ 'internal/ipc-child', 'send' ],

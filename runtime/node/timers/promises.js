@@ -21,4 +21,36 @@ export const setTimeout = (after, value, options) => schedule(startTimer, cancel
 
 export const setImmediate = (value, options) => schedule(startImmediate, cancelImmediate, resolve => new Immediate(resolve, [ value ]), options);
 
-export default { setTimeout, setImmediate };
+export async function* setInterval(after, value, { signal, ref = true } = {}) {
+  if (signal?.aborted) throw abortError(signal.reason);
+  let pending = 0, wake;
+  const interval = new Timeout(() => {
+    pending++;
+    wake?.();
+  }, after, [], true);
+  if (!ref) interval.unref();
+  startTimer(interval);
+  const abort = () => {
+    cancelTimer(interval);
+    wake?.();
+  };
+  signal?.addEventListener('abort', abort, { once: true });
+  try {
+    while (!signal?.aborted) {
+      if (pending === 0) await new Promise(resolve => wake = resolve);
+      wake = undefined;
+      for (; pending > 0 && !signal?.aborted; pending--) yield value;
+    }
+    throw abortError(signal.reason);
+  } finally {
+    cancelTimer(interval);
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
+export const scheduler = {
+  yield: () => setImmediate(),
+  wait: (delay, options) => setTimeout(delay, undefined, options)
+};
+
+export default { setTimeout, setImmediate, setInterval, scheduler };

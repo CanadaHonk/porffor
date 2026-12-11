@@ -1,5 +1,6 @@
 import { cwd as processCwd } from './internal/host.js';
 import { validateString } from './internal/validators.js';
+import { matchGlob } from './internal/glob.js';
 
 const CHAR_UPPERCASE_A = 65, CHAR_LOWERCASE_A = 97, CHAR_UPPERCASE_Z = 90, CHAR_LOWERCASE_Z = 122;
 const CHAR_DOT = 46, CHAR_FORWARD_SLASH = 47, CHAR_BACKWARD_SLASH = 92, CHAR_COLON = 58;
@@ -422,6 +423,12 @@ const posix = {
     return ret;
   },
 
+  matchesGlob(path, pattern) {
+    validateString(path, 'path');
+    validateString(pattern, 'pattern');
+    return matchGlob(path, pattern);
+  },
+
   sep: '/',
   delimiter: ':',
   win32: null,
@@ -431,6 +438,8 @@ const posix = {
 posix.win32 = win32.win32 = win32;
 posix.posix = win32.posix = posix;
 
-export const { resolve, normalize, isAbsolute, join, relative, toNamespacedPath, dirname, basename, extname, format, parse, sep, delimiter } = posix;
+export const {
+  resolve, normalize, isAbsolute, join, relative, toNamespacedPath, dirname, basename, extname, format, parse, matchesGlob, sep, delimiter
+} = posix;
 export { win32, posix };
 export default posix;

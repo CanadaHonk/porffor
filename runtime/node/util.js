@@ -3,6 +3,8 @@ import * as types from './util/types.js';
 import { deepEqual } from './internal/deep-equal.js';
 import { TextEncoder, TextDecoder } from './internal/encoding.js';
 import { inspect, format, formatWithOptions, stripVTControlCharacters } from './internal/inspect.js';
+import { parseEnv as parseEnvContent } from './internal/dotenv.js';
+import { debounce, throttle } from './internal/debounce.js';
 import { AbortController, AbortSignal } from './internal/event_target.js';
 import { nextTick } from './internal/loop.js';
 import { errnoName, errnoCount, errnoAt, signalNames, signalNumber } from './internal/bytes.js';
@@ -10,9 +12,9 @@ import {
   errFalsyValueRejection, errInvalidArgType, errInvalidArgValue, errOutOfRange, errParseArgsInvalidOptionValue, errParseArgsUnexpectedPositional,
   errParseArgsUnknownOption
 } from './internal/errors.js';
-import { validateFunction, validateOneOf } from './internal/validators.js';
+import { validateFunction, validateOneOf, validateString } from './internal/validators.js';
 
-export { types, TextEncoder, TextDecoder, inspect, format, formatWithOptions, stripVTControlCharacters };
+export { types, TextEncoder, TextDecoder, inspect, format, formatWithOptions, stripVTControlCharacters, debounce, throttle };
 
 export const inherits = (ctor, superCtor) => {
   if (typeof ctor !== 'function') throw errInvalidArgType('ctor', 'Function', ctor);
@@ -135,6 +137,11 @@ export const getSystemErrorMap = () => {
     map.set(-err, errnoName(err));
   }
   return map;
+};
+
+export const parseEnv = content => {
+  validateString(content, 'content');
+  return parseEnvContent(content);
 };
 
 export const toUSVString = string => `${string}`.toWellFormed();
@@ -315,5 +322,6 @@ export const parseArgs = (config = {}) => {
 export default {
   format, formatWithOptions, inspect, inherits, promisify, callbackify, deprecate, debuglog, debug, isDeepStrictEqual, isPartialDeepStrictEqual,
   getSystemErrorName, getSystemErrorMessage, getSystemErrorMap, isArray, toUSVString, aborted, transferableAbortSignal, transferableAbortController,
-  markPromiseAsHandled, convertProcessSignalToExitCode, stripVTControlCharacters, styleText, parseArgs, types, TextEncoder, TextDecoder
+  markPromiseAsHandled, convertProcessSignalToExitCode, stripVTControlCharacters, styleText, parseArgs, parseEnv, debounce, throttle, types, TextEncoder,
+  TextDecoder
 };

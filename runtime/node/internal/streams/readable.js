@@ -6,6 +6,7 @@ import { Stream } from './legacy.js';
 import { eos, addAbortSignal } from './end-of-stream.js';
 import { construct, destroy, destroyer, errorOrDestroy, undestroy } from './destroy.js';
 import { getHighWaterMark } from './utils.js';
+import * as operators from './operators.js';
 import {
   aggregateTwoErrors, errInvalidArgType, errMethodNotImplemented, errStreamNullValues, errStreamPushAfterEof, errStreamUnshiftAfterEnd
 } from '../errors.js';
@@ -832,3 +833,25 @@ Readable.from = (iterable, opts) => {
   });
   return readable;
 };
+
+Readable.prototype.map = function (fn, options) {
+  return Readable.from(operators.map.call(this, fn, options));
+};
+Readable.prototype.filter = function (fn, options) {
+  return Readable.from(operators.filter.call(this, fn, options));
+};
+Readable.prototype.flatMap = function (fn, options) {
+  return Readable.from(operators.flatMap.call(this, fn, options));
+};
+Readable.prototype.drop = function (number, options) {
+  return Readable.from(operators.drop.call(this, number, options));
+};
+Readable.prototype.take = function (number, options) {
+  return Readable.from(operators.take.call(this, number, options));
+};
+Readable.prototype.forEach = operators.forEach;
+Readable.prototype.some = operators.some;
+Readable.prototype.every = operators.every;
+Readable.prototype.find = operators.find;
+Readable.prototype.reduce = operators.reduce;
+Readable.prototype.toArray = operators.toArray;

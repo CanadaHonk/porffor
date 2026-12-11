@@ -4,6 +4,7 @@ import { Writable } from './internal/streams/writable.js';
 import { Duplex } from './internal/streams/duplex.js';
 import { Transform, PassThrough } from './internal/streams/transform.js';
 import { pipeline } from './internal/streams/pipeline.js';
+import { compose } from './internal/streams/compose.js';
 import { destroyer, errorOrDestroy } from './internal/streams/destroy.js';
 import { eos, addAbortSignal } from './internal/streams/end-of-stream.js';
 import { getDefaultHighWaterMark, setDefaultHighWaterMark, isDestroyed, isDisturbed, isErrored, isReadable, isWritable } from './internal/streams/utils.js';
@@ -54,6 +55,7 @@ Stream.Duplex = Duplex;
 Stream.Transform = Transform;
 Stream.PassThrough = PassThrough;
 Stream.pipeline = pipeline;
+Stream.compose = compose;
 Stream.finished = eos;
 Stream.destroy = destroyer;
 Stream.addAbortSignal = addAbortSignal;
@@ -73,7 +75,7 @@ Object.defineProperty(pipeline, customPromisify, { value: promisesPipeline });
 Object.defineProperty(eos, customPromisify, { value: promisesFinished });
 
 export {
-  Stream, Readable, Writable, Duplex, Transform, PassThrough, pipeline, eos as finished, destroyer as destroy, addAbortSignal, promises, getDefaultHighWaterMark,
-  setDefaultHighWaterMark, isDestroyed, isDisturbed, isErrored, isReadable, isWritable, errorOrDestroy, duplexPair
+  Stream, Readable, Writable, Duplex, Transform, PassThrough, pipeline, compose, eos as finished, destroyer as destroy, addAbortSignal, promises,
+  getDefaultHighWaterMark, setDefaultHighWaterMark, isDestroyed, isDisturbed, isErrored, isReadable, isWritable, errorOrDestroy, duplexPair
 };
 export default Stream;

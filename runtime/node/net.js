@@ -10,9 +10,10 @@ import {
 } from './internal/errors.js';
 import { validateNumber, validateInteger, validateInt32, validateString, validateFunction } from './internal/validators.js';
 import { isIP, isIPv4, isIPv6 } from './internal/ip.js';
+import { SocketAddress, BlockList } from './internal/blocklist.js';
 import * as uv from './internal/uv.js';
 
-export { isIP, isIPv4, isIPv6 };
+export { isIP, isIPv4, isIPv6, SocketAddress, BlockList };
 
 let autoSelectFamily = true, autoSelectFamilyAttemptTimeout = 500;
 
@@ -634,6 +635,6 @@ Object.defineProperty(V, 'listening', {
 export const createServer = (options, listener) => new Server(options, listener);
 
 export default {
-  Socket, Server, connect, createConnection, createServer, isIP, isIPv4, isIPv6, getDefaultAutoSelectFamily, setDefaultAutoSelectFamily,
-  getDefaultAutoSelectFamilyAttemptTimeout, setDefaultAutoSelectFamilyAttemptTimeout
+  Socket, Server, BlockList, SocketAddress, connect, createConnection, createServer, isIP, isIPv4, isIPv6, getDefaultAutoSelectFamily,
+  setDefaultAutoSelectFamily, getDefaultAutoSelectFamilyAttemptTimeout, setDefaultAutoSelectFamilyAttemptTimeout
 };

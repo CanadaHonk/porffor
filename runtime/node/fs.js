@@ -1,6 +1,6 @@
 import { Buffer } from './buffer.js';
 import { nextTick } from './internal/loop.js';
-import { dirname, isAbsolute, join, resolve, sep } from './path.js';
+import { basename, dirname, isAbsolute, join, resolve, sep } from './path.js';
 import { abortError, aggregateTwoErrors, errInvalidArgType, errInvalidReturnValue, systemError } from './internal/errors.js';
 import { validateFunction, validateInteger } from './internal/validators.js';
 import * as binding from './internal/fs/binding.js';
@@ -9,10 +9,11 @@ import { ReadStream, WriteStream } from './internal/fs/streams.js';
 import { watch, watchFile, unwatchFile } from './internal/fs/watchers.js';
 import { createInterface } from './readline.js';
 import { Blob } from './internal/blob.js';
+import { GLOBSTAR, parseGlob, matchGlob, matchSegment } from './internal/glob.js';
 
 export { constants, Dirent, Stats, ReadStream, WriteStream, watch, watchFile, unwatchFile };
 
-const { S_IFDIR, S_IFLNK } = constants;
+const { S_IFMT, S_IFDIR, S_IFLNK } = constants;
 
 const callback = cb => {
   validateFunction(cb, 'cb');
@@ -615,6 +616,78 @@ export const openAsBlobSync = (path, options) => new Blob([ readFileSync(path) ]
 
 export const openAsBlob = (path, options) => promises.readFile(getValidatedPath(path)).then(data => new Blob([ data ], { type: options?.type }));
 
+// ** skips dot names and symlinks
+const globPattern = (segments, cwd, excluded, found) => {
+  const entries = dir => {
+    try {
+      const [ names, types ] = binding.readdir(dir);
+      return names.map((name, i) => [ name, types[i] ]);
+    } catch {
+      return [];
+    }
+  };
+  const child = (rel, name) => rel === '' ? name : rel === '/' ? `/${name}` : `${rel}/${name}`;
+
+  const visit = (dir, rel, j) => {
+    if (j === segments.length) return found.add(rel || '.');
+    const segment = segments[j];
+    // trailing slash: directories only
+    if (segment === '' && j === segments.length - 1) {
+      if (binding.tryStat(dir, true)?.isDirectory()) found.add(rel || '.');
+    } else if (segment === '.') {
+      visit(dir, rel, j + 1);
+    } else if (segment === '..') {
+      visit(dirname(dir), rel === '' || rel.endsWith('..') ? child(rel, '..') : dirname(rel) === '.' ? '' : dirname(rel), j + 1);
+    } else if (segment === GLOBSTAR) {
+      visit(dir, rel, j + 1);
+      for (const [ name, type ] of entries(dir)) {
+        if (name[0] === '.' || excluded(child(rel, name), join(dir, name))) continue;
+        if (type === S_IFDIR) visit(join(dir, name), child(rel, name), j);
+          else if (j === segments.length - 1) found.add(child(rel, name));
+      }
+    } else if (typeof segment === 'string') {
+      const path = join(dir, segment);
+      if (binding.tryStat(path, true) && !excluded(child(rel, segment), path)) visit(path, child(rel, segment), j + 1);
+    } else {
+      for (const [ name ] of entries(dir)) {
+        if (matchSegment(segment, name) && !excluded(child(rel, name), join(dir, name))) visit(join(dir, name), child(rel, name), j + 1);
+      }
+    }
+  };
+  if (segments[0] === '') visit('/', '/', 1);
+    else visit(cwd, '', 0);
+};
+
+const globDirent = (path, cwd) => {
+  const name = basename(path), parentPath = dirname(path);
+  return new Dirent(name, binding.tryStat(isAbsolute(path) ? path : join(cwd, path), true).mode & S_IFMT, parentPath);
+};
+
+export const globSync = (pattern, options) => {
+  const patterns = [ pattern ].flat();
+  for (const x of patterns) if (typeof x !== 'string') throw errInvalidArgType('pattern', [ 'string', 'string[]' ], pattern);
+  const cwd = resolve(`${getValidatedPath(options?.cwd ?? '.', 'options.cwd')}`), exclude = options?.exclude, withFileTypes = !!options?.withFileTypes;
+  const excluded = (rel, path) => typeof exclude === 'function' ? exclude(withFileTypes ? globDirent(path, cwd) : rel) : !!exclude?.some(x => matchGlob(rel, x));
+  const found = new Set();
+  for (const x of patterns) for (const segments of parseGlob(x)) globPattern(segments, cwd, excluded, found);
+  return withFileTypes ? [ ...found ].map(path => globDirent(path, cwd)) : [ ...found ];
+};
+
+export function glob(pattern, options, cb) {
+  if (typeof options === 'function') {
+    cb = options;
+    options = undefined;
+  }
+  cb = callback(cb);
+  let result;
+  try {
+    result = globSync(pattern, options);
+  } catch (err) {
+    return nextTick(cb, err);
+  }
+  nextTick(cb, null, result);
+}
+
 export function createReadStream(path, options) {
   return new ReadStream(path, options);
 }
@@ -779,6 +852,9 @@ export const promises = {
   constants,
   copyFile: promisify(copyFile),
   cp: async (src, dest, options) => cpSync(src, dest, options),
+  glob: async function* (pattern, options) {
+    yield* globSync(pattern, options);
+  },
   lchmod: promisify(lchmod),
   lstat: promisify(lstat),
   mkdir: promisify(mkdir),
@@ -811,7 +887,7 @@ export const promises = {
 export default {
   access, accessSync, appendFile, appendFileSync, chmod, chmodSync, chown, chownSync, close, closeSync, constants, copyFile, copyFileSync, cp, cpSync,
   createReadStream, createWriteStream, exists, existsSync, fchmod, fchmodSync, fchown, fchownSync, fdatasync, fdatasyncSync, fstat, fstatSync, fsync, fsyncSync,
-  ftruncate, ftruncateSync, futimes, futimesSync, lchmod, lchmodSync, lchown, lchownSync, link, linkSync, lstat, lstatSync, lutimes, lutimesSync, mkdir,
+  ftruncate, ftruncateSync, futimes, futimesSync, glob, globSync, lchmod, lchmodSync, lchown, lchownSync, link, linkSync, lstat, lstatSync, lutimes, lutimesSync, mkdir,
   mkdirSync, mkdtemp, mkdtempSync, mkdtempDisposableSync, open, openAsBlob, openAsBlobSync, openSync, opendir, opendirSync, promises, read, readFile,
   readFileSync, readSync, readdir, readdirSync, readlink, readlinkSync, readv, readvSync, realpath, realpathSync, rename, renameSync, rm, rmSync, rmdir,
   rmdirSync, stat, statSync, statfs, statfsSync, symlink, symlinkSync, truncate, truncateSync, unlink, unlinkSync, unwatchFile, utimes, utimesSync, watch,

@@ -2,10 +2,11 @@ import './c-helpers.js';
 import { EventEmitter } from './events.js';
 import { Buffer } from './buffer.js';
 import { onBeforeExit, onExit, nextTick, setUncaughtHandler, run, activeResources } from './internal/loop.js';
-import { errInvalidArgType, errInvalidArgValue, errUnhandledRejection } from './internal/errors.js';
-import { parseFileMode, validateObject } from './internal/validators.js';
+import { errInvalidArgType, errInvalidArgValue, errUncaughtExceptionCaptureAlreadySet, errUnhandledRejection } from './internal/errors.js';
+import { parseFileMode, validateFunction, validateObject } from './internal/validators.js';
 import { writeFd, adoptBytes, errnoError, signalNumber, cStrings } from './internal/bytes.js';
 import { getcwd, setCwd, platform } from './internal/host.js';
+import { readEnvFile } from './internal/dotenv.js';
 
 Porffor.c`
 #include <sys/ioctl.h>
@@ -520,6 +521,11 @@ const process = Object.assign(new Process(), {
     process.sourceMapsEnabled = enabled;
   },
   getActiveResourcesInfo: activeResources,
+  // set variables win
+  loadEnvFile: (path = '.env') => {
+    const values = readEnvFile(path);
+    for (const key in values) if (!Object.hasOwn(env, key)) process.env[key] = values[key];
+  },
   _rawDebug: (...args) => writeFd(2, args.join(' ') + '\n')
 });
 setCwd(() => process.cwd());
@@ -550,13 +556,28 @@ const fatal = (err, code = 1) => {
   process.reallyExit(Number(process.exitCode));
 };
 
+let captureCallback = null;
+const auxiliaryCallbacks = [];
+
 const triggerUncaught = (err, origin) => {
   try {
     process.emit('uncaughtExceptionMonitor', err, origin);
-    if (!process.emit('uncaughtException', err, origin)) fatal(err);
+    if (captureCallback !== null) captureCallback(err);
+      else if (!auxiliaryCallbacks.findLast(fn => fn(err) === true) && !process.emit('uncaughtException', err, origin)) fatal(err);
   } catch (thrown) {
     fatal(thrown, 7);
   }
+};
+
+process.setUncaughtExceptionCaptureCallback = fn => {
+  if (fn !== null && typeof fn !== 'function') throw errInvalidArgType('fn', [ 'Function', 'null' ], fn);
+  if (fn !== null && captureCallback !== null) throw errUncaughtExceptionCaptureAlreadySet();
+  captureCallback = fn;
+};
+process.hasUncaughtExceptionCaptureCallback = () => captureCallback !== null;
+process.addUncaughtExceptionCaptureCallback = fn => {
+  validateFunction(fn, 'fn');
+  auxiliaryCallbacks.push(fn);
 };
 
 setUncaughtHandler(err => {
