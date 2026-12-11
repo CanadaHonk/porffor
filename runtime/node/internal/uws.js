@@ -160,7 +160,7 @@ const onEvent = (kind, id, ptr, length, extra) => {
         if (!owner) return;
         if (kind === DATA) owner._uwsData(copyBytes(ptr, length), extra === 1);
           else if (kind === ABORTED) owner._uwsAborted();
-          else owner._uwsWritable();
+          else if (kind === WRITABLE) owner._uwsWritable();
       }
   } catch (err) {
     reportUncaught(err);
