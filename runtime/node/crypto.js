@@ -1478,7 +1478,7 @@ const nodeHash = name => canonical(name?.name ?? name, hashNames).replace('-', '
 
 const normalize = algorithm => {
   if (typeof algorithm === 'string') algorithm = { name: algorithm };
-  const out = { ...algorithm, name: canonical(algorithm.name, [ 'ECDSA', 'RSASSA-PKCS1-v1_5', 'RSA-PSS', 'HMAC', 'Ed25519', 'AES-GCM' ]) };
+  const out = { ...algorithm, name: canonical(algorithm.name, [ 'ECDSA', 'RSASSA-PKCS1-v1_5', 'RSA-PSS', 'HMAC', 'Ed25519', 'AES-GCM', 'PBKDF2', 'HKDF' ]) };
   if (out.hash !== undefined) out.hash = { name: canonical(out.hash.name ?? out.hash, hashNames) };
   return out;
 };
@@ -1499,9 +1499,12 @@ export const CryptoKey = /*@__PURE__*/ tagged(class CryptoKey {
   get usages() { return cryptoKeys.get(this).exposedUsages; }
 }, 'CryptoKey');
 
+const usageOrder = [ 'encrypt', 'decrypt', 'sign', 'verify', 'deriveKey', 'deriveBits', 'wrapKey', 'unwrapKey' ];
+
 const cryptoKey = (key, algorithm, usages, extractable) => {
   const out = Object.create(CryptoKey.prototype);
-  cryptoKeys.set(out, { key, algorithm, usages: [ ...usages ], exposedUsages: [ ...usages ], extractable });
+  usages = usageOrder.filter(x => usages.includes(x));
+  cryptoKeys.set(out, { key, algorithm, usages, exposedUsages: [ ...usages ], extractable });
   return out;
 };
 
@@ -1577,6 +1580,19 @@ const encryptDecrypt = (algorithm, key, data, op) => {
   return toArrayBuffer(out);
 };
 
+const deriveBits = (algorithm, baseKey, length, op) => {
+  const { name, hash, salt, info, iterations } = normalize(algorithm);
+  const slot = cryptoKeys.get(baseKey);
+  if (!slot.usages.includes(op)) throw new DOMException(`baseKey does not have ${op} usage`, 'InvalidAccessError');
+  if (name !== slot.algorithm.name) throw new DOMException('Key algorithm mismatch', 'InvalidAccessError');
+  if (length == null) throw new DOMException('length cannot be null', 'OperationError');
+  if (length % 8 !== 0) throw new DOMException('length must be a multiple of 8', 'OperationError');
+  const key = keyObjects.get(slot.key).data;
+  if (name === 'HKDF') return hkdfSync(nodeHash(hash), key, viewOf(salt), viewOf(info), length >> 3);
+  if (iterations === 0) throw new DOMException('iterations cannot be zero', 'OperationError');
+  return toArrayBuffer(pbkdf2Sync(key, viewOf(salt), iterations, length >> 3, nodeHash(hash)));
+};
+
 const importAsymmetric = (format, keyData, name, namedCurve) => {
   if (format === 'jwk') return keyData.d === undefined ? createPublicKey({ key: keyData, format }) : createPrivateKey({ key: keyData, format });
   const bytes = Buffer.from(viewOf(keyData));
@@ -1619,6 +1635,12 @@ export const subtle = {
       const key = format === 'jwk' ? createSecretKey(keyData.k, 'base64url') : createSecretKey(viewOf(keyData));
       return cryptoKey(key, { name, length: key.symmetricKeySize * 8, hash }, usages, extractable);
     }
+    if (name === 'PBKDF2' || name === 'HKDF') {
+      if (format !== 'raw') throw new DOMException(`Unable to import ${name} using ${format} format`, 'NotSupportedError');
+      if (extractable) throw new DOMException(`${name} keys are not extractable`, 'SyntaxError');
+      if (usages.some(x => x !== 'deriveKey' && x !== 'deriveBits')) throw new DOMException(`Unsupported key usage for a ${name} key`, 'SyntaxError');
+      return cryptoKey(createSecretKey(viewOf(keyData)), { name }, usages, false);
+    }
     if (name === 'AES-GCM') {
       if (format !== 'raw' && format !== 'jwk') throw new DOMException(`Unable to import AES-GCM key with format ${format}`, 'NotSupportedError');
       const key = format === 'jwk' ? createSecretKey(keyData.k, 'base64url') : createSecretKey(viewOf(keyData));
@@ -1637,6 +1659,7 @@ export const subtle = {
 
   async exportKey(format, key) {
     const { key: keyObject, algorithm, usages, extractable } = cryptoKeys.get(key);
+    if (algorithm.name === 'PBKDF2' || algorithm.name === 'HKDF') throw new DOMException(`${algorithm.name} key export is not supported`, 'NotSupportedError');
     if (!extractable) throw new DOMException('key is not extractable', 'InvalidAccessError');
     if (format === 'jwk') {
       const out = { ...keyObject.export({ format: 'jwk' }), key_ops: [ ...usages ], ext: extractable };
@@ -1663,6 +1686,17 @@ export const subtle = {
 
   async verify(algorithm, key, signature, data) {
     return signVerify(algorithm, key, data, viewOf(signature));
+  },
+
+  async deriveBits(algorithm, baseKey, length) {
+    return deriveBits(algorithm, baseKey, length, 'deriveBits');
+  },
+
+  // hmac keys default to the hash's block size
+  async deriveKey(algorithm, baseKey, derivedKeyAlgorithm, extractable, usages) {
+    const derived = normalize(derivedKeyAlgorithm);
+    const length = derived.length ?? (derived.name === 'HMAC' ? (derived.hash.name === 'SHA-384' || derived.hash.name === 'SHA-512' ? 1024 : 512) : undefined);
+    return subtle.importKey('raw', deriveBits(algorithm, baseKey, length, 'deriveKey'), derivedKeyAlgorithm, extractable, usages);
   }
 };
 
