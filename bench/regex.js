@@ -10,7 +10,7 @@ function getData() {
 }
 
 const html1 = getWikipedia();
-const re1 = /<(?!area|br|col|embed|hr|img|input|link|meta|param)(([a-z][^\/\0>\x20\t\r\n\f]*)[^>]*)\/>/;
+const re1 = /<(?!area|br|col|embed|hr|img|input|link|meta|param)(([a-z][^/\0>\x20\t\r\n\f]*)[^>]*)\/>/;
 
 for (let i = 0; i < 1000; ++i) {
     re1.test(html1);

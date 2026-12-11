@@ -1,6 +1,6 @@
 const onByDefault = [ 'indirectCalls', 'optUnused', 'optTypes', 'ctHash', 'closures', 'lazyObjects', 'ic' ];
 
-const nameToKey = x => (x === 'secure' ? 'safe' : x).replace(/[a-z]\-[a-z]/g, y => `${y[0]}${y[2].toUpperCase()}`);
+const nameToKey = x => (x === 'secure' ? 'safe' : x).replace(/[a-z]-[a-z]/g, y => `${y[0]}${y[2].toUpperCase()}`);
 
 const getPrefs = () => {
   const prefs = globalThis.Prefs = {};
