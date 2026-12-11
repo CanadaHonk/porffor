@@ -102,7 +102,7 @@ W.getColorDepth = function (env = process.env) {
   if (env.COLORTERM === 'truecolor' || env.COLORTERM === '24bit') return COLORS_16m;
   if (env.TERM) {
     if (/truecolor/.test(env.TERM)) return COLORS_16m;
-    if (/^xterm-256/.test(env.TERM)) return COLORS_256;
+    if (env.TERM.startsWith('xterm-256')) return COLORS_256;
     const term = env.TERM.toLowerCase();
     if (TERM_ENVS.includes(term) || TERM_ENVS_REG_EXP.some(x => x.test(term))) return COLORS_16;
   }

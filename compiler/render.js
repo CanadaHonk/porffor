@@ -1659,14 +1659,14 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
       const name = sanitize(g.name);
       if (g.type === T.jsval) markGlobalRootLines.push(`  porf_gc_mark_js(${name}.val, ${name}.type);`);
       else if (g.type === T.ptr || (g.type === T.i32 && /(?:underlyingStore|underlyingBuckets|shapeTable|shapeHash|icMega|__Porffor_regex_cache)$/.test(g.name))) {
-        if (/underlyingStore$/.test(g.name)) {
+        if (g.name.endsWith('underlyingStore')) {
           const buckets = sanitize(g.name.replace(/underlyingStore$/, 'underlyingBuckets'));
           const bucketsCap = sanitize(g.name.replace(/underlyingStore$/, 'underlyingBucketsCap'));
           markUnderlyingLines.push(`  changed |= porf_gc_mark_underlying_store((i32)${name});`);
           compactUnderlyingLines.push(`  if (porf_gc_compact_underlying_store((i32)${name})) { ${buckets} = 0; ${bucketsCap} = 0; }`);
         }
-        else if (/shapeTable$/.test(g.name)) markGlobalRawLines.push(`  porf_gc_mark_shapes((i32)${name}, (i32)${sanitize(g.name.replace(/shapeTable$/, 'shapeCount'))});`);
-        else if (/__Porffor_regex_cache$/.test(g.name)) markGlobalRawLines.push(`  porf_gc_mark_regex_cache((i32)${name});`);
+        else if (g.name.endsWith('shapeTable')) markGlobalRawLines.push(`  porf_gc_mark_shapes((i32)${name}, (i32)${sanitize(g.name.replace(/shapeTable$/, 'shapeCount'))});`);
+        else if (g.name.endsWith('__Porffor_regex_cache')) markGlobalRawLines.push(`  porf_gc_mark_regex_cache((i32)${name});`);
         else if (/getptr_/.test(g.name)) {
           const builtinName = g.name.slice(g.name.lastIndexOf('getptr_') + 'getptr_'.length);
           markGlobalRootLines.push(`  if (${name} != 0) porf_gc_mark_js((f64)${name}, ${funcByName.has(builtinName) ? TYPES.function : TYPES.object});`);
