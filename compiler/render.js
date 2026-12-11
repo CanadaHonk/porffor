@@ -272,14 +272,39 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
   const jsArg = n => n[N_TYPE] === T.jsval ? rx(n, P_COMMA) : `porf_box_num(${rx(n, P_COMMA)})`;
   const packArg = n => `porf_pack(${jsArg(n)})`;
 
-  // dynamic calls with few args pass them in registers to a per-func thunk
-  const DYN_REGS = 6;
+  // dynamic calls with few args pass them in registers to a per-func thunk, found through a table
+  const DYN_REGS = 4;
   const hasParam = (f, name) => f.params.some(p => p.name === name);
   const dynRegThunk = f => f.indirect && coroKind(f) === 0 && !hasParam(f, '#rest') && !hasParam(f, '#allargs');
   const dynRegs = (n = DYN_REGS) => Array.from({ length: n }, (_, j) => `jsval a${j}`);
   const dynCallParams = n => [ 'jsval fn', 'jsval thisv', ...dynRegs(n) ].join(', ');
   const dynThunkParams = [ 'u64 ra', 'jsval thisv', ...dynRegs() ].join(', ');
+  const dynHead = (rec, argc, thisv) => `(u64)(${rec}) | ((u64)(${argc}) << 32), ${thisv}`;
   let usesDynReg = false;
+  const dynTableDecls = () => `#if PORF_THK_REL
+extern const i32 porf_thk_rel[] __attribute__((visibility("hidden")));
+#define porf_thk_of(idx) ((porf_thk_t)((const char*)porf_thk_rel + porf_thk_rel[idx]))
+#else
+extern const porf_thk_t porf_thk_ptr[];
+#define porf_thk_of(idx) (porf_thk_ptr[idx])
+#endif
+extern const u32 porf_thk_count;
+${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_call_nonfn${n}(${dynCallParams(n)});\n`).join('')}`;
+  const dynCallDefs = () => {
+    let out = '';
+    for (let n = 0; n <= DYN_REGS; n++) {
+      const regs = Array.from({ length: DYN_REGS }, (_, j) => j < n ? `a${j}` : 'JV_UNDEFINED');
+      out += `${split ? '' : 'static inline '}PORF_CC jsval porf_call${n}(${dynCallParams(n)}) {
+  if (__builtin_expect(porf_jv_type(fn) != ${TYPES.function}, 0)) return porf_call_nonfn${n}(fn, thisv${regs.slice(0, n).map(x => ', ' + x).join('')});
+  const u32 rec = (u32)fn.val;
+  const u32 idx = *(u32*)(MEM + rec);
+  if (__builtin_expect(idx >= porf_thk_count, 0)) porf_unreachable("bad function index");
+  return porf_thk_of(idx)(${dynHead('rec', n, 'thisv')}, ${regs.join(', ')});
+}
+`;
+    }
+    return out;
+  };
 
   let usesMath = false;
   let usesCoro = false;
@@ -1596,7 +1621,10 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     `${st}jsval porf_call_dynamic(jsval fn, jsval thisv, jsval newtv, i32 argc, jsbits* argv);\n`,
     `${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr);\n`
   ];
-  if (usesDynReg) for (let n = 0; n <= DYN_REGS; n++) linkProtos.push(`${split ? '' : 'static inline '}PORF_CC jsval porf_call${n}(${dynCallParams(n)});\n`);
+  if (usesDynReg) {
+    linkProtos.push(`typedef PORF_CC jsval (*porf_thk_t)(${dynThunkParams});\n`, dynTableDecls());
+    for (let n = 0; n <= DYN_REGS; n++) linkProtos.push(`${split ? '' : 'static inline '}PORF_CC jsval porf_call${n}(${dynCallParams(n)});\n`);
+  }
   if (usesSyncAsync) linkProtos.push(`${st}jsval porf_async_call_sync(u32 idx, jsval callee, u32 env, jsval thisv, jsval newtv, i32 argc, jsbits* argv);\n`);
   if (usesCoro) {
     // coroutine entry points called from user code / builtins above their definitions
@@ -1680,22 +1708,21 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
 
   if (usesDynReg) {
     const regsVoid = dynRegs().map((_, j) => `(void)a${j};`).join(' ');
-    emit(`${st}PORF_CC jsval porf_thk_slow(${dynThunkParams}) {
+    emit(`${st}PORF_THK_ATTR PORF_CC jsval porf_thk_slow(${dynThunkParams}) {
   jsbits argv[${DYN_REGS}] = { ${dynRegs().map((_, j) => `porf_pack(a${j})`).join(', ')} };
   return porf_call_dynamic(porf_box((f64)(u32)ra, ${TYPES.function}), thisv, JV_UNDEFINED, (i32)(ra >> 32), argv);
 }
-${st}PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
+${st}PORF_THK_ATTR PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
   (void)ra; (void)thisv; ${regsVoid}
   porf_unreachable("uncompiled function");
   return JV_UNDEFINED;
 }
 `);
-    // a switch, not a pointer table which needs a relocation per entry
-    const thunked = [], slow = [];
+    const thkOf = [];
     for (let i = 0; i < linkFuncs.length; i++) {
       const f = linkFuncs[i];
       if (!dynRegThunk(f)) {
-        if (f.indirect || needsCoro(f) || isSyncAsync(f)) slow.push(i);
+        thkOf[i] = f.indirect || needsCoro(f) || isSyncAsync(f) ? 'porf_thk_slow' : 'porf_thk_bad';
         continue;
       }
       const body = dynInvokeCall(f, {
@@ -1705,32 +1732,30 @@ ${st}PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
         newtv: 'JV_UNDEFINED',
         arg: j => j < DYN_REGS ? `a${j}` : 'JV_UNDEFINED'
       });
-      emit(`${st}PORF_CC jsval porf_thk_${i}(${dynThunkParams}) { (void)ra; (void)thisv; ${regsVoid} ${body} }\n`);
-      thunked.push(i);
+      emit(`${st}PORF_THK_ATTR PORF_CC jsval porf_thk_${i}(${dynThunkParams}) { (void)ra; (void)thisv; ${regsVoid} ${body} }\n`);
+      thkOf[i] = `porf_thk_${i}`;
     }
-    const thunkArgs = [ 'ra', 'thisv', ...dynRegs().map((_, j) => `a${j}`) ].join(', ');
-    emit(`${st}PORF_NOINLINE PORF_CC jsval porf_thk(${dynThunkParams}) {\n  switch (*(u32*)(MEM + (u32)ra)) {\n`);
-    for (const i of thunked) emit(`    case ${i}u: return porf_thk_${i}(${thunkArgs});\n`);
-    if (slow.length > 0) emit(`    ${slow.map(i => `case ${i}u:`).join(' ')} return porf_thk_slow(${thunkArgs});\n`);
-    emit(`  }\n  return porf_thk_bad(${thunkArgs});\n}\n\n`);
-
-    for (let n = 0; n <= DYN_REGS; n++) {
-      const regs = Array.from({ length: DYN_REGS }, (_, j) => j < n ? `a${j}` : 'JV_UNDEFINED');
-      emit(`${split ? '' : 'static inline '}PORF_CC jsval porf_call${n}(${dynCallParams(n)}) {
-  if (porf_jv_type(fn) != ${TYPES.function}) {
-    ${proxyCall ? `if (porf_jv_type(fn) == ${TYPES.proxy}) {
-      jsbits argv[${n || 1}] = { ${n ? regs.slice(0, n).map(x => `porf_pack(${x})`).join(', ') : '0'} };
-      return porf_call_dynamic(fn, thisv, JV_UNDEFINED, ${n}, argv);
-    }` : ''}
-    porf_throw_new(${TYPES.typeerror}, 0);
-  }
-  const u32 rec = (u32)fn.val;
-  const u32 idx = *(u32*)(MEM + rec);
-  if (idx >= ${linkFuncs.length}u) porf_unreachable("bad function index");
-  return porf_thk((u64)rec | ((u64)${n} << 32), thisv, ${regs.join(', ')});
+    // offsets from the table itself need no dynamic relocations in pie
+    emit(`#if PORF_THK_REL
+__asm__(".pushsection .rodata.porf_thk_rel,\\"a\\"\\n.p2align 2\\n.globl " PORF_ASYM(porf_thk_rel) "\\n.hidden " PORF_ASYM(porf_thk_rel) "\\n" PORF_ASYM(porf_thk_rel) ":\\n"
+${thkOf.map(x => `  ".long " PORF_ASYM(${x}) " - " PORF_ASYM(porf_thk_rel) "\\n"`).join('\n')}
+  ".popsection\\n");
+#else
+const porf_thk_t porf_thk_ptr[] = { ${thkOf.join(', ') || 'porf_thk_bad'} };
+#endif
+const u32 porf_thk_count = ${linkFuncs.length}u;
+`);
+    // proxies and throws
+    for (let n = 0; n <= DYN_REGS; n++) emit(`${st}PORF_NOINLINE jsval porf_call_nonfn${n}(${dynCallParams(n)}) {
+  ${proxyCall ? `if (porf_jv_type(fn) == ${TYPES.proxy}) {
+    jsbits argv[${n || 1}] = { ${n ? dynRegs(n).map((_, j) => `porf_pack(a${j})`).join(', ') : '0'} };
+    return porf_call_dynamic(fn, thisv, JV_UNDEFINED, ${n}, argv);
+  }` : `(void)thisv;${dynRegs(n).map((_, j) => ` (void)a${j};`).join('')}`}
+  porf_throw_new(${TYPES.typeerror}, 0);
+  return JV_UNDEFINED;
 }
 `);
-    }
+    emit(dynCallDefs());
   }
 
   // fn values are records [fnIdx u32][env u32], funcs a thunk fully serves fall through to it
@@ -1760,7 +1785,7 @@ ${st}PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
     emit('  switch (porf_invoke_shape[slot]) {\n');
     for (const [ call, shape ] of invokeShapes) emit(`    case ${shape}: ${call}\n`);
     emit('  }\n');
-    if (usesDynReg) emit(`  return porf_thk((u64)(u32)callee.val | ((u64)(u32)argc << 32), thisv, ${dynRegs().map((_, j) => `argc > ${j} ? porf_unpack(argv[${j}]) : JV_UNDEFINED`).join(', ')});\n}\n`);
+    if (usesDynReg) emit(`  return porf_thk_of(idx)(${dynHead('(u32)callee.val', '(u32)argc', 'thisv')}, ${dynRegs().map((_, j) => `argc > ${j} ? porf_unpack(argv[${j}]) : JV_UNDEFINED`).join(', ')});\n}\n`);
       else emit('  porf_unreachable("uncompiled function");\n  return JV_UNDEFINED;\n}\n');
 
     if (usesCoro) {
@@ -4325,6 +4350,19 @@ typedef u64 jsbits;
 ${st}u8* PORF_SET_ONCE porf_mem;
 #define MEM porf_mem
 #define PORF_NOINLINE __attribute__((noinline))
+// only referenced from the thunk table
+#define PORF_THK_ATTR __attribute__((noinline, used))
+#define PORF_STR2_(x) #x
+#define PORF_STR_(x) PORF_STR2_(x)
+#define PORF_ASYM(x) PORF_STR_(__USER_LABEL_PREFIX__) #x
+#ifndef PORF_THK_REL
+// gcc lto can split the table's asm from the thunks
+#if defined(__clang__) && defined(__ELF__) && (defined(__x86_64__) || defined(__aarch64__))
+#define PORF_THK_REL 1
+#else
+#define PORF_THK_REL 0
+#endif
+#endif
 // js functions take and return a jsval's number in a float register and its type in a general one
 #if defined(__clang__) && defined(__aarch64__)
 #define PORF_CC __attribute__((swiftcall))
