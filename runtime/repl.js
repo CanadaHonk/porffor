@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
 import compile from '../compiler/index.js';
+import runtimeImports, { globals as runtimeGlobals } from './node/sources.js';
 
 // one dir for the session: native units cache by entry path
 const tmp = fs.mkdtempSync('/tmp/porffor-repl-');
@@ -19,7 +20,7 @@ const runNativeSource = (source, output, module = Prefs.module) => {
     Prefs.o = outFile;
     Prefs.quiet = true;
 
-    compile(source, module);
+    compile(source, module, { runtimeImports, runtimeGlobals, file: inputFile });
     try {
       const out = execFileSync(outFile, [], { encoding: 'utf8', stdio: [ 'ignore', 'pipe', 'pipe' ] });
       if (out) output(out);
