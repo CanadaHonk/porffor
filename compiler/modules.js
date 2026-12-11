@@ -159,6 +159,21 @@ const nearestPackage = dir => {
 // runtime builtins live under a sentinel dir; their sources come from the runtimeImports dict
 const RUNTIME_ROOT = '/@porffor-runtime';
 
+// package.json "sideEffects": false, or a list of paths and globs the file is not in
+const sideEffectFree = file => {
+  if (file.startsWith('data:') || file.startsWith(RUNTIME_ROOT)) return false;
+  const pkgDir = nearestPackage(dirname(file));
+  const sideEffects = pkgDir && readJson(pkgDir + '/package.json').sideEffects;
+  if (sideEffects === false) return true;
+  if (!Array.isArray(sideEffects)) return false;
+  const rel = file.slice(pkgDir.length + 1);
+  return !sideEffects.some(x => globRegex(x.replace(/^\.\//, '')).test(rel));
+};
+
+// like bundlers, a glob without a slash matches a file name in any directory
+const globRegex = glob => new RegExp('^' + (glob.includes('/') ? '' : '(?:.*/)?') +
+  glob.replace(/\*\*\/|\*|\?|[.+^${}()|[\]\\]/g, c => c === '**/' ? '(?:.*/)?' : c === '*' ? '[^/]*' : c === '?' ? '[^/]' : '\\' + c) + '$');
+
 // internals are runtime-only, node:test-style builtins need the prefix like in node
 const PREFIX_ONLY = new Set([ 'test', 'test/reporters', 'sqlite', 'sea', 'ffi' ]);
 const builtinKey = (name, from, prefixed) => {
@@ -1037,13 +1052,57 @@ export default (entrySource, entryFile, opts = {}) => {
   };
   const throwExpr = (message, error = 'Error', props) => ({ type: 'CallExpression', optional: false, arguments: [], callee: { type: 'ArrowFunctionExpression', params: [], async: false, generator: false, expression: false, body: { type: 'BlockStatement', body: [ throwNew(error, message, props) ] } } });
 
+  // a side effect free module's named reexports, by name: its source and the name there (* for a namespace)
+  const reexportsSeen = new Map();
+  const reexportsOf = file => {
+    if (reexportsSeen.has(file)) return reexportsSeen.get(file);
+    let out = null;
+    const source = sideEffectFree(file) && fs.readFileSync(file, 'utf8');
+    if (source && isEsmSource(file, source)) {
+      out = new Map();
+      for (const node of parse(source, { module: true, ts: /\.[cm]?tsx?$/.test(file) }).body) {
+        if (node.type === 'ExportAllDeclaration' && node.exported) out.set(exportName(node.exported), { source: node.source.value, name: '*' });
+        if (node.type === 'ExportNamedDeclaration' && node.source && node.exportKind !== 'type') {
+          for (const spec of node.specifiers) if (spec.exportKind !== 'type') out.set(exportName(spec.exported), { source: node.source.value, name: exportName(spec.local) });
+        }
+      }
+    }
+    reexportsSeen.set(file, out);
+    return out;
+  };
+  // named imports of reexports import from their sources instead, so a barrel's unused modules never load
+  const splitReexports = (mod, node) => {
+    if (node.phase === 'defer' || node.attributes?.length) return null;
+    const specs = node.specifiers.filter(x => x.importKind !== 'type');
+    if (specs.length === 0 || specs.some(x => x.type !== 'ImportSpecifier')) return null;
+    try {
+      const file = resolve(node.source.value, mod.file, !mod.esm, runtime);
+      const reexports = reexportsOf(file);
+      if (!reexports || !specs.every(x => reexports.has(exportName(x.imported)))) return null;
+      return specs.map(x => {
+        const r = reexports.get(exportName(x.imported));
+        return { type: 'ImportDeclaration', source: literal(resolve(r.source, file, false, runtime)), attributes: [],
+          specifiers: [ r.name === '*' ? { type: 'ImportNamespaceSpecifier', local: x.local } : { type: 'ImportSpecifier', imported: ident(r.name), local: x.local } ] };
+      });
+    } catch {
+      return null;
+    }
+  };
+
   // import/export syntax becomes binding records, the rest of the body stays
   const collectModule = mod => {
     const body = [];
-    for (const node of mod.body) {
+    const nodes = [ ...mod.body ];
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
       switch (node.type) {
         case 'ImportDeclaration': {
           if (node.importKind === 'type') break;
+          const split = splitReexports(mod, node);
+          if (split) {
+            nodes.splice(i + 1, 0, ...split);
+            break;
+          }
           const deferred = node.phase === 'defer';
           const d = dep(mod, node, false, deferred ? 'deferred' : null);
           if (node.specifiers.length === 0) (mod.sideDeps ??= []).push(d);
@@ -1971,8 +2030,8 @@ export default (entrySource, entryFile, opts = {}) => {
     }
   }
 
-  // runtime code kept by reachability: decls wait for a reference, modules for a read of their names, members for their key
-  const droppable = new Set(order.filter(mod => runtimeUnits.has(mod.id) && mod.exports.size > 0 && !mod.lazy && !mod.dynamic).map(mod => mod.id));
+  // runtime and side effect free package code kept by reachability: decls wait for a reference, modules for a read of their names, members for their key
+  const droppable = new Set(order.filter(mod => (runtimeUnits.has(mod.id) || (!mod.entry && sideEffectFree(mod.file))) && mod.exports.size > 0 && !mod.lazy && !mod.dynamic).map(mod => mod.id));
   const sideDeps = new Map(order.map(mod => [ mod.id, (mod.sideDeps ?? []).map(d => d.id) ]));
   const unitOf = x => x._unit ?? x._hoistedUnit;
   const liveNames = new Set(IMPLICIT_NAMES), liveIds = new Set(), liveUnits = new Set();
