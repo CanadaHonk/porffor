@@ -101,6 +101,7 @@ export const validatePort = (port, name = 'Port', allowZero = true) => {
   return port | 0;
 };
 export const errInvalidIpAddress = ip => make(TypeError, 'ERR_INVALID_IP_ADDRESS', `Invalid IP address: ${ip}`);
+export const errInvalidBufferSize = bits => make(RangeError, 'ERR_INVALID_BUFFER_SIZE', `Buffer size must be a multiple of ${bits}-bits`);
 export const errBufferOutOfBounds = name => make(RangeError, 'ERR_BUFFER_OUT_OF_BOUNDS', name ? `"${name}" is outside of buffer bounds` : 'Attempt to access memory outside buffer bounds');
 // info is { errno, code, message, syscall } of the failed call
 export const systemError = (code, prefix, info) => {

@@ -1,5 +1,5 @@
 import { encodeUtf8, encodeLatin1, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes } from './internal/bytes.js';
-import { errBufferOutOfBounds, errInvalidArgType, errInvalidArgValue, errOutOfRange, errStringTooLong, errUnknownEncoding } from './internal/errors.js';
+import { errBufferOutOfBounds, errInvalidArgType, errInvalidBufferSize, errInvalidArgValue, errOutOfRange, errStringTooLong, errUnknownEncoding } from './internal/errors.js';
 import { validateInteger, validateNumber, validateString } from './internal/validators.js';
 import { Blob, File } from './internal/blob.js';
 import { DOMException } from './internal/domexception.js';
@@ -435,6 +435,30 @@ proto.toJSON = function toJSON() {
   const data = new Array(this.length);
   for (let i = 0; i < this.length; ++i) data[i] = this[i];
   return { type: 'Buffer', data };
+};
+
+const swap = (buf, size) => {
+  if (buf.length % size !== 0) throw errInvalidBufferSize(size * 8);
+  for (let i = 0; i < buf.length; i += size) {
+    for (let a = i, b = i + size - 1; a < b; a++, b--) {
+      const byte = buf[a];
+      buf[a] = buf[b];
+      buf[b] = byte;
+    }
+  }
+  return buf;
+};
+
+proto.swap16 = function swap16() {
+  return swap(this, 2);
+};
+
+proto.swap32 = function swap32() {
+  return swap(this, 4);
+};
+
+proto.swap64 = function swap64() {
+  return swap(this, 8);
 };
 
 const adjustOffset = (offset, length) => {
