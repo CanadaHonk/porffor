@@ -6902,7 +6902,8 @@ export default (program, opts = {}) => {
   definedKeys = collectDefinedKeys(program);
   globalObjectUsed = usesGlobalObject(program, !Prefs.module);
   if (Prefs.p) {
-    const last = getLastNode(program.body);
+    // skip statements the linker appends
+    const last = getLastNode(program.body.filter(x => !x._linkerAppended));
     const lastIndex = program.body.indexOf(last);
     if (lastIndex !== -1 && last.type === 'ExpressionStatement') {
       program.body.splice(lastIndex, 1,

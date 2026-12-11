@@ -1676,7 +1676,7 @@ export default (entrySource, entryFile, opts = {}) => {
     const serveMod = load(RUNTIME_ROOT + '/node/internal/serve.js');
     entryMod.deps.push(serveMod);
     renamePending();
-    entryMod.body.push({ type: 'ExpressionStatement', expression: {
+    entryMod.body.push({ type: 'ExpressionStatement', _linkerAppended: true, expression: {
       type: 'CallExpression', optional: false, callee: exportExpr(resolveExport(serveMod, 'serveDefault')), arguments: [ exportExpr(resolveExport(entryMod, 'default')) ]
     } });
   }
@@ -1706,7 +1706,7 @@ export default (entrySource, entryFile, opts = {}) => {
 
   // timers and process exit events run once the entry finishes
   if (modules.has(RUNTIME_ROOT + '/node/internal/loop.js')) entryMod.body.push({
-    type: 'ExpressionStatement',
+    type: 'ExpressionStatement', _linkerAppended: true,
     expression: { type: 'ChainExpression', expression: { type: 'CallExpression', optional: true, arguments: [], callee: member(ident('globalThis'), '__porffor_node_loop') } }
   });
 
