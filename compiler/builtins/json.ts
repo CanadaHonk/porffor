@@ -248,7 +248,7 @@ export const __Porffor_json_serialize = (_buffer: i32, value: any, depth: i32, s
 
     // own keys only, for..in also walks inherited ones
     const inherited: i32 = __Porffor_object_hasInheritedEnumerable(value);
-    for (const key: any in value) {
+    for (const key in value) {
       // skip symbol keys
       if (Porffor.type(key) == Porffor.TYPES.symbol) continue;
       if (inherited && !__Object_hasOwn(value, key)) continue;
