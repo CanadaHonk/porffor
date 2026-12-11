@@ -3307,6 +3307,7 @@ static int porf_gc_should_rescan_marked_body(i32 body, i32 type) {
     case ${TYPES.int16array}:
     case ${TYPES.uint32array}:
     case ${TYPES.int32array}:
+    case ${TYPES.float16array}:
     case ${TYPES.float32array}:
     case ${TYPES.float64array}:
     case ${TYPES.bigint64array}:
@@ -3445,6 +3446,7 @@ weakmap_seen:
     case ${TYPES.int16array}:
     case ${TYPES.uint32array}:
     case ${TYPES.int32array}:
+    case ${TYPES.float16array}:
     case ${TYPES.float32array}:
     case ${TYPES.float64array}:
     case ${TYPES.bigint64array}:

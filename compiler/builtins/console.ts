@@ -65,7 +65,7 @@ export const __Porffor_consoleColors = (): boolean => {
 };
 
 export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleColors(), depth: number = 0): void => {
-  const __Porffor_printArray = (arg: any[]|Uint8Array|Int8Array|Uint8ClampedArray|Uint16Array|Int16Array|Uint32Array|Int32Array|Float32Array|Float64Array, colors: boolean, length: boolean = false) => {
+  const __Porffor_printArray = (arg: any[]|Uint8Array|Int8Array|Uint8ClampedArray|Uint16Array|Int16Array|Uint32Array|Int32Array|Float16Array|Float32Array|Float64Array, colors: boolean, length: boolean = false) => {
     const arrLen: i32 = arg.length;
     if (length) {
       Porffor.printStatic('(');
@@ -214,47 +214,16 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
       return;
 
     case Porffor.TYPES.uint8array:
-      Porffor.printStatic('Uint8Array');
-      __Porffor_printArray(arg, colors, true);
-      return;
-
     case Porffor.TYPES.int8array:
-      Porffor.printStatic('Int8Array');
-      __Porffor_printArray(arg, colors, true);
-      return;
-
     case Porffor.TYPES.uint8clampedarray:
-      Porffor.printStatic('Uint8ClampedArray');
-      __Porffor_printArray(arg, colors, true);
-      return;
-
     case Porffor.TYPES.uint16array:
-      Porffor.printStatic('Uint16Array');
-      __Porffor_printArray(arg, colors, true);
-      return;
-
     case Porffor.TYPES.int16array:
-      Porffor.printStatic('Int16Array');
-      __Porffor_printArray(arg, colors, true);
-      return;
-
     case Porffor.TYPES.uint32array:
-      Porffor.printStatic('Uint32Array');
-      __Porffor_printArray(arg, colors, true);
-      return;
-
     case Porffor.TYPES.int32array:
-      Porffor.printStatic('Int32Array');
-      __Porffor_printArray(arg, colors, true);
-      return;
-
+    case Porffor.TYPES.float16array:
     case Porffor.TYPES.float32array:
-      Porffor.printStatic('Float32Array');
-      __Porffor_printArray(arg, colors, true);
-      return;
-
     case Porffor.TYPES.float64array:
-      Porffor.printStatic('Float64Array');
+      __Porffor_printString(Porffor.typeName(Porffor.type(arg)));
       __Porffor_printArray(arg, colors, true);
       return;
 

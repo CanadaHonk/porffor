@@ -4910,6 +4910,7 @@ const typedArrayElements = {
   [TYPES.int16array]: [ 'i16', 2, true ],
   [TYPES.uint32array]: [ 'u32', 4, false ],
   [TYPES.int32array]: [ 'i32', 4, true ],
+  [TYPES.float16array]: [ 'u16', 2, false ],
   [TYPES.float32array]: [ 'f32', 4, true ],
   [TYPES.float64array]: [ 'f64', 8, true ],
   [TYPES.bigint64array]: [ 'i64', 8, true ],
@@ -4938,6 +4939,7 @@ const typedArrayIndex = (scope, obj, prop, write = false) => {
 const typedArrayLoad = (scope, obj, idx, t) => {
   const [ ctype, size, signed ] = typedArrayElements[t];
   const loaded = Load(ctype, typedArrayElementAddr(obj, idx, size), 4);
+  if (t === TYPES.float16array) return coerceValue(builtinCall(scope, '__Porffor_dataview_f16ToF64', [ loaded ]), T.jsval);
   const big = ctype === 'i64' ? builtinCall(scope, signed ? '__Porffor_bigint_fromS64' : '__Porffor_bigint_fromU64', [ loaded ]) : null;
   return big
     ? (big[N_TYPE] === T.jsval ? big : Box(big, Const(T.i32, TYPES.bigint)))
@@ -4971,6 +4973,7 @@ const typedArraySet = (scope, obj, prop, t, v) => {
     let stored;
     if (ctype === 'i64') stored = builtinCall(scope, '__Porffor_bigint_toI64', [ n ]);
       else if (ctype === 'f32' || ctype === 'f64') stored = n;
+      else if (t === TYPES.float16array) stored = coerceValue(builtinCall(scope, '__Porffor_dataview_f64ToF16', [ n ]), T.u32);
       else if (t === TYPES.uint8clampedarray) stored = Convert(T.u32, Un('nearest', T.f64, Bin('min', T.f64, n, Const(T.f64, 255))), 0);
       else stored = toUint32(scope, n);
     stmt(scope, Store(ctype, addr, 4, stored));

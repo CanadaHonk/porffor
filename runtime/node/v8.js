@@ -20,7 +20,7 @@ const cloneError = message => new DOMException(message, 'DataCloneError');
 // objects that don't clone: ports (unless transferred) and markAsUncloneable's
 export const uncloneable = new WeakSet();
 
-const views = [ Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array, DataView ];
+const views = [ Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float16Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array, DataView ];
 const errors = [ Error, TypeError, RangeError, SyntaxError, ReferenceError, EvalError, URIError ];
 
 // structured clones as json: values json can't hold are tagged, repeat objects refer back, transferred ports go by index

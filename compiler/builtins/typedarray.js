@@ -1,13 +1,14 @@
 export default async () => {
   // typedarray layout: length (i32, -1 if dynamic), dataPtr (i32, buffer + 4 + byteOffset), byteOffset (i32), fixed length (i32, -1 if length-tracking)
 
-  const ctors = [ 'Uint8Clamped', 'Uint8', 'Int8', 'Uint16', 'Int16', 'Uint32', 'Int32', 'BigUint64', 'BigInt64', 'Float32', 'Float64' ];
+  const ctors = [ 'Uint8Clamped', 'Uint8', 'Int8', 'Uint16', 'Int16', 'Uint32', 'Int32', 'BigUint64', 'BigInt64', 'Float16', 'Float32', 'Float64' ];
 
   let out = `
 export const __Porffor_typedArray_bpe = (t: i32): i32 => {
   if (t <= Porffor.TYPES.int8array) return 1;
   if (t <= Porffor.TYPES.int16array) return 2;
   if (t <= Porffor.TYPES.int32array) return 4;
+  if (t == Porffor.TYPES.float16array) return 2;
   if (t == Porffor.TYPES.float32array) return 4;
   return 8;
 };
