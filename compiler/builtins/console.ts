@@ -491,25 +491,38 @@ export const __console_assert = (assertion: any, ...args: any[]): void => {
   Porffor.printStatic('\n');
 };
 
-export const __Porffor_dirObject = (obj: any, colors: boolean, depth: i32, showHidden: boolean): void => {
-  if (Porffor.type(obj) != Porffor.TYPES.object || depth == 0) {
+export const __Porffor_dirObject = (obj: any, colors: boolean, depth: number, showHidden: boolean): void => {
+  if (Porffor.type(obj) != Porffor.TYPES.object || obj == null) {
     __Porffor_print(obj, colors);
     return;
   }
 
-  Porffor.printStatic('{ ');
+  // nested past depth, like node
+  if (depth < 0) {
+    Porffor.printStatic('[Object]');
+    return;
+  }
 
-  const keys = __Object_keys(obj);
-  const keysLen = keys.length - 1;
-  for (let i: i32 = 0; i <= keysLen; i++) {
-    const key = keys[i];
+  const keys: any[] = showHidden ? __Object_getOwnPropertyNames(obj) : __Object_keys(obj);
+  const keysLen: i32 = keys.length;
+  if (keysLen == 0) {
+    Porffor.printStatic('{}');
+    return;
+  }
+
+  Porffor.printStatic('{ ');
+  for (let i: i32 = 0; i < keysLen; i++) {
+    const key: any = keys[i];
+    // non-enumerable keys only show with showHidden, as [key]
+    const hidden: boolean = showHidden && (__Porffor_object_slotFlags(obj, __Porffor_object_find(obj, key, __Porffor_object_hash(key)) - 1) & 0b0100) == 0;
+    if (hidden) Porffor.printStatic('[');
     __Porffor_consolePrint(key);
+    if (hidden) Porffor.printStatic(']');
     Porffor.printStatic(': ');
 
-    const value = __Porffor_object_get(obj, key);
-    __Porffor_dirObject(value, colors, depth - 1, showHidden);
+    __Porffor_dirObject(__Porffor_object_get(obj, key), colors, depth - 1, showHidden);
 
-    if (i != keysLen) Porffor.printStatic(', ');
+    if (i < keysLen - 1) Porffor.printStatic(', ');
   }
 
   Porffor.printStatic(' }');
@@ -517,15 +530,15 @@ export const __Porffor_dirObject = (obj: any, colors: boolean, depth: i32, showH
 
 export const __console_dir = (obj: any, options: any): void => {
   let colors: boolean = __Porffor_consoleColors();
-  let depth: i32 = 2;
-
-  // todo: we currently have no concept of enumerable or nonenumerable properties, so this does nothing
+  let depth: number = 2;
   let showHidden: boolean = false;
 
   if (options) {
-    colors = options.colors;
-    depth = options.depth;
-    showHidden = options.showHidden;
+    if (options.colors !== undefined) colors = options.colors;
+    // depth: null recurses all the way, like node
+    if (options.depth === null) depth = Infinity;
+      else if (options.depth !== undefined) depth = options.depth;
+    if (options.showHidden !== undefined) showHidden = options.showHidden;
   }
 
   __Porffor_consoleIndent();
