@@ -6,16 +6,21 @@ import { setImmediate } from '../../timers.js';
 import { adoptBytes, adoptString, errnoError } from '../bytes.js';
 import { errOutOfRange, systemError } from '../errors.js';
 import { parseFileMode, validateBuffer, validateInteger } from '../validators.js';
-import { getValidatedFd, getValidatedPath, statsFrom, stringToFlags, toUnixTimestamp } from './utils.js';
+import { StatFs, getValidatedFd, getValidatedPath, statsFrom, stringToFlags, toUnixTimestamp } from './utils.js';
 
 Porffor.c`
 #include <dirent.h>
+#ifdef __APPLE__
+#include <sys/mount.h>
+#else
+#include <sys/vfs.h>
+#endif
 
 enum {
   PORF_FS_OPEN = 1, PORF_FS_CLOSE, PORF_FS_READ, PORF_FS_WRITE, PORF_FS_STAT, PORF_FS_LSTAT, PORF_FS_FSTAT, PORF_FS_READFILE, PORF_FS_WRITEFILE,
   PORF_FS_UNLINK, PORF_FS_RMDIR, PORF_FS_RM, PORF_FS_RENAME, PORF_FS_SYMLINK, PORF_FS_LINK, PORF_FS_READLINK, PORF_FS_REALPATH, PORF_FS_CHMOD,
   PORF_FS_CHOWN, PORF_FS_FCHOWN, PORF_FS_LCHOWN, PORF_FS_ACCESS, PORF_FS_MKDIR, PORF_FS_MKDIRP, PORF_FS_MKDTEMP, PORF_FS_READDIR, PORF_FS_FSYNC,
-  PORF_FS_COPYFILE, PORF_FS_UTIMES, PORF_FS_FUTIMES, PORF_FS_FCHMOD, PORF_FS_FTRUNCATE
+  PORF_FS_COPYFILE, PORF_FS_UTIMES, PORF_FS_FUTIMES, PORF_FS_FCHMOD, PORF_FS_FTRUNCATE, PORF_FS_LUTIMES, PORF_FS_LCHMOD, PORF_FS_STATFS
 };
 
 typedef struct {
@@ -219,6 +224,7 @@ static void porf_fs_run(void *arg) {
         else r = -1;
       break;
     case PORF_FS_CHMOD: r = chmod(o->path, (mode_t)o->mode); break;
+    case PORF_FS_LCHMOD: r = fchmodat(AT_FDCWD, o->path, (mode_t)o->mode, AT_SYMLINK_NOFOLLOW); break;
     case PORF_FS_CHOWN: r = chown(o->path, (uid_t)o->flags, (gid_t)o->mode); break;
     case PORF_FS_FCHOWN: r = fchown(o->fd, (uid_t)o->flags, (gid_t)o->mode); break;
     case PORF_FS_FCHMOD: r = fchmod(o->fd, (mode_t)o->mode); break;
@@ -234,11 +240,25 @@ static void porf_fs_run(void *arg) {
     case PORF_FS_READDIR: err = porf_fs_readdir(o); break;
     case PORF_FS_FSYNC: r = fsync(o->fd); break;
     case PORF_FS_COPYFILE: err = porf_fs_copy(o->path, o->path2, o->flags & 1); break;
-    case PORF_FS_UTIMES: case PORF_FS_FUTIMES: {
+    case PORF_FS_UTIMES: case PORF_FS_FUTIMES: case PORF_FS_LUTIMES: {
       struct timespec ts[2];
       porf_fs_time(o->atime, &ts[0]);
       porf_fs_time(o->mtime, &ts[1]);
-      r = o->kind == PORF_FS_FUTIMES ? futimens(o->fd, ts) : utimensat(AT_FDCWD, o->path, ts, 0);
+      r = o->kind == PORF_FS_FUTIMES ? futimens(o->fd, ts) : utimensat(AT_FDCWD, o->path, ts, o->kind == PORF_FS_LUTIMES ? AT_SYMLINK_NOFOLLOW : 0);
+      break;
+    }
+    // type, bsize, frsize, blocks, bfree, bavail, files, ffree
+    case PORF_FS_STATFS: {
+      struct statfs sf;
+      r = statfs(o->path, &sf);
+      if (r != 0) break;
+      i64 *f = o->stat;
+      f[0] = sf.f_type; f[1] = sf.f_bsize; f[3] = sf.f_blocks; f[4] = sf.f_bfree; f[5] = sf.f_bavail; f[6] = sf.f_files; f[7] = sf.f_ffree;
+#ifdef __APPLE__
+      f[2] = sf.f_bsize;
+#else
+      f[2] = sf.f_frsize;
+#endif
       break;
     }
   }
@@ -258,7 +278,8 @@ static char *porf_fs_path(jsval v, f64 len) {
 
 const OPEN = 1, CLOSE = 2, READ = 3, WRITE = 4, STAT = 5, LSTAT = 6, FSTAT = 7, READFILE = 8, WRITEFILE = 9, UNLINK = 10, RMDIR = 11, RM = 12,
   RENAME = 13, SYMLINK = 14, LINK = 15, READLINK = 16, REALPATH = 17, CHMOD = 18, CHOWN = 19, FCHOWN = 20, LCHOWN = 21, ACCESS = 22, MKDIR = 23,
-  MKDIRP = 24, MKDTEMP = 25, READDIR = 26, FSYNC = 27, COPYFILE = 28, UTIMES = 29, FUTIMES = 30, FCHMOD = 31, FTRUNCATE = 32;
+  MKDIRP = 24, MKDTEMP = 25, READDIR = 26, FSYNC = 27, COPYFILE = 28, UTIMES = 29, FUTIMES = 30, FCHMOD = 31, FTRUNCATE = 32, LUTIMES = 33, LCHMOD = 34,
+  STATFS = 35;
 
 const ENOENT = 2, ENOTDIR = 20, EISDIR = 21, EINVAL = 22;
 
@@ -357,21 +378,23 @@ const opHasData = op => {
   return out === 1;
 };
 
-const opStats = (op, bigint) => {
+const opNumbers = (op, bigint, count) => {
   let out;
   if (bigint) {
-    out = new BigInt64Array(18);
-    Porffor.c`memcpy(porf_node_u8(out), ((porf_fs_op*)(u64)porf_jv_val(op))->stat, sizeof(i64) * 18);`;
+    out = new BigInt64Array(count);
+    Porffor.c`memcpy(porf_node_u8(out), ((porf_fs_op*)(u64)porf_jv_val(op))->stat, sizeof(i64) * (size_t)porf_jv_val(count));`;
   } else {
-    out = new Float64Array(18);
+    out = new Float64Array(count);
     Porffor.c`{
   porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(op);
   f64 *d = (f64*)porf_node_u8(out);
-  for (i32 i = 0; i < 18; i++) d[i] = (f64)o->stat[i];
+  for (i32 i = 0; i < (i32)porf_jv_val(count); i++) d[i] = (f64)o->stat[i];
 }`;
   }
-  return statsFrom(out);
+  return out;
 };
+
+const opStats = (op, bigint) => statsFrom(opNumbers(op, bigint, 18));
 
 const free = op => {
   Porffor.c`{
@@ -506,6 +529,11 @@ export const stat = (path, options, cb) => statOp(STAT, 'stat', getValidatedPath
 export const lstat = (path, options, cb) => statOp(LSTAT, 'lstat', getValidatedPath(path), -1, options, cb);
 export const fstat = (fd, options, cb) => statOp(FSTAT, 'fstat', undefined, getValidatedFd(fd), options, cb);
 
+export const statfs = (path, options, cb) => {
+  path = getValidatedPath(path);
+  return call(newOp(STATFS, path), cb, 'statfs', path, undefined, op => new StatFs(...opNumbers(op, options?.bigint, 8)));
+};
+
 // undefined for any error
 export const tryStat = (path, noFollow) => call(newOp(noFollow ? LSTAT : STAT, path), undefined, 'stat', path, undefined, op => opStats(op, false), () => true);
 
@@ -573,6 +601,11 @@ export const realpath = (path, encoding, cb) => {
 export const chmod = (path, mode, cb) => {
   path = getValidatedPath(path);
   return call(newOp(CHMOD, path, undefined, -1, 0, parseFileMode(mode, 'mode')), cb, 'chmod', path, undefined, none);
+};
+
+export const lchmod = (path, mode, cb) => {
+  path = getValidatedPath(path);
+  return call(newOp(LCHMOD, path, undefined, -1, 0, parseFileMode(mode, 'mode')), cb, 'lchmod', path, undefined, none);
 };
 
 export const chown = (path, uid, gid, cb) => {
@@ -647,6 +680,11 @@ export const copyFile = (src, dest, mode, cb) => {
 export const utimes = (path, atime, mtime, cb) => {
   path = getValidatedPath(path);
   return call(setTimes(newOp(UTIMES, path), toUnixTimestamp(atime, 'atime'), toUnixTimestamp(mtime, 'mtime')), cb, 'utime', path, undefined, none);
+};
+
+export const lutimes = (path, atime, mtime, cb) => {
+  path = getValidatedPath(path);
+  return call(setTimes(newOp(LUTIMES, path), toUnixTimestamp(atime, 'atime'), toUnixTimestamp(mtime, 'mtime')), cb, 'lutime', path, undefined, none);
 };
 
 export const futimes = (fd, atime, mtime, cb) => {

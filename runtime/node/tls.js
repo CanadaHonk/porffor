@@ -9,12 +9,14 @@ import { nextTick } from './internal/loop.js';
 import { adoptBytes } from './internal/bytes.js';
 import { isIP } from './internal/ip.js';
 import { codedError, errSocketClosed } from './internal/errors.js';
+import { validateOneOf } from './internal/validators.js';
 
 Porffor.link`static openssl`;
 
 Porffor.c`
 #include <openssl/ssl.h>
 #include <openssl/err.h>
+#include <openssl/pem.h>
 
 typedef struct {
   SSL *ssl;
@@ -46,6 +48,21 @@ static inline i32 porf_tls_alpn_select(SSL *ssl, const unsigned char **out, unsi
   porf_tls *t = SSL_get_app_data(ssl);
   if (!t->alpn) return SSL_TLSEXT_ERR_NOACK;
   return SSL_select_next_proto((unsigned char**)out, outlen, t->alpn, t->alpn_len, in, inlen) == OPENSSL_NPN_NEGOTIATED ? SSL_TLSEXT_ERR_OK : SSL_TLSEXT_ERR_ALERT_FATAL;
+}
+
+// openssl's default paths (SSL_CERT_FILE, SSL_CERT_DIR)
+static inline void porf_tls_load_roots(X509_STORE *s, i32 system, i32 extra) {
+  if (system) {
+    X509_STORE_set_default_paths(s);
+    // the build host's cert file may not be here: the usual system bundles instead
+    if (!getenv(X509_get_default_cert_file_env()) && access(X509_get_default_cert_file(), R_OK) != 0) {
+      const char *bundles[] = { "/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt" };
+      for (i32 i = 0; i < 3 && X509_STORE_load_file(s, bundles[i]) != 1; i++);
+    }
+  }
+  const char *file = getenv("NODE_EXTRA_CA_CERTS");
+  if (extra && file) X509_STORE_load_file(s, file);
+  ERR_clear_error();
 }
 
 // verification errors are read once the handshake is done
@@ -106,21 +123,10 @@ const ctxVersions = (ctx, server, min, max, secureOptions) => {
 }`;
 };
 
-// openssl's default paths (SSL_CERT_FILE, SSL_CERT_DIR) plus NODE_EXTRA_CA_CERTS, shared by contexts without their own ca
+// shared by contexts without their own ca
 const ctxUseRoots = ctx => {
   Porffor.c`{
-  if (!porf_tls_roots) {
-    porf_tls_roots = X509_STORE_new();
-    X509_STORE_set_default_paths(porf_tls_roots);
-    // the build host's cert file may not be here: the usual system bundles instead
-    if (!getenv(X509_get_default_cert_file_env()) && access(X509_get_default_cert_file(), R_OK) != 0) {
-      const char *bundles[] = { "/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt" };
-      for (i32 i = 0; i < 3 && X509_STORE_load_file(porf_tls_roots, bundles[i]) != 1; i++);
-    }
-    const char *extra = getenv("NODE_EXTRA_CA_CERTS");
-    if (extra) X509_STORE_load_file(porf_tls_roots, extra);
-    ERR_clear_error();
-  }
+  if (!porf_tls_roots) porf_tls_load_roots(porf_tls_roots = X509_STORE_new(), 1, 1);
   X509_STORE_up_ref(porf_tls_roots);
   SSL_CTX_set_cert_store((SSL_CTX*)(u64)porf_jv_val(ctx), porf_tls_roots);
 }`;
@@ -688,6 +694,59 @@ export const createServer = (options, listener) => new Server(options, listener)
 
 export const checkServerIdentity = (hostname, cert) => checkIdentity(hostname, cert.raw);
 
-export const DEFAULT_MIN_VERSION = 'TLSv1.2', DEFAULT_MAX_VERSION = 'TLSv1.3';
+export const getCiphers = () => {
+  let list;
+  Porffor.c`{
+  SSL_CTX *c = SSL_CTX_new(TLS_method());
+  SSL *ssl = SSL_new(c);
+  STACK_OF(SSL_CIPHER) *ciphers = SSL_get_ciphers(ssl);
+  BIO *b = BIO_new(BIO_s_mem());
+  for (i32 i = 0; i < sk_SSL_CIPHER_num(ciphers); i++) BIO_printf(b, "%s:", SSL_CIPHER_get_name(sk_SSL_CIPHER_value(ciphers, i)));
+  char *data;
+  const long len = BIO_get_mem_data(b, &data);
+  list = porf_bstr_of(data, len);
+  BIO_free(b);
+  SSL_free(ssl);
+  SSL_CTX_free(c);
+}`;
+  // all tls 1.3 suites, not just the defaults
+  list += 'TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:TLS_AES_128_CCM_8_SHA256:TLS_AES_128_CCM_SHA256';
+  return [ ...new Set(list.toLowerCase().split(':')) ].sort();
+};
 
-export default { TLSSocket, Server, connect, createServer, checkServerIdentity, DEFAULT_MIN_VERSION, DEFAULT_MAX_VERSION };
+const caCertificates = (useSystem, useExtra) => {
+  let list;
+  Porffor.c`{
+  X509_STORE *s = X509_STORE_new();
+  porf_tls_load_roots(s, (i32)porf_jv_val(useSystem), (i32)porf_jv_val(useExtra));
+  STACK_OF(X509_OBJECT) *objects = X509_STORE_get1_objects(s);
+  BIO *b = BIO_new(BIO_s_mem());
+  for (i32 i = 0; i < sk_X509_OBJECT_num(objects); i++) {
+    X509 *cert = X509_OBJECT_get0_X509(sk_X509_OBJECT_value(objects, i));
+    if (cert) PEM_write_bio_X509(b, cert);
+  }
+  char *data;
+  const long len = BIO_get_mem_data(b, &data);
+  list = porf_bstr_of(data, len);
+  BIO_free(b);
+  sk_X509_OBJECT_pop_free(objects, X509_OBJECT_free);
+  X509_STORE_free(s);
+}`;
+  return list.split(/\n(?=-----BEGIN)/).filter(Boolean).map(pem => pem.trimEnd());
+};
+
+// no bundled store
+export const rootCertificates = Object.freeze(caCertificates(1, 0));
+
+export const getCACertificates = (type = 'default') => {
+  validateOneOf(type, 'type', [ 'default', 'system', 'bundled', 'extra' ]);
+  if (type === 'bundled') return rootCertificates;
+  return caCertificates(type !== 'extra' ? 1 : 0, type !== 'system' ? 1 : 0);
+};
+
+export const DEFAULT_ECDH_CURVE = 'auto', DEFAULT_MIN_VERSION = 'TLSv1.2', DEFAULT_MAX_VERSION = 'TLSv1.3', DEFAULT_CIPHERS = constants.defaultCipherList;
+
+export default {
+  TLSSocket, Server, connect, createServer, checkServerIdentity, getCiphers, getCACertificates, rootCertificates, DEFAULT_ECDH_CURVE, DEFAULT_MIN_VERSION,
+  DEFAULT_MAX_VERSION, DEFAULT_CIPHERS
+};

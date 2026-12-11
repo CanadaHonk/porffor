@@ -1,8 +1,8 @@
 import { Buffer } from './buffer.js';
 import { nextTick } from './internal/loop.js';
 import { dirname, isAbsolute, join, resolve, sep } from './path.js';
-import { abortError, errInvalidArgType, errInvalidReturnValue, systemError } from './internal/errors.js';
-import { validateFunction } from './internal/validators.js';
+import { abortError, aggregateTwoErrors, errInvalidArgType, errInvalidReturnValue, systemError } from './internal/errors.js';
+import { validateFunction, validateInteger } from './internal/validators.js';
 import * as binding from './internal/fs/binding.js';
 import { constants, Dirent, Stats, getOptions, getValidatedPath } from './internal/fs/utils.js';
 import { ReadStream, WriteStream } from './internal/fs/streams.js';
@@ -172,6 +172,38 @@ export function writev(fd, buffers, position, cb) {
 }
 Object.defineProperty(writev, customArgs, { value: [ 'bytesWritten', 'buffer' ] });
 
+export const writevSync = (fd, buffers, position = null) => binding.write(fd, Buffer.concat(buffers), undefined, undefined, position);
+
+const readBuffers = async (fd, buffers, position) => {
+  let bytesRead = 0;
+  for (const buffer of buffers) {
+    const read = await promise(cb => binding.read(fd, buffer, 0, buffer.byteLength, position === null ? null : position + bytesRead, cb));
+    bytesRead += read;
+    if (read < buffer.byteLength) break;
+  }
+  return bytesRead;
+};
+
+export function readv(fd, buffers, position, cb) {
+  if (typeof position === 'function') {
+    cb = position;
+    position = null;
+  }
+  cb = callback(cb);
+  readBuffers(fd, buffers, typeof position === 'number' ? position : null).then(bytesRead => cb(null, bytesRead, buffers), cb);
+}
+Object.defineProperty(readv, customArgs, { value: [ 'bytesRead', 'buffers' ] });
+
+export const readvSync = (fd, buffers, position = null) => {
+  let bytesRead = 0;
+  for (const buffer of buffers) {
+    const read = binding.read(fd, buffer, 0, buffer.byteLength, position === null ? null : position + bytesRead);
+    bytesRead += read;
+    if (read < buffer.byteLength) break;
+  }
+  return bytesRead;
+};
+
 export function rename(oldPath, newPath, cb) {
   binding.rename(oldPath, newPath, callback(cb));
 }
@@ -293,7 +325,17 @@ export function fstat(fd, options, cb) {
   binding.fstat(fd, options, callback(cb));
 }
 
+export function statfs(path, options, cb) {
+  if (typeof options === 'function') {
+    cb = options;
+    options = undefined;
+  }
+  binding.statfs(path, options, callback(cb));
+}
+
 export const statSync = (path, options) => binding.stat(path, options);
+
+export const statfsSync = (path, options) => binding.statfs(path, options);
 
 export const lstatSync = (path, options) => binding.lstat(path, options);
 
@@ -333,6 +375,12 @@ export function chmod(path, mode, cb) {
 
 export const chmodSync = (path, mode) => binding.chmod(path, mode);
 
+export function lchmod(path, mode, cb) {
+  binding.lchmod(path, mode, callback(cb));
+}
+
+export const lchmodSync = (path, mode) => binding.lchmod(path, mode);
+
 export function chown(path, uid, gid, cb) {
   binding.chown(path, uid, gid, callback(cb));
 }
@@ -367,11 +415,42 @@ export function ftruncate(fd, len, cb) {
 
 export const ftruncateSync = (fd, len = 0) => binding.ftruncate(fd, len);
 
+export function truncate(path, len, cb) {
+  if (typeof path === 'number') return ftruncate(path, len, cb);
+  if (typeof len === 'function') {
+    cb = len;
+    len = 0;
+  }
+  len ??= 0;
+  validateInteger(len, 'len');
+  cb = callback(cb);
+  binding.open(path, 'r+', undefined, (err, fd) => {
+    if (err) return cb(err);
+    binding.ftruncate(fd, len, err => binding.close(fd, err2 => cb(aggregateTwoErrors(err2, err))));
+  });
+}
+
+export const truncateSync = (path, len = 0) => {
+  if (typeof path === 'number') return ftruncateSync(path, len);
+  const fd = openSync(path, 'r+');
+  try {
+    ftruncateSync(fd, len);
+  } finally {
+    closeSync(fd);
+  }
+};
+
 export function utimes(path, atime, mtime, cb) {
   binding.utimes(path, atime, mtime, callback(cb));
 }
 
 export const utimesSync = (path, atime, mtime) => binding.utimes(path, atime, mtime);
+
+export function lutimes(path, atime, mtime, cb) {
+  binding.lutimes(path, atime, mtime, callback(cb));
+}
+
+export const lutimesSync = (path, atime, mtime) => binding.lutimes(path, atime, mtime);
 
 export function futimes(fd, atime, mtime, cb) {
   binding.futimes(fd, atime, mtime, callback(cb));
@@ -610,13 +689,7 @@ class FileHandle {
   }
 
   async readv(buffers, position = null) {
-    let bytesRead = 0;
-    for (const buffer of buffers) {
-      const read = (await this.read(buffer, 0, buffer.byteLength, position === null ? null : position + bytesRead)).bytesRead;
-      bytesRead += read;
-      if (read < buffer.byteLength) break;
-    }
-    return { bytesRead, buffers };
+    return { bytesRead: await readBuffers(this.fd, buffers, position), buffers };
   }
 
   async writev(buffers, position = null) {
@@ -706,6 +779,7 @@ export const promises = {
   constants,
   copyFile: promisify(copyFile),
   cp: async (src, dest, options) => cpSync(src, dest, options),
+  lchmod: promisify(lchmod),
   lstat: promisify(lstat),
   mkdir: promisify(mkdir),
   mkdtemp: (prefix, options) => promise(cb => binding.mkdtemp(prefix, getOptions(options).encoding, cb)),
@@ -724,9 +798,12 @@ export const promises = {
   rm: promisify(rm),
   rmdir: promisify(rmdir),
   stat: promisify(stat),
+  statfs: (path, options) => promise(cb => binding.statfs(path, options, cb)),
   link: promisify(link),
   symlink: (target, path) => promise(cb => binding.symlink(target, path, cb)),
+  truncate: promisify(truncate),
   unlink: promisify(unlink),
+  lutimes: promisify(lutimes),
   utimes: promisify(utimes),
   writeFile: writeFilePromise
 };
@@ -734,9 +811,10 @@ export const promises = {
 export default {
   access, accessSync, appendFile, appendFileSync, chmod, chmodSync, chown, chownSync, close, closeSync, constants, copyFile, copyFileSync, cp, cpSync,
   createReadStream, createWriteStream, exists, existsSync, fchmod, fchmodSync, fchown, fchownSync, fdatasync, fdatasyncSync, fstat, fstatSync, fsync, fsyncSync,
-  ftruncate, ftruncateSync, futimes, futimesSync, lchown, lchownSync, link, linkSync, lstat, lstatSync, mkdir, mkdirSync, mkdtemp, mkdtempSync,
-  mkdtempDisposableSync, open, openAsBlob, openAsBlobSync, openSync, opendir, opendirSync, promises, read, readFile, readFileSync, readSync, readdir,
-  readdirSync, readlink, readlinkSync, realpath, realpathSync, rename, renameSync, rm, rmSync, rmdir, rmdirSync, stat, statSync, symlink, symlinkSync,
-  unlink, unlinkSync, unwatchFile, utimes, utimesSync, watch, watchFile, write, writeFile, writeFileSync, writeSync, writev, Dir, Dirent, Stats, ReadStream,
-  WriteStream, FileReadStream: ReadStream, FileWriteStream: WriteStream
+  ftruncate, ftruncateSync, futimes, futimesSync, lchmod, lchmodSync, lchown, lchownSync, link, linkSync, lstat, lstatSync, lutimes, lutimesSync, mkdir,
+  mkdirSync, mkdtemp, mkdtempSync, mkdtempDisposableSync, open, openAsBlob, openAsBlobSync, openSync, opendir, opendirSync, promises, read, readFile,
+  readFileSync, readSync, readdir, readdirSync, readlink, readlinkSync, readv, readvSync, realpath, realpathSync, rename, renameSync, rm, rmSync, rmdir,
+  rmdirSync, stat, statSync, statfs, statfsSync, symlink, symlinkSync, truncate, truncateSync, unlink, unlinkSync, unwatchFile, utimes, utimesSync, watch,
+  watchFile, write, writeFile, writeFileSync, writeSync, writev, writevSync, Dir, Dirent, Stats, ReadStream, WriteStream, FileReadStream: ReadStream,
+  FileWriteStream: WriteStream
 };

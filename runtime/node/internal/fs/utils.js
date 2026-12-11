@@ -102,6 +102,19 @@ export const statsFrom = f => {
   return stats;
 };
 
+export class StatFs {
+  constructor(type, bsize, frsize, blocks, bfree, bavail, files, ffree) {
+    this.type = type;
+    this.bsize = bsize;
+    this.frsize = frsize;
+    this.blocks = blocks;
+    this.bfree = bfree;
+    this.bavail = bavail;
+    this.files = files;
+    this.ffree = ffree;
+  }
+}
+
 const kType = Symbol('type');
 
 // type is the S_IF* bits

@@ -2,13 +2,16 @@ import './c-helpers.js';
 import { EventEmitter } from './events.js';
 import { Buffer } from './buffer.js';
 import { onBeforeExit, onExit, nextTick, setUncaughtHandler, run, activeResources } from './internal/loop.js';
-import { errUnhandledRejection } from './internal/errors.js';
-import { parseFileMode } from './internal/validators.js';
+import { errInvalidArgType, errInvalidArgValue, errUnhandledRejection } from './internal/errors.js';
+import { parseFileMode, validateObject } from './internal/validators.js';
 import { writeFd, adoptBytes, errnoError, signalNumber, cStrings } from './internal/bytes.js';
 import { getcwd, setCwd, platform } from './internal/host.js';
 
 Porffor.c`
 #include <sys/ioctl.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
 `;
 
 // [ columns, rows ] of a tty
@@ -47,7 +50,7 @@ const nativeArch = () => {
   return arm64 ? 'arm64' : 'x64';
 };
 
-// 0 pid, 1 ppid, 2 uid, 3 gid, 4 euid
+// 0 pid, 1 ppid, 2 uid, 3 gid, 4 euid, 5 egid
 const nativeId = which => {
   let out = 0;
   Porffor.c`
@@ -57,8 +60,25 @@ switch ((i32)porf_jv_val(which)) {
   case 2: out = getuid(); break;
   case 3: out = getgid(); break;
   case 4: out = geteuid(); break;
+  case 5: out = getegid(); break;
 }
 `;
+  return out;
+};
+
+// always with the effective gid, like node
+const getgroups = () => {
+  const groups = new Float64Array(256);
+  let count = 0;
+  Porffor.c`{
+  gid_t list[256];
+  f64 *out = (f64*)porf_node_u8(groups);
+  const int n = getgroups(256, list);
+  for (int i = 0; i < n; i++) out[i] = list[i];
+  count = n < 0 ? 0 : n;
+}`;
+  const out = Array.from(groups.subarray(0, count));
+  if (!out.includes(nativeId(5))) out.push(nativeId(5));
   return out;
 };
 
@@ -93,17 +113,108 @@ const monotonic = () => {
   return [ s, ns ];
 };
 
-const maxRss = () => {
-  let out = 0;
+// times in microseconds, maxrss in KiB, only times for the thread
+const rusage = thread => {
+  const out = new Float64Array(16);
   Porffor.c`{
+  f64 *o = (f64*)porf_node_u8(out);
   struct rusage u;
-  getrusage(RUSAGE_SELF, &u);
 #ifdef __APPLE__
-  out = u.ru_maxrss;
+  getrusage(RUSAGE_SELF, &u);
 #else
-  out = u.ru_maxrss * 1024.0;
+  // linux's RUSAGE_THREAD
+  getrusage(porf_jv_val(thread) ? 1 : RUSAGE_SELF, &u);
 #endif
+  o[0] = u.ru_utime.tv_sec * 1e6 + u.ru_utime.tv_usec;
+  o[1] = u.ru_stime.tv_sec * 1e6 + u.ru_stime.tv_usec;
+#ifdef __APPLE__
+  o[2] = u.ru_maxrss / 1024;
+  if (porf_jv_val(thread)) {
+    thread_basic_info_data_t info;
+    mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
+    mach_port_t self = mach_thread_self();
+    thread_info(self, THREAD_BASIC_INFO, (thread_info_t)&info, &count);
+    mach_port_deallocate(mach_task_self(), self);
+    o[0] = info.user_time.seconds * 1e6 + info.user_time.microseconds;
+    o[1] = info.system_time.seconds * 1e6 + info.system_time.microseconds;
+  }
+#else
+  o[2] = u.ru_maxrss;
+#endif
+  o[3] = u.ru_ixrss; o[4] = u.ru_idrss; o[5] = u.ru_isrss; o[6] = u.ru_minflt; o[7] = u.ru_majflt; o[8] = u.ru_nswap; o[9] = u.ru_inblock;
+  o[10] = u.ru_oublock; o[11] = u.ru_msgsnd; o[12] = u.ru_msgrcv; o[13] = u.ru_nsignals; o[14] = u.ru_nvcsw; o[15] = u.ru_nivcsw;
 }`;
+  return out;
+};
+
+const maxRss = () => rusage(0)[2] * 1024;
+
+const validCpuTime = (prev, name) => {
+  const value = prev[name];
+  if (typeof value === 'number' && value >= 0 && value <= Number.MAX_SAFE_INTEGER) return value;
+  if (typeof value !== 'number') throw errInvalidArgType(`prevValue.${name}`, 'number', value);
+  throw errInvalidArgValue(`prevValue.${name}`, value, 'is invalid', RangeError);
+};
+
+const cpuUsage = (thread, prev) => {
+  const [ user, system ] = rusage(thread);
+  if (prev === undefined) return { user, system };
+  validateObject(prev, 'prevValue');
+  return { user: user - validCpuTime(prev, 'user'), system: system - validCpuTime(prev, 'system') };
+};
+
+// [ limit, usage ] of the cgroup's memory, 0 limit for none
+const cgroupMemory = () => {
+  let limit = 0, usage = 0;
+  Porffor.c`
+#ifndef __APPLE__
+{
+  // cgroup v2, else v1
+  const char *paths[] = { "/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes" };
+  for (int i = 0; i < 4 && limit == 0; i += 2) {
+    unsigned long long n[2] = { 0, 0 };
+    for (int j = 0; j < 2; j++) {
+      FILE *f = fopen(paths[i + j], "r");
+      if (f && fscanf(f, "%llu", &n[j]) != 1) n[j] = 0;
+      if (f) fclose(f);
+    }
+    // v1's unlimited is just under 2^63
+    if (n[0] < 1ULL << 62) {
+      limit = (f64)n[0];
+      usage = (f64)n[1];
+    }
+  }
+}
+#endif
+`;
+  return [ limit, usage ];
+};
+
+// free and inactive pages on macos, like libuv
+const freeMemory = () => {
+  let out = 0;
+  Porffor.c`
+#ifdef __APPLE__
+{
+  vm_statistics64_data_t info;
+  mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+  if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&info, &count) == KERN_SUCCESS) out = (f64)(info.free_count + info.inactive_count) * sysconf(_SC_PAGESIZE);
+}
+#else
+{
+  FILE *f = fopen("/proc/meminfo", "r");
+  char line[256];
+  unsigned long long kb;
+  while (f && fgets(line, sizeof(line), f)) {
+    if (sscanf(line, "MemAvailable: %llu kB", &kb) == 1) {
+      out = kb * 1024.0;
+      break;
+    }
+  }
+  if (f) fclose(f);
+}
+#endif
+`;
   return out;
 };
 
@@ -271,6 +382,8 @@ stdin[Symbol.asyncIterator] = async function* () {
   if (data.length > 0) yield data;
 };
 
+const startTime = monotonic();
+
 const hrtime = time => {
   const [ s, ns ] = monotonic();
   if (time === undefined) return [ s, ns ];
@@ -324,6 +437,25 @@ const process = Object.assign(new Process(), {
   stderr: writable(2),
   hrtime,
   memoryUsage,
+  uptime: () => {
+    const [ s, ns ] = monotonic();
+    return s - startTime[0] + (ns - startTime[1]) / 1e9;
+  },
+  cpuUsage: prev => cpuUsage(0, prev),
+  threadCpuUsage: prev => cpuUsage(1, prev),
+  resourceUsage: () => {
+    const u = rusage(0);
+    return {
+      userCPUTime: u[0], systemCPUTime: u[1], maxRSS: u[2], sharedMemorySize: u[3], unsharedDataSize: u[4], unsharedStackSize: u[5], minorPageFault: u[6],
+      majorPageFault: u[7], swappedOut: u[8], fsRead: u[9], fsWrite: u[10], ipcSent: u[11], ipcReceived: u[12], signalsCount: u[13],
+      voluntaryContextSwitches: u[14], involuntaryContextSwitches: u[15]
+    };
+  },
+  constrainedMemory: () => cgroupMemory()[0],
+  availableMemory: () => {
+    const [ limit, usage ] = cgroupMemory();
+    return limit === 0 ? freeMemory() : Math.max(limit - usage, 0);
+  },
   cwd,
   // replaces this process, only returning by throwing
   execve: (file, args = [], env = process.env) => {
@@ -348,6 +480,11 @@ const process = Object.assign(new Process(), {
   getuid: () => nativeId(2),
   getgid: () => nativeId(3),
   geteuid: () => nativeId(4),
+  getegid: () => nativeId(5),
+  getgroups,
+  abort: () => {
+    Porffor.c`abort();`;
+  },
   umask: mask => {
     if (mask !== undefined) return nativeUmask(parseFileMode(mask, 'mask'));
     const old = nativeUmask(0);

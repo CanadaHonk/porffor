@@ -20,7 +20,7 @@ Porffor.c`
 
 enum {
   PORF_Z_DEFLATE = 1, PORF_Z_INFLATE, PORF_Z_GZIP, PORF_Z_GUNZIP, PORF_Z_DEFLATERAW, PORF_Z_INFLATERAW, PORF_Z_UNZIP,
-  PORF_Z_BROTLI_DECODE, PORF_Z_BROTLI_ENCODE, PORF_Z_ZSTD_DECOMPRESS = 11
+  PORF_Z_BROTLI_DECODE, PORF_Z_BROTLI_ENCODE, PORF_Z_ZSTD_COMPRESS = 10, PORF_Z_ZSTD_DECOMPRESS
 };
 
 typedef struct {
@@ -33,6 +33,7 @@ typedef struct {
   z_stream z;
   BrotliEncoderState *benc;
   BrotliDecoderState *bdec;
+  ZSTD_CCtx *cctx;
   ZSTD_DCtx *dctx;
   size_t result;
   const char *msg, *code;
@@ -61,7 +62,9 @@ static void porf_z_brotli_init(porf_z *s) {
 }
 
 static void porf_z_reset(porf_z *s) {
-  if (s->mode == PORF_Z_ZSTD_DECOMPRESS) {
+  if (s->mode == PORF_Z_ZSTD_COMPRESS) {
+    ZSTD_CCtx_reset(s->cctx, ZSTD_reset_session_only);
+  } else if (s->mode == PORF_Z_ZSTD_DECOMPRESS) {
     ZSTD_DCtx_reset(s->dctx, ZSTD_reset_session_only);
   } else if (s->mode >= PORF_Z_BROTLI_DECODE) {
     porf_z_brotli_init(s);
@@ -97,6 +100,12 @@ static void porf_z_run(void *arg) {
     }
     s->in_len = z->avail_in;
     s->out_len = z->avail_out;
+  } else if (s->mode == PORF_Z_ZSTD_COMPRESS) {
+    ZSTD_inBuffer in = { s->in, s->in_len, 0 };
+    ZSTD_outBuffer out = { s->out, s->out_len, 0 };
+    s->result = ZSTD_compressStream2(s->cctx, &out, &in, (ZSTD_EndDirective)s->flush);
+    s->in_len = in.size - in.pos;
+    s->out_len = out.size - out.pos;
   } else if (s->mode == PORF_Z_ZSTD_DECOMPRESS) {
     // between frames with no input left
     if (s->result == 0 && s->in_len == 0) return;
@@ -160,6 +169,7 @@ static i32 porf_z_error(porf_z *s) {
     return s->flush == BROTLI_OPERATION_FINISH && s->result == BROTLI_DECODER_RESULT_NEEDS_MORE_INPUT ? porf_z_eof(s) : 0;
   }
 
+  if (s->mode == PORF_Z_ZSTD_COMPRESS) return ZSTD_isError(s->result) ? porf_z_fail(s, ZSTD_getErrorName(s->result), "ERR_ZSTD_COMPRESSION_FAILED", ZSTD_getErrorCode(s->result)) : 0;
   if (ZSTD_isError(s->result)) return porf_z_fail(s, ZSTD_getErrorName(s->result), "ERR_ZSTD_DECOMPRESSION_FAILED", ZSTD_getErrorCode(s->result));
   return s->flush == ZSTD_e_end && s->result != 0 && s->in_len == 0 && s->out_len != 0 ? porf_z_eof(s) : 0;
 }
@@ -171,6 +181,7 @@ static void porf_z_close(porf_z *s) {
   }
   if (s->benc) BrotliEncoderDestroyInstance(s->benc);
   if (s->bdec) BrotliDecoderDestroyInstance(s->bdec);
+  if (s->cctx) ZSTD_freeCCtx(s->cctx);
   if (s->dctx) ZSTD_freeDCtx(s->dctx);
   free(s->dict);
   free(s);
@@ -182,18 +193,24 @@ export const constants = {
   Z_OK: 0, Z_STREAM_END: 1, Z_NEED_DICT: 2, Z_ERRNO: -1, Z_STREAM_ERROR: -2, Z_DATA_ERROR: -3, Z_MEM_ERROR: -4, Z_BUF_ERROR: -5, Z_VERSION_ERROR: -6,
   Z_NO_COMPRESSION: 0, Z_BEST_SPEED: 1, Z_BEST_COMPRESSION: 9, Z_DEFAULT_COMPRESSION: -1,
   Z_FILTERED: 1, Z_HUFFMAN_ONLY: 2, Z_RLE: 3, Z_FIXED: 4, Z_DEFAULT_STRATEGY: 0,
-  DEFLATE: 1, INFLATE: 2, GZIP: 3, GUNZIP: 4, DEFLATERAW: 5, INFLATERAW: 6, UNZIP: 7, BROTLI_DECODE: 8, BROTLI_ENCODE: 9, ZSTD_DECOMPRESS: 11,
+  DEFLATE: 1, INFLATE: 2, GZIP: 3, GUNZIP: 4, DEFLATERAW: 5, INFLATERAW: 6, UNZIP: 7, BROTLI_DECODE: 8, BROTLI_ENCODE: 9, ZSTD_COMPRESS: 10, ZSTD_DECOMPRESS: 11,
   Z_MIN_WINDOWBITS: 8, Z_MAX_WINDOWBITS: 15, Z_DEFAULT_WINDOWBITS: 15, Z_MIN_CHUNK: 64, Z_MAX_CHUNK: Infinity, Z_DEFAULT_CHUNK: 16384,
   Z_MIN_MEMLEVEL: 1, Z_MAX_MEMLEVEL: 9, Z_DEFAULT_MEMLEVEL: 8, Z_MIN_LEVEL: -1, Z_MAX_LEVEL: 9, Z_DEFAULT_LEVEL: -1,
   BROTLI_OPERATION_PROCESS: 0, BROTLI_OPERATION_FLUSH: 1, BROTLI_OPERATION_FINISH: 2, BROTLI_OPERATION_EMIT_METADATA: 3,
   BROTLI_PARAM_MODE: 0, BROTLI_MODE_GENERIC: 0, BROTLI_MODE_TEXT: 1, BROTLI_MODE_FONT: 2, BROTLI_DEFAULT_MODE: 0,
   BROTLI_PARAM_QUALITY: 1, BROTLI_MIN_QUALITY: 0, BROTLI_MAX_QUALITY: 11, BROTLI_DEFAULT_QUALITY: 11,
   BROTLI_PARAM_LGWIN: 2, BROTLI_MIN_WINDOW_BITS: 10, BROTLI_MAX_WINDOW_BITS: 24, BROTLI_DEFAULT_WINDOW: 22, BROTLI_PARAM_SIZE_HINT: 5,
-  ZSTD_e_continue: 0, ZSTD_e_flush: 1, ZSTD_e_end: 2, ZSTD_d_windowLogMax: 100
+  ZSTD_e_continue: 0, ZSTD_e_flush: 1, ZSTD_e_end: 2, ZSTD_fast: 1, ZSTD_dfast: 2, ZSTD_greedy: 3, ZSTD_lazy: 4, ZSTD_lazy2: 5, ZSTD_btlazy2: 6,
+  ZSTD_btopt: 7, ZSTD_btultra: 8, ZSTD_btultra2: 9, ZSTD_c_compressionLevel: 100, ZSTD_c_windowLog: 101, ZSTD_c_hashLog: 102, ZSTD_c_chainLog: 103,
+  ZSTD_c_searchLog: 104, ZSTD_c_minMatch: 105, ZSTD_c_targetLength: 106, ZSTD_c_strategy: 107, ZSTD_c_enableLongDistanceMatching: 160, ZSTD_c_ldmHashLog: 161,
+  ZSTD_c_ldmMinMatch: 162, ZSTD_c_ldmBucketSizeLog: 163, ZSTD_c_ldmHashRateLog: 164, ZSTD_c_contentSizeFlag: 200, ZSTD_c_checksumFlag: 201,
+  ZSTD_c_dictIDFlag: 202, ZSTD_c_nbWorkers: 400, ZSTD_c_jobSize: 401, ZSTD_c_overlapLog: 402, ZSTD_d_windowLogMax: 100, ZSTD_CLEVEL_DEFAULT: 3
 };
 Object.freeze(constants);
 
-const { Z_FINISH, Z_FULL_FLUSH, DEFLATE, INFLATE, GZIP, GUNZIP, DEFLATERAW, INFLATERAW, UNZIP, BROTLI_DECODE, BROTLI_ENCODE, ZSTD_DECOMPRESS } = constants;
+const {
+  Z_FINISH, Z_FULL_FLUSH, DEFLATE, INFLATE, GZIP, GUNZIP, DEFLATERAW, INFLATERAW, UNZIP, BROTLI_DECODE, BROTLI_ENCODE, ZSTD_COMPRESS, ZSTD_DECOMPRESS
+} = constants;
 
 // strings, views and array buffers as a Buffer
 const toBuffer = data => typeof data === 'string' ? Buffer.from(data) : ArrayBuffer.isView(data) ? Buffer.from(data.buffer, data.byteOffset, data.byteLength) : Buffer.from(data);
@@ -202,7 +219,8 @@ const setParam = (ctx, key, value) => {
   let ok = 0;
   Porffor.c`{
   porf_z *s = (porf_z*)(u64)porf_jv_val(ctx);
-  if (s->mode == PORF_Z_ZSTD_DECOMPRESS) ok = !ZSTD_isError(ZSTD_DCtx_setParameter(s->dctx, (ZSTD_dParameter)porf_jv_val(key), (i32)porf_jv_val(value)));
+  if (s->mode == PORF_Z_ZSTD_COMPRESS) ok = !ZSTD_isError(ZSTD_CCtx_setParameter(s->cctx, (ZSTD_cParameter)porf_jv_val(key), (i32)porf_jv_val(value)));
+    else if (s->mode == PORF_Z_ZSTD_DECOMPRESS) ok = !ZSTD_isError(ZSTD_DCtx_setParameter(s->dctx, (ZSTD_dParameter)porf_jv_val(key), (i32)porf_jv_val(value)));
     else if (s->mode == PORF_Z_BROTLI_ENCODE) ok = BrotliEncoderSetParameter(s->benc, (BrotliEncoderParameter)porf_jv_val(key), porf_jv_ptr(value));
     else ok = BrotliDecoderSetParameter(s->bdec, (BrotliDecoderParameter)porf_jv_val(key), porf_jv_ptr(value));
 }`;
@@ -222,6 +240,8 @@ const newContext = (mode, opts) => {
   if (mode === DEFLATERAW && windowBits === 8) windowBits = 9;
   const level = opts?.level ?? -1, memLevel = opts?.memLevel ?? 8, strategy = opts?.strategy ?? 0;
   const dictionary = opts?.dictionary === undefined ? Buffer.alloc(0) : toBuffer(opts.dictionary), length = dictionary.byteLength;
+  // -1 for unknown
+  const pledgedSrcSize = opts?.pledgedSrcSize ?? -1;
   let ctx = 0;
   Porffor.c`{
   porf_z *s = calloc(1, sizeof(porf_z));
@@ -229,7 +249,10 @@ const newContext = (mode, opts) => {
   s->dict_len = (size_t)porf_jv_val(length);
   s->dict = malloc(s->dict_len + 1);
   memcpy(s->dict, porf_node_u8(dictionary), s->dict_len);
-  if (s->mode == PORF_Z_ZSTD_DECOMPRESS) {
+  if (s->mode == PORF_Z_ZSTD_COMPRESS) {
+    s->cctx = ZSTD_createCCtx();
+    if (porf_jv_val(pledgedSrcSize) >= 0) ZSTD_CCtx_setPledgedSrcSize(s->cctx, (unsigned long long)porf_jv_val(pledgedSrcSize));
+  } else if (s->mode == PORF_Z_ZSTD_DECOMPRESS) {
     s->dctx = ZSTD_createDCtx();
   } else if (s->mode >= PORF_Z_BROTLI_DECODE) {
     porf_z_brotli_init(s);
@@ -526,6 +549,7 @@ export const InflateRaw = zlibClass('InflateRaw', INFLATERAW);
 export const Unzip = zlibClass('Unzip', UNZIP);
 export const BrotliCompress = zlibClass('BrotliCompress', BROTLI_ENCODE);
 export const BrotliDecompress = zlibClass('BrotliDecompress', BROTLI_DECODE);
+export const ZstdCompress = zlibClass('ZstdCompress', ZSTD_COMPRESS);
 export const ZstdDecompress = zlibClass('ZstdDecompress', ZSTD_DECOMPRESS);
 
 const zlibAsync = (ctor, buffer, opts, callback) => {
@@ -565,6 +589,7 @@ export const gunzip = (buffer, opts, callback) => zlibAsync(Gunzip, buffer, opts
 export const unzip = (buffer, opts, callback) => zlibAsync(Unzip, buffer, opts, callback);
 export const brotliCompress = (buffer, opts, callback) => zlibAsync(BrotliCompress, buffer, opts, callback);
 export const brotliDecompress = (buffer, opts, callback) => zlibAsync(BrotliDecompress, buffer, opts, callback);
+export const zstdCompress = (buffer, opts, callback) => zlibAsync(ZstdCompress, buffer, opts, callback);
 export const zstdDecompress = (buffer, opts, callback) => zlibAsync(ZstdDecompress, buffer, opts, callback);
 export const deflateSync = (buffer, opts) => zlibSync(Deflate, buffer, opts);
 export const inflateSync = (buffer, opts) => zlibSync(Inflate, buffer, opts);
@@ -575,6 +600,7 @@ export const gunzipSync = (buffer, opts) => zlibSync(Gunzip, buffer, opts);
 export const unzipSync = (buffer, opts) => zlibSync(Unzip, buffer, opts);
 export const brotliCompressSync = (buffer, opts) => zlibSync(BrotliCompress, buffer, opts);
 export const brotliDecompressSync = (buffer, opts) => zlibSync(BrotliDecompress, buffer, opts);
+export const zstdCompressSync = (buffer, opts) => zlibSync(ZstdCompress, buffer, opts);
 export const zstdDecompressSync = (buffer, opts) => zlibSync(ZstdDecompress, buffer, opts);
 
 export const createDeflate = options => new Deflate(options);
@@ -586,14 +612,15 @@ export const createGunzip = options => new Gunzip(options);
 export const createUnzip = options => new Unzip(options);
 export const createBrotliCompress = options => new BrotliCompress(options);
 export const createBrotliDecompress = options => new BrotliDecompress(options);
+export const createZstdCompress = options => new ZstdCompress(options);
 export const createZstdDecompress = options => new ZstdDecompress(options);
 
 const zlib = {
-  constants, crc32, Deflate, Inflate, Gzip, Gunzip, DeflateRaw, InflateRaw, Unzip, BrotliCompress, BrotliDecompress, ZstdDecompress,
-  deflate, inflate, deflateRaw, inflateRaw, gzip, gunzip, unzip, brotliCompress, brotliDecompress, zstdDecompress,
-  deflateSync, inflateSync, deflateRawSync, inflateRawSync, gzipSync, gunzipSync, unzipSync, brotliCompressSync, brotliDecompressSync, zstdDecompressSync,
-  createDeflate, createInflate, createDeflateRaw, createInflateRaw,
-  createGzip, createGunzip, createUnzip, createBrotliCompress, createBrotliDecompress, createZstdDecompress
+  constants, crc32, Deflate, Inflate, Gzip, Gunzip, DeflateRaw, InflateRaw, Unzip, BrotliCompress, BrotliDecompress, ZstdCompress, ZstdDecompress,
+  deflate, inflate, deflateRaw, inflateRaw, gzip, gunzip, unzip, brotliCompress, brotliDecompress, zstdCompress, zstdDecompress,
+  deflateSync, inflateSync, deflateRawSync, inflateRawSync, gzipSync, gunzipSync, unzipSync, brotliCompressSync, brotliDecompressSync, zstdCompressSync,
+  zstdDecompressSync, createDeflate, createInflate, createDeflateRaw, createInflateRaw, createGzip, createGunzip, createUnzip, createBrotliCompress,
+  createBrotliDecompress, createZstdCompress, createZstdDecompress
 };
 for (const key of Object.keys(constants)) {
   if (key.startsWith('Z_')) Object.defineProperty(zlib, key, { value: constants[key] });

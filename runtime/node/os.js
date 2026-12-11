@@ -2,6 +2,7 @@ import process from './process.js';
 import { Buffer } from './buffer.js';
 import { signalNumber, signalNames, errnoCount, errnoAt } from './internal/bytes.js';
 import { systemError } from './internal/errors.js';
+import { validateInt32 } from './internal/validators.js';
 
 Porffor.link`static libuv`;
 
@@ -17,13 +18,14 @@ message = porf_node_cstr(uv_strerror((i32)porf_jv_val(err)));`;
   throw systemError('ERR_SYSTEM_ERROR', 'A system error occurred', { errno: err, code, message, syscall });
 };
 
-// 0 sysname, 1 release
+// 0 sysname, 1 release, 2 version, 3 machine
 const uname = field => {
   let out;
   Porffor.c`{
   uv_utsname_t u;
   uv_os_uname(&u);
-  out = porf_node_cstr((i32)porf_jv_val(field) == 0 ? u.sysname : u.release);
+  const char *fields[] = { u.sysname, u.release, u.version, u.machine };
+  out = porf_node_cstr(fields[(i32)porf_jv_val(field)]);
 }`;
   return out;
 };
@@ -45,6 +47,8 @@ export const hostname = () => nativePath(0);
 export const homedir = () => nativePath(1);
 export const type = () => uname(0);
 export const release = () => uname(1);
+export const version = () => uname(2);
+export const machine = () => uname(3);
 export const arch = () => process.arch;
 export const platform = () => process.platform;
 export const endianness = () => 'LE';
@@ -59,6 +63,54 @@ export const totalmem = () => {
   let out = 0;
   Porffor.c`out = (f64)uv_get_total_memory();`;
   return out;
+};
+
+export const freemem = () => {
+  let out = 0;
+  Porffor.c`out = (f64)uv_get_free_memory();`;
+  return out;
+};
+
+export const loadavg = () => {
+  let one = 0, five = 0, fifteen = 0;
+  Porffor.c`{
+  f64 avg[3];
+  uv_loadavg(avg);
+  one = avg[0];
+  five = avg[1];
+  fifteen = avg[2];
+}`;
+  return [ one, five, fifteen ];
+};
+
+export const uptime = () => {
+  let out = 0;
+  Porffor.c`uv_uptime(&out);`;
+  return out;
+};
+
+export const getPriority = (pid = 0) => {
+  validateInt32(pid, 'pid');
+  let priority = 0, err = 0;
+  Porffor.c`{
+  int p = 0;
+  err = uv_os_getpriority((uv_pid_t)porf_jv_val(pid), &p);
+  priority = p;
+}`;
+  checkError(err, 'uv_os_getpriority');
+  return priority;
+};
+
+export const setPriority = (pid, priority) => {
+  if (priority === undefined) {
+    priority = pid;
+    pid = 0;
+  }
+  validateInt32(pid, 'pid');
+  validateInt32(priority, 'priority', -20, 19);
+  let err = 0;
+  Porffor.c`err = uv_os_setpriority((uv_pid_t)porf_jv_val(pid), (int)porf_jv_val(priority));`;
+  checkError(err, 'uv_os_setpriority');
 };
 
 export const tmpdir = () => {
@@ -182,5 +234,6 @@ export const EOL = '\n';
 export const devNull = '/dev/null';
 
 export default {
-  arch, availableParallelism, constants, cpus, devNull, endianness, EOL, homedir, hostname, networkInterfaces, platform, release, tmpdir, totalmem, type, userInfo
+  arch, availableParallelism, constants, cpus, devNull, endianness, EOL, freemem, getPriority, homedir, hostname, loadavg, machine, networkInterfaces,
+  platform, release, setPriority, tmpdir, totalmem, type, uptime, userInfo, version
 };
