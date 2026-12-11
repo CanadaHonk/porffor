@@ -2136,7 +2136,7 @@ const parseArrowExpression = (start, params, isAsync, noIn) => {
     type: 'ArrowFunctionExpression', start, end: 0, id: null, expression: false,
     generator: false, async: isAsync, params: toAssignableList(params, true), body: null
   };
-  parseFunctionBody(node, true, false);
+  parseFunctionBody(node, true, false, noIn);
 
   yieldPos = oldYieldPos;
   awaitPos = oldAwaitPos;
@@ -2214,14 +2214,14 @@ const skipSpaceFrom = p => {
   return p;
 };
 
-const parseFunctionBody = (node, isArrowFunction, isMethod) => {
+const parseFunctionBody = (node, isArrowFunction, isMethod, noIn = false) => {
   const isExpression = isArrowFunction && tokKind !== T_LBRACE;
   const oldStrict = strict;
   let useStrict = false;
 
   if (isExpression) {
     checkParams(node, false);
-    node.body = parseMaybeAssign(false);
+    node.body = parseMaybeAssign(noIn);
     node.expression = true;
   } else {
     const nonSimple = !isSimpleParamList(node.params);
@@ -4336,7 +4336,7 @@ const tsParseArrowTail = (start, isAsync, noIn, typeParameters) => {
     type: 'ArrowFunctionExpression', start, end: 0, id: null, expression: false,
     generator: false, async: isAsync, params, body: null, typeParameters, returnType
   };
-  parseFunctionBody(node, true, false);
+  parseFunctionBody(node, true, false, noIn);
 
   yieldPos = oldYieldPos;
   awaitPos = oldAwaitPos;
