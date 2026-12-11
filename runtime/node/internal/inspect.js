@@ -119,7 +119,18 @@ const getKeys = (value, showHidden) => {
 const isIndex = key => /^(0|[1-9][0-9]*)$/.test(key) && +key < 2 ** 32 - 1;
 const getOwnNonIndexProperties = (value, showHidden) => getKeys(value, showHidden).filter(key => typeof key === 'symbol' || !isIndex(key));
 
+const getClassBase = (value, constructor, tag) => {
+  let base = `class ${(Object.hasOwn(value, 'name') && value.name) || '(anonymous)'}`;
+  if (constructor !== 'Function' && constructor !== null) base += ` [${constructor}]`;
+  if (tag !== '' && constructor !== tag) base += ` [${tag}]`;
+  if (constructor === null) base += ' extends [null prototype]';
+    else if (Object.getPrototypeOf(value).name) base += ` extends ${Object.getPrototypeOf(value).name}`;
+  return `[${base}]`;
+};
+
 const getFunctionBase = (value, constructor, tag) => {
+  // class constructor flag
+  if (Porffor.type(value) == Porffor.TYPES.function && (__Porffor_funcLut_flags(value) & 0b10000) != 0) return getClassBase(value, constructor, tag);
   let type = 'Function';
   if (types.isGeneratorFunction(value)) type = `Generator${type}`;
   if (types.isAsyncFunction(value)) type = `Async${type}`;
@@ -159,10 +170,8 @@ const formatError = (err, constructor, tag, ctx, keys) => {
     if (name !== prefix) stack = prefix.includes(name) ? `${prefix}${stack.slice(name.length)}` : `${prefix} [${name}]${stack.slice(name.length)}`;
   }
 
-  // errors without a stack trace are wrapped in brackets
-  let pos = (err.message && stack.indexOf(err.message)) || -1;
-  if (pos !== -1) pos += err.message.length;
-  if (stack.indexOf('\n    at', pos) === -1) stack = `[${stack}]`;
+  // errors without a stack are wrapped in brackets, porffor's stacks never have frames
+  if (!err.stack) stack = `[${stack}]`;
   if (ctx.indentationLvl !== 0) stack = stack.replaceAll('\n', `\n${' '.repeat(ctx.indentationLvl)}`);
   return stack;
 };
