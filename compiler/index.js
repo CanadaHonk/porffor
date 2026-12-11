@@ -228,6 +228,9 @@ export default (code, module = Prefs.module, opts = {}) => {
 
         if (logProgress) progressStart(`compiling ${changed.length}/${objects.length} units (using ${cc.split(' ')[0]})...`);
         const t5 = performance.now();
+        // biggest first, so no long unit starts last
+        const sizeOf = new Map(files.map(x => [ `${buildDir}/${x.name}`, x.c.length ]));
+        changed.sort((a, b) => (sizeOf.get(b) ?? 0) - (sizeOf.get(a) ?? 0));
         if (changed.length > 0) {
           execSync('xargs -0 -P ' + (Prefs.j ?? '$(getconf _NPROCESSORS_ONLN)') + " -n 1 sh -c '" + job + "'", { input: changed.join('\0'), stdio: [ 'pipe', 'inherit', 'inherit' ] });
         }
