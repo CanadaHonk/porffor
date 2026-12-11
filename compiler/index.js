@@ -275,6 +275,9 @@ export default (code, module = Prefs.module, opts = {}) => {
       ];
 
       if (Prefs.s) args.push('-s');
+      // bfd takes seconds on big apps
+      if (Prefs.lld !== false && process.platform === 'linux' && !Prefs.musl && !isTinyCC && !args.some(x => x.startsWith('-fuse-ld')) &&
+        spawnSync(linker[0], [ '-fuse-ld=lld', '-Wl,--version', '-o', '/dev/null' ], { stdio: 'ignore' }).status === 0) args.push('-fuse-ld=lld');
 
       if (logProgress) progressStart(`${objects ? 'linking' : 'compiling C to'} native (using ${linker[0]})...`);
       const t5 = performance.now();
