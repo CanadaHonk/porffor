@@ -30,6 +30,14 @@ const hostLength = name => {
   const parts = name.slice(2).replace(/^ByteString_/, 'String_').split('_');
   let obj = globalThis;
   for (let i = 0; i < parts.length;) {
+    // Symbol_x is a well-known symbol key: Symbol_toPrimitive -> [Symbol.toPrimitive]
+    const sym = parts[i] === 'Symbol' && i + 1 < parts.length ? Symbol[parts[i + 1]] : undefined;
+    if (typeof sym === 'symbol' && sym in Object(obj)) {
+      obj = obj[sym];
+      i += 2;
+      continue;
+    }
+
     let j = parts.length;
     for (; j > i; j--) {
       const key = parts.slice(i, j).join('_');
