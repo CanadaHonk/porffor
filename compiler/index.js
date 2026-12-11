@@ -5,6 +5,7 @@ import { hashId } from './modules.js';
 import './prefs.js';
 
 const fs = (typeof process?.version !== 'undefined' ? (await import('node:fs')) : undefined);
+const path = (typeof process?.version !== 'undefined' ? (await import('node:path')).default : undefined);
 const { execSync, spawnSync } = (typeof process?.version !== 'undefined' ? (await import('node:child_process')) : {});
 const uwebsockets = (typeof process?.version !== 'undefined' ? (await import('./uwebsockets.js')) : undefined);
 const ada = (typeof process?.version !== 'undefined' ? (await import('./ada.js')) : undefined);
@@ -241,7 +242,22 @@ export default (code, module = Prefs.module, opts = {}) => {
       const uws = cg.linkLibs.includes('uws') ? uwebsockets.uwsBuild(compiler.join(' '), cxx.join(' '), libs.cflags, cg.linkLibs.includes('uws-ssl')) : null;
       const linker = uws || adaLib ? cxx : compiler;
       const cxxUnits = uws ? [ ...cxx, '-c', ...uws.cxxflags, ...compileOnlyArgs ].join(' ') : ccUnits;
-      const objects = split ? compileUnits(uws ? [ uws.unit, ...cOut.files ] : cOut.files, ccUnits, cxxUnits) : null;
+      // the shim is the same for every program, cached per compiler and flags
+      const shimObj = uws ? path.join(path.dirname(uws.archive), `porf_uws-${hashId(cxxUnits + '\n' + uws.unit.c)}.o`) : null;
+      const shimCached = !!shimObj && fs.existsSync(shimObj);
+      const objects = split ? compileUnits(uws && !shimCached ? [ uws.unit, ...cOut.files ] : cOut.files, ccUnits, cxxUnits) : null;
+      if (objects && uws) {
+        const buildDir = objects[0].slice(1, objects[0].lastIndexOf('/'));
+        if (!shimCached) {
+          const tmp = `${shimObj}.${process.pid}`;
+          fs.copyFileSync(`${buildDir}/porf_uws.o`, tmp);
+          fs.renameSync(tmp, shimObj);
+        } else {
+          const list = fs.readFileSync(`${buildDir}/objects`, 'utf8').split('\n').filter(x => !x.includes('/porf_uws.o'));
+          list.push(JSON.stringify(shimObj));
+          fs.writeFileSync(`${buildDir}/objects`, list.join('\n'));
+        }
+      }
       const args = [
         ...linker,
         ...(Prefs.musl ? [ '-static' ] : []),
