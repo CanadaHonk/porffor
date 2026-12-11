@@ -499,8 +499,8 @@ export const __Porffor_array_defineLength = (A: any[], desc: any): void => {
   const flags: i32 = Porffor.IR.loadU8(entryPtr, 16);
   const oldWritable: boolean = (flags & 0b1000) != 0;
 
-  if ('configurable' in desc) if (!!desc.configurable) throw new TypeError('Cannot redefine property: length');
-  if ('enumerable' in desc) if (!!desc.enumerable) throw new TypeError('Cannot redefine property: length');
+  if ('configurable' in desc) if (desc.configurable) throw new TypeError('Cannot redefine property: length');
+  if ('enumerable' in desc) if (desc.enumerable) throw new TypeError('Cannot redefine property: length');
   if (Porffor.fastOr('get' in desc, 'set' in desc)) throw new TypeError('Cannot redefine property: length');
 
   let newWritable: boolean = oldWritable;
@@ -1698,7 +1698,7 @@ export const __Array_prototype_filter = function (this: any, callbackFn: any, th
         else if (__Porffor_array_hasProperty(arr, i)) kValue = __Porffor_object_get(arr, i);
         else continue;
 
-      if (!!callbackFn.call(thisArg, kValue, i, O)) out[to++] = kValue;
+      if (callbackFn.call(thisArg, kValue, i, O)) out[to++] = kValue;
     }
 
     return out;
@@ -1714,7 +1714,7 @@ export const __Array_prototype_filter = function (this: any, callbackFn: any, th
 
       // ii. Let selected be ToBoolean(? Call(callbackfn, thisArg, « kValue, 𝔽(k), O »)).
       // iii. If selected is true, then
-      if (!!callbackFn.call(thisArg, kValue, k, O)) {
+      if (callbackFn.call(thisArg, kValue, k, O)) {
         // 1. Perform ? CreateDataPropertyOrThrow(A, ! ToString(𝔽(to)), kValue).
         // 2. Set to to to + 1.
         __Porffor_array_createDataProperty(A, to++, kValue);
@@ -1839,7 +1839,7 @@ export const __Array_prototype_some = function (this: any, callbackFn: any, this
         else if (__Porffor_array_hasProperty(arr, i)) kValue = __Porffor_object_get(arr, i);
         else continue;
 
-      if (!!callbackFn.call(thisArg, kValue, i, O)) return true;
+      if (callbackFn.call(thisArg, kValue, i, O)) return true;
     }
 
     return false;
@@ -1853,7 +1853,7 @@ export const __Array_prototype_some = function (this: any, callbackFn: any, this
       // i. Let kValue be ? Get(O, Pk).
       // ii. Let testResult be ToBoolean(? Call(callbackfn, thisArg, « kValue, 𝔽(k), O »)).
       // iii. If testResult is true, return true.
-      if (!!callbackFn.call(thisArg, O[k], k, O)) return true;
+      if (callbackFn.call(thisArg, O[k], k, O)) return true;
     }
     // d. Set k to k + 1.
   }
@@ -1870,7 +1870,7 @@ export const __Porffor_array_findViaPredicate = (O: any, predicate: any, thisArg
   for (let i: number = 0; i < len; i++) {
     const k: number = ascending ? i : len - 1 - i;
     const kValue: any = __Porffor_array_get(O, k);
-    if (!!predicate.call(thisArg, kValue, k, O)) {
+    if (predicate.call(thisArg, kValue, k, O)) {
       if (index) return k;
       return kValue;
     }

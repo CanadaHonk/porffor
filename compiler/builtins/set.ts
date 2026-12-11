@@ -112,7 +112,7 @@ export const __Porffor_set_keysIterator = (rec: any[]): any[] => {
 export const __Porffor_set_step = (iter: any[], out: any[]): boolean => {
   const result: any = Porffor.call(iter[1], Porffor.array.new(0), iter[0], undefined);
   if (!Porffor.object.isObject(result)) throw new TypeError('Iterator result is not an object');
-  if (!!result.done) return false;
+  if (result.done) return false;
 
   let value: any = result.value;
   if (Porffor.fastAnd(Porffor.type(value) == Porffor.TYPES.number, value == 0)) value = 0;
@@ -156,7 +156,7 @@ export const __Set_prototype_intersection = function (this: Set, other: any) {
   Porffor.IR.gcBarrier(out, Porffor.TYPES.set);
   if (Porffor.callThis(__Set_prototype_size$get, this) <= rec[1]) {
     for (const x of this) {
-      if (!!__Porffor_set_has(rec, x)) Porffor.callThis(__Set_prototype_add, out, x);
+      if (__Porffor_set_has(rec, x)) Porffor.callThis(__Set_prototype_add, out, x);
     }
   } else {
     const iter: any[] = __Porffor_set_keysIterator(rec);
@@ -175,7 +175,7 @@ export const __Set_prototype_difference = function (this: Set, other: any) {
   const out: Set = __Porffor_set_copy(this);
   if (Porffor.callThis(__Set_prototype_size$get, this) <= rec[1]) {
     for (const x of this) {
-      if (!!__Porffor_set_has(rec, x)) Porffor.callThis(__Set_prototype_delete, out, x);
+      if (__Porffor_set_has(rec, x)) Porffor.callThis(__Set_prototype_delete, out, x);
     }
   } else {
     const iter: any[] = __Porffor_set_keysIterator(rec);
@@ -233,7 +233,7 @@ export const __Set_prototype_isDisjointFrom = function (this: Set, other: any) {
 
   if (Porffor.callThis(__Set_prototype_size$get, this) <= rec[1]) {
     for (const x of this) {
-      if (!!__Porffor_set_has(rec, x)) return false;
+      if (__Porffor_set_has(rec, x)) return false;
     }
   } else {
     const iter: any[] = __Porffor_set_keysIterator(rec);

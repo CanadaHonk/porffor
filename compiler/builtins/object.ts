@@ -618,9 +618,9 @@ export const __Object_defineProperty = (target: any, prop: any, desc: any): any 
 
   let flags: i32 = 0b0000;
   if (accessor) flags |= 0b0001;
-  if (!!configurable) flags |= 0b0010;
-  if (!!enumerable) flags |= 0b0100;
-  if (!!writable) flags |= 0b1000;
+  if (configurable) flags |= 0b0010;
+  if (enumerable) flags |= 0b0100;
+  if (writable) flags |= 0b1000;
 
   if (arrayIndex != -1) if (Porffor.fastAnd(!accessor, flags == 0b1110)) {
     // a default data property is kept as a dense element
