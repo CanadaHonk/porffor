@@ -3863,6 +3863,35 @@ const usesGlobalObject = (node, top) => {
   return false;
 };
 
+// an assigned class declaration becomes let K = class K {}, K inside stays the class
+const letAssignedClasses = program => {
+  const assigned = new Set();
+  const scan = node => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) return node.forEach(scan);
+    if (node.type === 'AssignmentExpression' && node.left.type === 'Identifier') assigned.add(node.left.name);
+    if (node.type === 'UpdateExpression' && node.argument.type === 'Identifier') assigned.add(node.argument.name);
+    for (const k in node) if (k[0] !== '_') scan(node[k]);
+  };
+  scan(program);
+  if (assigned.size === 0) return;
+
+  const asLet = x => x?.type === 'ClassDeclaration' && assigned.has(x.id?.name) && !x.decorators?.length ? {
+    type: 'VariableDeclaration', kind: 'let', start: x.start, end: x.end, _unit: x._unit,
+    declarations: [ { type: 'VariableDeclarator', start: x.start, end: x.end, id: { ...x.id }, init: { ...x, type: 'ClassExpression' } } ]
+  } : x;
+  const rewrite = node => {
+    if (!node || typeof node !== 'object' || node.type === 'ExportDefaultDeclaration') return;
+    for (const k in node) {
+      if (k[0] === '_') continue;
+      const v = node[k];
+      if (Array.isArray(v)) for (let i = 0; i < v.length; i++) rewrite(v[i] = asLet(v[i]));
+        else if (v && typeof v === 'object') rewrite(node[k] = asLet(v));
+    }
+  };
+  rewrite(program);
+};
+
 const globalHash = (scope, name) => {
   const hash = ctHash({ property: { name } });
   return hash != null ? Const(T.i32, hash) : builtinCall(scope, '__Porffor_object_hash', [ makeString(scope, name) ], T.i32);
@@ -5676,7 +5705,7 @@ const generateClass = (scope, decl) => {
   if (classDecorators && !expr && decl._variable.scope.type === 'Program') allocVar(scope, name, true);
   if (decl._boxed) generateVarDstr(scope, 'let', decl.id, { type: 'ObjectExpression', properties: [] }, undefined, scope.topLevel);
 
-  const classRoot = reuseNamed(scope, decl._writes && !classDecorators ? generate(scope, root) : materializeFunctionValue(scope, func));
+  const classRoot = reuseNamed(scope, materializeFunctionValue(scope, func));
   const rootIdent = { type: 'Identifier', name: classRoot[N_A] };
 
   const classProto = reuse(scope, generate(scope, getObjProp(rootIdent, 'prototype')));
@@ -5868,6 +5897,12 @@ const generateClass = (scope, decl) => {
   scope.overrideThis = named(classValue);
   for (const x of staticInits) x();
   if (classExtra) exprStmt(scope, builtinCall(scope, '__Porffor_decorate_extra', [ classValue, classExtra ]));
+  // a binding written elsewhere holds the class like a var
+  if (decl._writes && !classDecorators && !expr && !decl._boxed) {
+    allocVar(scope, name, scope.topLevel);
+    setLocalWithType(scope, name, scope.topLevel, classValue, false, TYPES.function);
+    if (scope.closureOwnLocals?.[name]) mirrorToClosureEnv(scope, name);
+  }
   if (decl._tdzCheck) tdzInit(scope, name);
 
   scope.overrideThis = outerThis;
@@ -6930,6 +6965,7 @@ export default (program, opts = {}) => {
   // todo/perf: make this lazy per func (again)
   // semantic relies on object hack happening before
   program = desugarUsing(program);
+  letAssignedClasses(program);
   specializeFunctionSources(program);
   specializeFfi(program);
   objectHackAssigned = assignedBuiltinMembers(program);
