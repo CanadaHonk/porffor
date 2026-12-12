@@ -59,7 +59,10 @@ export const __Porffor_decorate = (decorators: any[], kind: any, value: any, nam
       const init: any = result.init;
       if (init !== undefined) initializers.unshift(__Porffor_decorate_check(init));
     } else if (kind == 'field') initializers.unshift(__Porffor_decorate_check(result));
-      else value = __Porffor_decorate_check(result);
+      else {
+        value = __Porffor_decorate_check(result);
+        if (kind == 'class') if (!__ecma262_IsConstructor(value)) throw new TypeError('Class decorators must return a constructor');
+      }
   }
 
   if (!isField) return value;

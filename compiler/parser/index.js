@@ -3011,8 +3011,10 @@ const parseDecorators = () => {
   while (tokKind === T_AT) {
     const start = tokStart;
     next();
+    // @(x.y) has no this, unlike @x.y
+    const parenthesized = tokKind === T_LPAREN;
     const expression = parseDecoratorExpression();
-    list.push({ type: 'Decorator', start, end: prevEnd, expression });
+    list.push({ type: 'Decorator', start, end: prevEnd, expression, _parenthesized: parenthesized });
   }
   return list;
 };
@@ -3034,7 +3036,7 @@ const parseClassElement = constructorAllowsSuper => {
   const el = parseClassElementInner(constructorAllowsSuper);
   el.decorators = decorators;
   if (decorators.length) {
-    if (el.type === 'StaticBlock') raise(decorators[0].start, 'Decorators are not valid here');
+    if (el.type === 'StaticBlock' || el.kind === 'constructor') raise(decorators[0].start, 'Decorators are not valid here');
     el.start = decorators[0].start;
   }
   return el;

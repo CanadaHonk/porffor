@@ -5719,8 +5719,8 @@ const generateClass = (scope, decl) => {
   const evalDecorators = list => {
     const overrideThis = scope.overrideThis;
     scope.overrideThis = outerThis;
-    const elements = list.flatMap(({ expression: x }) => {
-      if (x.type !== 'MemberExpression') return [ DEFAULT_VALUE, named(reuseNamed(scope, generate(scope, x))) ];
+    const elements = list.flatMap(({ expression: x, _parenthesized }) => {
+      if (x.type !== 'MemberExpression' || _parenthesized) return [ DEFAULT_VALUE, named(reuseNamed(scope, generate(scope, x))) ];
       const object = reuseNamed(scope, generate(scope, x.object.type === 'Super' ? thisNode() : x.object));
       return [ named(object), named(reuseNamed(scope, generate(scope, x.object.type === 'Super' ? x : { ...x, object: named(object) }))) ];
     });
@@ -5923,7 +5923,8 @@ const generateClass = (scope, decl) => {
     if (decl._boxed) genStmt(scope, { type: 'AssignmentExpression', operator: '=', left: memberNode(decl.id, identNode('v')), right: named(classValue) });
       else if (!expr) bindClass(classValue);
   }
-  if (decorated) exprStmt(scope, builtinCall(scope, '__Porffor_object_class_value', [ classValue, generate(scope, getObjProp('Symbol', 'metadata')), metadata ]));
+  // C[Symbol.metadata] is only configurable
+  if (decorated) exprStmt(scope, builtinCall(scope, '__Porffor_object_define', [ classValue, generate(scope, getObjProp('Symbol', 'metadata')), metadata, Const(T.i32, 0b0010) ]));
   if (staticExtra) exprStmt(scope, builtinCall(scope, '__Porffor_decorate_extra', [ classValue, staticExtra ]));
 
   scope.overrideThis = named(classValue);
