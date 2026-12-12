@@ -756,7 +756,11 @@ const internalThrow = (scope, constructor, message) => {
   return valUndefined();
 };
 
-const lookup = (scope, name, allowImplicitArguments = true, markFunctionReferenced = true) => {
+// a function or class expression's own name, only bound inside it
+const expressionNamed = func => func?.ast?.type === 'FunctionExpression' && !func.ast._porfDefaultName && !func.ast._varInit;
+
+// unresolved: a source name with no binding in scope
+const lookup = (scope, name, allowImplicitArguments = true, markFunctionReferenced = true, unresolved = false) => {
   if (globalThis.precompile && name === '_argc' && scope.usesArguments)
     return Box(Convert(T.f64, LenGet(JvPtr(Local('#allargs', T.jsval)))), Const(T.i32, TYPES.number));
 
@@ -783,7 +787,9 @@ const lookup = (scope, name, allowImplicitArguments = true, markFunctionReferenc
     return (globals[name].type ?? T.jsval) === T.f64 ? valNumber(global) : global;
   }
 
-  const hoisted = !(name in funcIndex) && lookupHoistedVar(scope, name);
+  // a function's own var shadows outer functions of its name
+  const ownVar = !scope.topLevel && scope.hoists?.get(name) === HOIST_DECL && !scope.namedFuncBindings?.[name];
+  const hoisted = (!(name in funcIndex) || ownVar) && lookupHoistedVar(scope, name);
   if (hoisted) return hoisted;
 
   // Porffor.TYPES.x folds to its id
@@ -794,7 +800,7 @@ const lookup = (scope, name, allowImplicitArguments = true, markFunctionReferenc
 
   // a declared function shadows a builtin (function String() {}), included builtins with getters still use them
   const namedFunc = resolveNamedFunction(scope, name);
-  if (namedFunc && !(namedFunc.internal && ('#get_' + name) in builtinFuncs)) return materializeFunctionValue(scope, namedFunc, markFunctionReferenced);
+  if (namedFunc && !(namedFunc.internal && ('#get_' + name) in builtinFuncs) && !(unresolved && expressionNamed(namedFunc))) return materializeFunctionValue(scope, namedFunc, markFunctionReferenced);
 
   // builtin value globals like Number.MAX_VALUE
   if (name in builtinVars) {
@@ -810,7 +816,7 @@ const lookup = (scope, name, allowImplicitArguments = true, markFunctionReferenc
 
   if (name in builtinFuncs && !(name in funcIndex)) includeBuiltin(scope, name);
   const globalFunc = globalFuncByName(scope, name);
-  if (globalFunc) return materializeFunctionValue(scope, globalFunc);
+  if (globalFunc && !(unresolved && expressionNamed(globalFunc))) return materializeFunctionValue(scope, globalFunc);
 
   // missing member of an existing namespace reads as undefined
   if (name.startsWith('__')) {
@@ -875,7 +881,8 @@ const generateIdent = (scope, decl) => {
   if (boundFunc && !decl._selfBinding && decl._resolvedVariable.scope.type !== 'Program' && !decl._resolvedVariable.node._writes && !decl._resolvedVariable.node._boxed) return materializeFunctionValue(scope, boundFunc);
 
   if (decl.name in scope.locals) (scope.locals[decl.name].metadata ??= {}).read = true;
-  const out = lookup(scope, decl.name, !(decl.name === 'arguments' && decl._resolvedBinding), decl._markFunctionReferenced !== false);
+  const out = lookup(scope, decl.name, !(decl.name === 'arguments' && decl._resolvedBinding), decl._markFunctionReferenced !== false,
+    decl.start != null && !decl._resolvedBinding && !globalThis.precompile);
   if (out) return sealAppended(decl, out);
 
   // a variable of a module whose unit comes later
@@ -2490,6 +2497,7 @@ const generateCall = (scope, decl) => {
       isBuiltin = true;
     } else if (!func && !isLocal && !closureBacked && name) {
       func = resolveNamedFunction(scope, name) ?? globalFuncByName(scope, name);
+      if (decl.callee.start != null && !decl.callee._resolvedBinding && !globalThis.precompile && expressionNamed(func)) func = null;
       if (getClosureSnapshotCaptureNames(func).length > 0) directCallEnv = closureEnvFor(scope, func);
       if (!func && name in builtinFuncs) isBuiltin = true;
     }
@@ -3901,7 +3909,7 @@ const globalGet = (scope, name) => builtinCall(scope, '__Porffor_global_get', [ 
 const ifIdentifierErrors = (scope, decl) => {
   if (decl.type === 'Identifier') {
     if (decl._resolvedBinding || decl._closureFunc || (!decl._skipClosureOwnLocals && scope.closureOwnLocals?.[decl.name])) return false;
-    if (lookup(scope, decl.name, true) == null) return true;
+    if (lookup(scope, decl.name, true, true, decl.start != null && !globalThis.precompile) == null) return true;
   }
 
   return false;
