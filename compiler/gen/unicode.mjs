@@ -262,6 +262,37 @@ const foldEnc = encodeMap(foldRep);
 const canonEnc = encodeMap(canonNonU);
 console.error(`iu fold: ${foldEnc.runs} runs, ${foldEnc.bytes.length} bytes; non-u canon: ${canonEnc.runs} runs, ${canonEnc.bytes.length} bytes`);
 
+// non-ascii case mappings, multi-cp ones marked by SPECIAL_DELTA and listed apart: cps, then mappings 3 units each
+const SPECIAL_DELTA = 0x110000;
+const caseMap = upper => {
+  const map = new Map(), specials = [];
+  for (let cp = 0x80; cp < MAX; cp++) {
+    if (cp >= 0xD800 && cp <= 0xDFFF) continue;
+    const s = String.fromCodePoint(cp);
+    const mapped = [ ...(upper ? s.toUpperCase() : s.toLowerCase()) ].map(x => x.codePointAt(0));
+    if (mapped.length !== 1) {
+      map.set(cp, cp + SPECIAL_DELTA);
+      specials.push([ cp, mapped ]);
+    } else if (mapped[0] !== cp) map.set(cp, mapped[0]);
+  }
+  const specialStr = specials.map(x => String.fromCharCode(x[0])).join('') + specials.map(x => String.fromCodePoint(...x[1]).padEnd(3, '\0')).join('');
+  return { ...encodeMap(map), specials: specialStr };
+};
+const upperEnc = caseMap(true);
+const lowerEnc = caseMap(false);
+console.error(`upper: ${upperEnc.runs} runs, ${upperEnc.bytes.length} + ${upperEnc.specials.length} bytes; lower: ${lowerEnc.runs} runs, ${lowerEnc.bytes.length} + ${lowerEnc.specials.length} bytes`);
+
+// final sigma context: varint count, then (gap, length) ranges
+const encodeRanges = ranges => {
+  const bytes = [];
+  varint(bytes, ranges.length);
+  let last = 0;
+  for (const [s, e] of ranges) { varint(bytes, s - last); varint(bytes, e - s); last = e + 1; }
+  return bytes;
+};
+const casedBytes = encodeRanges(scanProp('Cased'));
+const caseIgnorableBytes = encodeRanges(scanProp('Case_Ignorable'));
+
 // Hrkt is valid but has no cps
 const SCRIPTS = scriptNames.split(';').map(x => x.split(','));
 
@@ -431,6 +462,7 @@ const escStr = bytes => {
 };
 
 const wrap = s => `'${s}'`; // single literal: builtins can't concat-fold, keep it one segment
+const escUtf16 = s => [ ...s ].map(c => c < ' ' || c > '~' || c === "'" || c === '\\' ? '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0') : c).join('');
 
 const propOffsetsBytes = [];
 for (const o of propOffsets) varint(propOffsetsBytes, o);
@@ -452,6 +484,18 @@ export const __Porffor_regex_ucdFold = (): bytestring => ${wrap(escStr(foldEnc.b
 
 export const __Porffor_regex_ucdCanon = (): bytestring => ${wrap(escStr(canonEnc.bytes))};
 
+export const __Porffor_regex_ucdUpper = (): bytestring => ${wrap(escStr(upperEnc.bytes))};
+
+export const __Porffor_regex_ucdUpperSpecial = (): string => ${wrap(escUtf16(upperEnc.specials))};
+
+export const __Porffor_regex_ucdLower = (): bytestring => ${wrap(escStr(lowerEnc.bytes))};
+
+export const __Porffor_regex_ucdLowerSpecial = (): string => ${wrap(escUtf16(lowerEnc.specials))};
+
+export const __Porffor_regex_ucdCased = (): bytestring => ${wrap(escStr(casedBytes))};
+
+export const __Porffor_regex_ucdCaseIgnorable = (): bytestring => ${wrap(escStr(caseIgnorableBytes))};
+
 export const __Porffor_regex_ucdSc = (): bytestring => ${wrap(escStr(scBytes))};
 
 export const __Porffor_regex_ucdScx = (): bytestring => ${wrap(escStr(scxBytes))};
@@ -461,7 +505,7 @@ export const __Porffor_regex_ucdScDir = (): bytestring => ${wrap(scDirStr)};
 export const __Porffor_regex_ucdStrs = (): bytestring => ${wrap(escStr(strBytes))};
 `;
 
-const total = gcBytes.length + propBytes.length + propOffsetsBytes.length + dirStr.length + foldEnc.bytes.length + canonEnc.bytes.length + scBytes.length + scxBytes.length + scDirStr.length + strBytes.length;
+const total = gcBytes.length + propBytes.length + propOffsetsBytes.length + dirStr.length + foldEnc.bytes.length + canonEnc.bytes.length + upperEnc.bytes.length + upperEnc.specials.length + lowerEnc.bytes.length + lowerEnc.specials.length + casedBytes.length + caseIgnorableBytes.length + scBytes.length + scxBytes.length + scDirStr.length + strBytes.length;
 console.error(`total data: ${total} bytes (${(total / 1024).toFixed(1)}KB)`);
 
 fs.writeFileSync(new URL('../builtins/regexp_unicode.ts', import.meta.url), out);

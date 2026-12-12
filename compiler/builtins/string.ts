@@ -73,28 +73,132 @@ export const __Porffor_string_get = (str: any, index: number): any => {
   return out;
 };
 
-export const __String_prototype_toUpperCase = function (this: string) {
-  // todo: unicode not just ascii
-  const len: i32 = this.length;
+// Σ is ς after a cased letter and not before one, skipping case ignorables
+export const __Porffor_string_finalSigma = (str: string, i: i32): boolean => {
+  const len: i32 = str.length;
+  const ptr: i32 = Porffor.IR.ptr(str);
+  const cased: i32 = Porffor.IR.ptr(__Porffor_regex_ucdCased()) + 4;
+  const ignorable: i32 = Porffor.IR.ptr(__Porffor_regex_ucdCaseIgnorable()) + 4;
+  let k: i32 = i - 1;
+  let after: boolean = false;
+  while (k >= 0) {
+    let cp: i32 = Porffor.IR.loadU16(ptr + k * 2, 4);
+    k--;
+    if (Porffor.fastAnd(cp >= 0xDC00, cp <= 0xDFFF, k >= 0)) {
+      const hi: i32 = Porffor.IR.loadU16(ptr + k * 2, 4);
+      if (Porffor.fastAnd(hi >= 0xD800, hi <= 0xDBFF)) {
+        cp = 0x10000 + ((hi - 0xD800) << 10) + (cp - 0xDC00);
+        k--;
+      }
+    }
+    if (!__Porffor_regex_inRanges(ignorable, cp)) {
+      after = __Porffor_regex_inRanges(cased, cp);
+      break;
+    }
+  }
+  if (!after) return false;
 
-  const out: string = Porffor.malloc(6 + len * 2);
-  Porffor.IR.storeI32(out, 0, len);
+  k = i + 1;
+  while (k < len) {
+    let cp: i32 = Porffor.IR.loadU16(ptr + k * 2, 4);
+    k++;
+    if (Porffor.fastAnd(cp >= 0xD800, cp <= 0xDBFF, k < len)) {
+      const lo: i32 = Porffor.IR.loadU16(ptr + k * 2, 4);
+      if (Porffor.fastAnd(lo >= 0xDC00, lo <= 0xDFFF)) {
+        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+        k++;
+      }
+    }
+    if (!__Porffor_regex_inRanges(ignorable, cp)) return !__Porffor_regex_inRanges(cased, cp);
+  }
+  return true;
+};
 
-  let i: i32 = Porffor.IR.ptr(this),
-      j: i32 = Porffor.IR.ptr(out);
+// case mappings of cps below 0x600, 0 for multi-cp ones
+let __Porffor_string_upperTable: any = 0;
+let __Porffor_string_lowerTable: any = 0;
 
-  const endPtr: i32 = i + len * 2;
-  while (i < endPtr) {
-    let chr: i32 = Porffor.IR.loadU16(i, 4);
-    i += 2;
+export const __Porffor_string_caseTable = (upper: boolean): i32 => {
+  let table: any = upper ? __Porffor_string_upperTable : __Porffor_string_lowerTable;
+  if (table == 0) {
+    table = Porffor.malloc(0x600 * 2);
+    const ptr: i32 = Porffor.IR.ptr(table);
+    for (let cp: i32 = 0; cp < 0x600; cp++) {
+      let mapped: i32 = cp;
+      if (cp < 128) {
+        if (upper) {
+          if (Porffor.fastAnd(cp >= 97, cp <= 122)) mapped -= 32;
+        } else if (Porffor.fastAnd(cp >= 65, cp <= 90)) mapped += 32;
+      } else {
+        mapped = __Porffor_regex_mapCp(upper ? 2 : 3, cp);
+        if (mapped > 0x10FFFF) mapped = 0;
+      }
+      Porffor.IR.storeU16(ptr + cp * 2, 0, mapped);
+    }
+    if (upper) __Porffor_string_upperTable = table;
+      else __Porffor_string_lowerTable = table;
+  }
+  return Porffor.IR.ptr(table);
+};
 
-    if (chr >= 97) if (chr <= 122) chr -= 32;
+export const __Porffor_string_caseMap = (str: any, upper: boolean): string => {
+  const len: i32 = str.length;
+  const wide: boolean = Porffor.type(str) == Porffor.TYPES.string;
+  const src: i32 = Porffor.IR.ptr(str);
+  const table: i32 = __Porffor_string_caseTable(upper);
+  // only multi-cp mappings grow, to at most 3 units
+  let cap: i32 = len;
+  let out: string = Porffor.malloc(6 + cap * 2);
+  let j: i32 = 0;
+  for (let i: i32 = 0; i < len; i++) {
+    let cp: i32 = wide ? Porffor.IR.loadU16(src + i * 2, 4) : Porffor.IR.loadU8(src + i, 4);
+    let mapped: i32 = 0x110000;
+    if (cp < 0x600) {
+      mapped = Porffor.IR.loadU16(table + cp * 2, 0);
+      if (Porffor.fastAnd(mapped == 0, cp != 0)) mapped = 0x110000;
+      if (Porffor.fastAnd(cp == 0x3A3, !upper)) if (__Porffor_string_finalSigma(str, i)) mapped = 0x3C2;
+      if (mapped < 0x600) {
+        Porffor.IR.storeU16(Porffor.IR.ptr(out) + j * 2, 4, mapped);
+        j++;
+        continue;
+      }
+    } else {
+      if (Porffor.fastAnd(cp >= 0xD800, cp <= 0xDBFF, i + 1 < len)) {
+        const lo: i32 = Porffor.IR.loadU16(src + (i + 1) * 2, 4);
+        if (Porffor.fastAnd(lo >= 0xDC00, lo <= 0xDFFF)) {
+          cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+          i++;
+        }
+      }
+      // lone surrogates stay
+      mapped = Porffor.fastAnd(cp >= 0xD800, cp <= 0xDFFF) ? cp : __Porffor_regex_mapCp(upper ? 2 : 3, cp);
+    }
 
-    Porffor.IR.storeU16(j, 4, chr);
-    j += 2;
+    if (mapped > 0x10FFFF) {
+      if (j + 3 + (len - i - 1) > cap) {
+        cap = j + 3 + (len - i - 1) * 3;
+        const grown: string = Porffor.malloc(6 + cap * 2);
+        Porffor.IR.copy(Porffor.IR.ptr(grown) + 4, Porffor.IR.ptr(out) + 4, j * 2);
+        out = grown;
+      }
+      j += __Porffor_regex_caseSpecial(upper, cp, Porffor.IR.ptr(out) + 4 + j * 2);
+    } else if (mapped >= 0x10000) {
+      mapped -= 0x10000;
+      Porffor.IR.storeU16(Porffor.IR.ptr(out) + j * 2, 4, 0xD800 + (mapped >> 10));
+      Porffor.IR.storeU16(Porffor.IR.ptr(out) + j * 2, 6, 0xDC00 + (mapped & 0x3FF));
+      j += 2;
+    } else {
+      Porffor.IR.storeU16(Porffor.IR.ptr(out) + j * 2, 4, mapped);
+      j++;
+    }
   }
 
+  Porffor.IR.storeI32(out, 0, j);
   return out;
+};
+
+export const __String_prototype_toUpperCase = function (this: string) {
+  return __Porffor_string_caseMap(this, true);
 };
 
 export const __ByteString_prototype_toUpperCase = function (this: bytestring) {
@@ -110,7 +214,14 @@ export const __ByteString_prototype_toUpperCase = function (this: bytestring) {
   while (i < endPtr) {
     let chr: i32 = Porffor.IR.loadU8(i++, 4);
 
-    if (chr >= 97) if (chr <= 122) chr -= 32;
+    if (chr >= 97) {
+      if (chr <= 122) chr -= 32;
+        else if (chr >= 224) {
+          // à-þ except ÷, ÿ µ ß leave latin-1
+          if (chr == 255) return __Porffor_string_caseMap(this, true);
+          if (chr != 247) chr -= 32;
+        } else if (Porffor.fastOr(chr == 181, chr == 223)) return __Porffor_string_caseMap(this, true);
+    }
 
     Porffor.IR.storeU8(j++, 4, chr);
   }
@@ -119,27 +230,7 @@ export const __ByteString_prototype_toUpperCase = function (this: bytestring) {
 };
 
 export const __String_prototype_toLowerCase = function (this: string) {
-  // todo: unicode not just ascii
-  const len: i32 = this.length;
-
-  const out: string = Porffor.malloc(6 + len * 2);
-  Porffor.IR.storeI32(out, 0, len);
-
-  let i: i32 = Porffor.IR.ptr(this),
-      j: i32 = Porffor.IR.ptr(out);
-
-  const endPtr: i32 = i + len * 2;
-  while (i < endPtr) {
-    let chr: i32 = Porffor.IR.loadU16(i, 4);
-    i += 2;
-
-    if (chr >= 65) if (chr <= 90) chr += 32;
-
-    Porffor.IR.storeU16(j, 4, chr);
-    j += 2;
-  }
-
-  return out;
+  return __Porffor_string_caseMap(this, false);
 };
 
 export const __ByteString_prototype_toLowerCase = function (this: bytestring) {
@@ -155,7 +246,9 @@ export const __ByteString_prototype_toLowerCase = function (this: bytestring) {
   while (i < endPtr) {
     let chr: i32 = Porffor.IR.loadU8(i++, 4);
 
+    // A-Z, À-Þ but ×
     if (chr >= 65) if (chr <= 90) chr += 32;
+      else if (chr >= 192) if (chr <= 222) if (chr != 215) chr += 32;
 
     Porffor.IR.storeU8(j++, 4, chr);
   }

@@ -103,6 +103,10 @@ let __Porffor_regex_ucdFoldDec: any = 0; // decoded runs of 4 i32: start, count,
 let __Porffor_regex_ucdFoldN: i32 = 0;
 let __Porffor_regex_ucdCanonDec: any = 0;
 let __Porffor_regex_ucdCanonN: i32 = 0;
+let __Porffor_regex_ucdUpperDec: any = 0;
+let __Porffor_regex_ucdUpperN: i32 = 0;
+let __Porffor_regex_ucdLowerDec: any = 0;
+let __Porffor_regex_ucdLowerN: i32 = 0;
 
 let __Porffor_regex_vPos: i32 = 0;
 
@@ -152,14 +156,8 @@ export const __Porffor_regex_ucdInitGc = (): void => {
   __Porffor_regex_ucdGcN = n;
 };
 
-export const __Porffor_regex_ucdInitMap = (which: i32): void => {
-  // which: 0 = iu fold, 1 = non-u canon
-  if (which == 0 ? __Porffor_regex_ucdFoldDec != 0 : __Porffor_regex_ucdCanonDec != 0) return;
-  const data: i32 = (which == 0 ? Porffor.IR.ptr(__Porffor_regex_ucdFold()) : Porffor.IR.ptr(__Porffor_regex_ucdCanon())) + 4;
-  __Porffor_regex_vPos = 0;
-  const n: i32 = __Porffor_regex_varint(data);
-  const dec: any = __Porffor_regex_alloc(n * 16);
-  const base: i32 = Porffor.IR.ptr(dec);
+// n varint runs (gap from last start, count*2 + stride-1, zigzag delta) from vPos into runs of 4 i32: start, count, stride, delta
+export const __Porffor_regex_ucdDecodeRuns = (data: i32, base: i32, n: i32): void => {
   let start: i32 = 0;
   for (let i: i32 = 0; i < n; i++) {
     start += __Porffor_regex_varint(data);
@@ -171,21 +169,40 @@ export const __Porffor_regex_ucdInitMap = (which: i32): void => {
     Porffor.IR.storeI32(base + i * 16, 8, (cs & 1) + 1); // stride
     Porffor.IR.storeI32(base + i * 16, 12, delta);
   }
+};
+
+export const __Porffor_regex_ucdInitMap = (which: i32): void => {
+  // which: 0 = iu fold, 1 = non-u canon, 2 = toUpperCase, 3 = toLowerCase
+  if ((which == 0 ? __Porffor_regex_ucdFoldDec : which == 1 ? __Porffor_regex_ucdCanonDec : which == 2 ? __Porffor_regex_ucdUpperDec : __Porffor_regex_ucdLowerDec) != 0) return;
+  const data: i32 = Porffor.IR.ptr(which == 0 ? __Porffor_regex_ucdFold() : which == 1 ? __Porffor_regex_ucdCanon() : which == 2 ? __Porffor_regex_ucdUpper() : __Porffor_regex_ucdLower()) + 4;
+  __Porffor_regex_vPos = 0;
+  const n: i32 = __Porffor_regex_varint(data);
+  const dec: any = __Porffor_regex_alloc(n * 16);
+  __Porffor_regex_ucdDecodeRuns(data, Porffor.IR.ptr(dec), n);
   if (which == 0) {
     __Porffor_regex_ucdFoldDec = dec;
     __Porffor_regex_ucdFoldN = n;
-  } else {
+  } else if (which == 1) {
     __Porffor_regex_ucdCanonDec = dec;
     __Porffor_regex_ucdCanonN = n;
+  } else if (which == 2) {
+    __Porffor_regex_ucdUpperDec = dec;
+    __Porffor_regex_ucdUpperN = n;
+  } else {
+    __Porffor_regex_ucdLowerDec = dec;
+    __Porffor_regex_ucdLowerN = n;
   }
 };
 
 export const __Porffor_regex_mapCp = (which: i32, cp: i32): i32 => {
-  // map cp through fold (0) or non-u canon (1) runs, unmapped cps come back unchanged
+  // map cp through fold (0), non-u canon (1), upper (2) or lower (3) runs, multi-cp case mappings come back above 0x10ffff
   __Porffor_regex_ucdInitMap(which);
-  const dec: any = which == 0 ? __Porffor_regex_ucdFoldDec : __Porffor_regex_ucdCanonDec;
-  const n: i32 = which == 0 ? __Porffor_regex_ucdFoldN : __Porffor_regex_ucdCanonN;
-  const base: i32 = Porffor.IR.ptr(dec);
+  const dec: any = which == 0 ? __Porffor_regex_ucdFoldDec : which == 1 ? __Porffor_regex_ucdCanonDec : which == 2 ? __Porffor_regex_ucdUpperDec : __Porffor_regex_ucdLowerDec;
+  return __Porffor_regex_runsMap(Porffor.IR.ptr(dec), which == 0 ? __Porffor_regex_ucdFoldN : which == 1 ? __Porffor_regex_ucdCanonN : which == 2 ? __Porffor_regex_ucdUpperN : __Porffor_regex_ucdLowerN, cp);
+};
+
+// cp through n decoded runs at base, unmapped cps come back unchanged
+export const __Porffor_regex_runsMap = (base: i32, n: i32, cp: i32): i32 => {
   let lo: i32 = 0;
   let hi: i32 = n - 1;
   while (lo < hi) {
@@ -201,6 +218,38 @@ export const __Porffor_regex_mapCp = (which: i32, cp: i32): i32 => {
   if (off % stride != 0) return cp;
   if (off / stride >= count) return cp;
   return cp + Porffor.IR.loadI32(base + lo * 16, 12);
+};
+
+// write cp's multi-cp case mapping at out, returns its utf-16 length
+export const __Porffor_regex_caseSpecial = (upper: boolean, cp: i32, out: i32): i32 => {
+  // n cps, then their mappings 3 units each, 0 padded
+  const data: i32 = Porffor.IR.ptr(upper ? __Porffor_regex_ucdUpperSpecial() : __Porffor_regex_ucdLowerSpecial());
+  const n: i32 = Porffor.IR.loadI32(data, 0) >> 2;
+  for (let i: i32 = 0; i < n; i++) if (Porffor.IR.loadU16(data + i * 2, 4) == cp) {
+    let k: i32 = 0;
+    for (; k < 3; k++) {
+      const x: i32 = Porffor.IR.loadU16(data + (n + i * 3 + k) * 2, 4);
+      if (x == 0) break;
+      Porffor.IR.storeU16(out + k * 2, 0, x);
+    }
+    return k;
+  }
+  return 0;
+};
+
+// is cp in the varint ranges at data (count, then gap from the last end + 1 and length per range)
+export const __Porffor_regex_inRanges = (data: i32, cp: i32): boolean => {
+  __Porffor_regex_vPos = 0;
+  const n: i32 = __Porffor_regex_varint(data);
+  let last: i32 = 0;
+  for (let i: i32 = 0; i < n; i++) {
+    const lo: i32 = last + __Porffor_regex_varint(data);
+    const hi: i32 = lo + __Porffor_regex_varint(data);
+    if (cp < lo) return false;
+    if (cp <= hi) return true;
+    last = hi + 1;
+  }
+  return false;
 };
 
 // ranges arena: i32 (lo, hi) pairs, stack discipline: callers remember rangesTop and pass (start, count)
