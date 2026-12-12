@@ -849,6 +849,8 @@ const annotate = (node, parent = null, key = null) => {
         if (variable.func && variable.scope?.type !== 'ClassExpression') {
           if (classFieldInitializerFunc === currentFunc && variable.func === currentFunc && variable.scope?.type !== 'Program') {
             node._closureFunc = variable.func;
+            // each class in a loop keeps its iteration's binding
+            if (variable.kind !== 'var' && bindingHasLoopScope(variable)) node._perIteration = { func: variable.func, kind: variable.kind, node: variable.node, perIteration: true };
 
             variable.func._capturedVars ??= Object.create(null);
             variable.func._capturedVars[node.name] = {

@@ -5593,6 +5593,7 @@ const bindClassFieldInitializer = (node, owner, currentArrow = null, root = node
   if (node.type === 'Identifier') {
     // captures of bindings declared inside the initializer stay within it
     if (node._closureFunc && !(node._closureFunc.start >= root.start && node._closureFunc.end <= root.end)) owner._closurePassThrough = true;
+    if (node._perIteration) owner._captures = { ...owner._captures, [node.name]: node._perIteration };
     return;
   }
 
@@ -5707,6 +5708,13 @@ const declareClass = (scope, decl) => {
     if (x.ctorMap) bindClassFieldInitializer(x.ctorMap, constructorDecl);
     if (x.ctorFn) bindClassFieldInitializer(x.ctorFn, constructorDecl);
   }
+  // classes in loops snapshot their private names and decorations like a loop's lets
+  if (decl._inLoop) {
+    const captures = constructorDecl._captures = { ...constructorDecl._captures };
+    for (const x of [ ...Object.values(decl._privates).flatMap(x => x.fn ? [ x.map, x.fn ] : [ x.map ]), decl._decorations ]) {
+      if (x?._variable) captures[x.name] = { func: x._variable.func, kind: 'let', node: x, perIteration: true };
+    }
+  }
   if (decl._decorationsCtor) bindClassFieldInitializer(decl._decorationsCtor, constructorDecl);
 
   const [ func ] = generateFunc(scope, constructorDecl);
@@ -5765,6 +5773,9 @@ const generateClass = (scope, decl) => {
   if (classDecorators && !expr && decl._variable.scope.type === 'Program') allocVar(scope, name, true);
   if (decl._boxed) generateVarDstr(scope, 'let', decl.id, { type: 'ObjectExpression', properties: [] }, undefined, scope.topLevel);
 
+  // before the class so loops snapshot them, decorations are filled in later
+  for (const x of privates) writeBinding(scope, x.map, builtinCall(scope, '__Porffor_private_new', []), TYPES.symbol);
+  if (decl._decorations) writeBinding(scope, decl._decorations, generate(scope, { type: 'ArrayExpression', elements: [] }));
   const classRoot = reuseNamed(scope, decl._inLoop ? materializeFunctionExpr(scope, func) : materializeFunctionValue(scope, func));
   const rootIdent = { type: 'Identifier', name: classRoot[N_A] };
   // a binding written elsewhere holds the class like a var, in loops before methods snapshot it
@@ -5781,7 +5792,6 @@ const generateClass = (scope, decl) => {
   if (!expr && scope.closureOwnLocals?.[name]) mirrorToClosureEnv(scope, name);
 
   if (decl._home._refs) writeBinding(scope, decl._home, classRoot, TYPES.function);
-  for (const x of privates) writeBinding(scope, x.map, builtinCall(scope, '__Porffor_private_new', []), TYPES.symbol);
 
   // wire constructor + prototype chains to the superclass, null superclass included
   let sup = null;
@@ -5943,7 +5953,10 @@ const generateClass = (scope, decl) => {
   for (const group of decorations) for (const x of group) x();
   for (const x of defines) x();
   if (instanceExtra) instanceDecorations[0] = named(instanceExtra);
-  if (decl._decorations) writeBinding(scope, decl._decorations, generate(scope, { type: 'ArrayExpression', elements: instanceDecorations }));
+  if (decl._decorations) {
+    const list = reuse(scope, generate(scope, identNode(decl._decorations.name)));
+    for (const x of instanceDecorations) exprStmt(scope, builtinCall(scope, '__Porffor_array_fastPush', [ list, x ? generate(scope, x) : valUndefined() ]));
+  }
   // instance extra initializers run before the fields
   if (instanceExtra) fieldInits.splice(elementInits, 0, () => exprStmt(func, builtinCall(func, '__Porffor_decorate_extra', [ generate(func, thisNode()),
     generate(func, memberNode({ ...decl._decorationsCtor }, { type: 'Literal', value: 0 }, true)) ])));
