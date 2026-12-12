@@ -2181,7 +2181,7 @@ static u32 porf_heap_committed = 0;
 static void porf_commit(u32 end) {
   if (end <= porf_heap_committed) return;
   u32 want = (end + (1u << 20)) & ~((1u << 20) - 1);
-  if (!PORF_CAN_DECOMMIT || mprotect(MEM, want, PROT_READ | PROT_WRITE) != 0) {
+  if (end > PORF_HEAP_LIMIT || !PORF_CAN_DECOMMIT || mprotect(MEM, want, PROT_READ | PROT_WRITE) != 0) {
     fprintf(stderr, "porffor: out of memory (commit %u)\\n", want);
     exit(1);
   }
@@ -2421,7 +2421,7 @@ static inline u8 porf_gc_kind_for_type(u32 typeId) {
 static void porf_commit(u64 end) {
   if (end <= porf_heap_committed) return;
   const u64 want = (end + (1ull << 20)) & ~((1ull << 20) - 1ull);
-  if (want > PORF_ARENA_RESERVE) {
+  if (end > PORF_HEAP_LIMIT) {
     fprintf(stderr, "porffor: out of memory (commit %llu)\\n", (unsigned long long)want);
     exit(1);
   }
@@ -2675,10 +2675,10 @@ static u32 porf_gc_claim_pages(u32 npg) {
       lo = porf_gc_pool_run(npg);
     }
     if (lo == 0) {
-      if ((u64)porf_heap_top + (u64)npg * PORF_GC_SPAGE >= PORF_ARENA_RESERVE) {
+      if ((u64)porf_heap_top + (u64)npg * PORF_GC_SPAGE > PORF_HEAP_LIMIT) {
         porf_gc_collect(0);
         lo = porf_gc_pool_run(npg);
-        if (lo == 0 && (u64)porf_heap_top + (u64)npg * PORF_GC_SPAGE >= PORF_ARENA_RESERVE) return 0;
+        if (lo == 0 && (u64)porf_heap_top + (u64)npg * PORF_GC_SPAGE > PORF_HEAP_LIMIT) return 0;
       }
       if (lo == 0) {
         if (porf_heap_top < porf_gc_alias_hi && porf_heap_top + npg * PORF_GC_SPAGE > porf_gc_alias_lo) porf_heap_top = porf_gc_alias_hi;
@@ -4408,6 +4408,8 @@ ${st}u8* PORF_SET_ONCE porf_mem;
 #define PORF_MMAP_RESERVE_PROT PROT_NONE
 #define PORF_CAN_DECOMMIT 1
 #endif
+// builtins hold heap offsets in i32s
+#define PORF_HEAP_LIMIT (PORF_ARENA_RESERVE < (1ull << 31) ? PORF_ARENA_RESERVE : (1ull << 31))
 extern const u32 porf_static_end;
 #define PORF_GC_ENABLED ${prefs.gc === false ? 0 : 1}
 
