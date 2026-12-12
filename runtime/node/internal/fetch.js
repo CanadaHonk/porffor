@@ -439,5 +439,25 @@ export class Response {
     if (!new Headers(init.headers).has('content-type')) response.headers.set('content-type', 'application/json');
     return response;
   }
+
+  static redirect(url, status = 302) {
+    let location;
+    try {
+      location = new URL(url).href;
+    } catch (cause) {
+      throw new TypeError(`Failed to parse URL from ${url}`, { cause });
+    }
+    status = Math.trunc(Number(status)) % 65536 || 0; // webidl unsigned short
+    if (status !== 301 && status !== 302 && status !== 303 && status !== 307 && status !== 308) throw new RangeError(`Invalid status code ${status}`);
+    return new Response(null, { status, headers: { location } });
+  }
+
+  // a network error: status 0, which the constructor refuses
+  static error() {
+    const response = new Response();
+    response.status = 0;
+    response.type = 'error';
+    return response;
+  }
 }
 Object.assign(Response.prototype, bodyMethods);
