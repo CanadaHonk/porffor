@@ -3747,7 +3747,7 @@ const T$systemEpochNs = () => {
   const r = T$fmod(ms, 1000);
   return T$td((ms - r) / 1000, r * 1000000);
 };
-const T$systemTimeZone = () => 'UTC';
+const T$systemTimeZone = () => T$systemZone();
 const T$nowDateTime = tzLike => {
   const tz = tzLike === undefined ? T$systemTimeZone() : T$toTemporalTimeZoneIdentifier(tzLike);
   return T$getISODateTimeFor(tz, T$systemEpochNs());

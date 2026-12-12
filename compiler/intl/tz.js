@@ -243,5 +243,15 @@ const T$tzOffsetSec = (z, sec) => {
   return z.offs[lo];
 };
 
+// cached by raw id, process.env.TZ can change it
+let T$SYSTEM_ID = null, T$SYSTEM_TZ;
+const T$systemZone = () => {
+  const raw = __Porffor_date_zoneId();
+  if (raw === T$SYSTEM_ID) return T$SYSTEM_TZ;
+  T$SYSTEM_ID = raw;
+  const id = T$tzLookup(T$asciiLower(raw));
+  return T$SYSTEM_TZ = id === undefined ? 'UTC' : id;
+};
+
 ${tzData}
 `;

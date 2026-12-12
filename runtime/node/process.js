@@ -258,6 +258,7 @@ const nativeSetEnv = (key, value, set) => {
     setenv(k, v, 1);
     free(v);
   } else unsetenv(k);
+  if (strcmp(k, "TZ") == 0) porf_tz_changed();
   free(k);
 }`;
 };

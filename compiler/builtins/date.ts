@@ -182,16 +182,39 @@ export const __ecma262_SecFromTime = (t: number): number => __ecma262_Modulo(Mat
 // 1. Return 𝔽(ℝ(t) modulo ℝ(msPerSecond)).
 export const __ecma262_msFromTime = (t: number): number => __ecma262_Modulo(t, 1000);
 
+// Date's time zone string at utc t: +0100 (CET)
+export const __Porffor_date_tzString = (t: number): bytestring => {
+  const tv: number = t;
+  let out: bytestring = '';
+  Porffor.c`{ char buf[48]; out = porf_bstr_of(buf, (u32)porf_local_tz_string(tv, buf)); }`;
+  return out;
+};
+
+// the local time zone's id, or '' when unknown
+export const __Porffor_date_zoneId = (): bytestring => {
+  let out: bytestring = '';
+  Porffor.c`{ char buf[256]; out = porf_bstr_of(buf, (u32)porf_local_zone_id(buf, 256)); }`;
+  return out;
+};
+
 // 21.4.1.25 LocalTime (t)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-localtime
-export const __ecma262_LocalTime = (t: number): number => t;
+// the local time zone's offset at utc t (see porf_local_offset)
+export const __ecma262_LocalTime = (t: number): number => {
+  let out: number = t;
+  Porffor.c`out += porf_local_offset(out, 1);`;
+  return out;
+};
 
 // 21.4.1.26 UTC (t)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-utc-t
 export const __ecma262_UTC = (t: number): number => {
   // 1. If t is not finite, return NaN.
   if (!Number.isFinite(t)) return NaN;
-  return t;
+  // the offset at local time t (see porf_local_offset)
+  let out: number = t;
+  Porffor.c`out -= porf_local_offset(out, 0);`;
+  return out;
 };
 
 // 21.4.1.27 MakeTime (hour, min, sec, ms)
@@ -377,45 +400,6 @@ export const __ecma262_MonthName = (tv: number): bytestring => {
   return out;
 };
 
-export const __ecma262_ParseMonthName = (ptr: number): number => {
-  const a: i32 = Porffor.IR.loadU8(ptr, 4);
-
-  if (a == 74) { // J
-    const b: i32 = Porffor.IR.loadU8(ptr, 5);
-
-    if (b == 97) return 0; // a - Jan
-    if (b == 117) { // u
-      const c: i32 = Porffor.IR.loadU8(ptr, 6);
-      if (c == 110) return 5; // n - Jun
-      if (c == 108) return 6; // l - Jul
-    }
-  }
-
-  if (a == 77) { // M
-    const b: i32 = Porffor.IR.loadU8(ptr, 5);
-    if (b == 97) { // a
-      const c: i32 = Porffor.IR.loadU8(ptr, 6);
-      if (c == 114) return 2; // r - Mar
-      if (c == 121) return 4; // y - May
-    }
-  }
-
-  if (a == 65) { // A
-    const b: i32 = Porffor.IR.loadU8(ptr, 5);
-    if (b == 112) return 3; // p - Apr
-    if (b == 117) return 7; // u - Aug
-  }
-
-  if (a == 70) return 1; // F - Feb
-  if (a == 83) return 8; // S - Sep
-  if (a == 79) return 9; // O - Oct
-  if (a == 78) return 10; // N - Nov
-  if (a == 68) return 11; // D - Dec
-
-  return -1;
-};
-
-
 // fixed width decimal at ptr, NaN if out of bounds or not digits
 export const __Porffor_date_digits = (ptr: i32, count: i32, endPtr: i32): number => {
   if (ptr + count > endPtr) return NaN;
@@ -535,101 +519,185 @@ export const __ecma262_ParseDTSF = (string: bytestring): number => {
   return __ecma262_TimeClip(t);
 };
 
-// RFC 7231 or Date.prototype.toString() parser
+// RFC 7231, Date.prototype.toString() and node's legacy formats ('May 12, 2024 10:00 PM')
 export const __ecma262_ParseRFC7231OrToString = (string: bytestring): number => {
-  // formats we need to support:
-  // > new Date().toUTCString()
-  // 'Sun, 12 May 2024 02:44:10 GMT'
-  // > new Date().toString()
-  // 'Sun May 12 2024 02:44:13 GMT+0000 (UTC)'
-
-  // skip week day
-  let ptr: i32 = Porffor.IR.ptr(string) + 4;
-
-  // skip potential ' '
-  if (Porffor.IR.loadU8(ptr, 4) == 32) ptr++;
-
-  let dt: number = 0;
-  let m: number = -1;
-
-  // check if date now via numerical
-  let chr: i32 = Porffor.IR.loadU8(ptr, 4);
-  if (Porffor.fastAnd(chr >= 48, chr <= 57)) { // 0-9
-    // date, month name
-    while (true) { // use >0 check instead of !=' ' to handle malformed
-      chr = Porffor.IR.loadU8(ptr++, 4);
-      if (chr < 48) break;
-
-      dt *= 10;
-      dt += chr - 48;
-    }
-
-    m = __ecma262_ParseMonthName(ptr);
-    ptr += 3;
-  } else {
-    // month name, date
-    m = __ecma262_ParseMonthName(ptr);
-    ptr += 4;
-
-    while (true) { // use >0 check instead of !=' ' to handle malformed
-      chr = Porffor.IR.loadU8(ptr++, 4);
-      if (chr < 48) break;
-
-      dt *= 10;
-      dt += chr - 48;
-    }
-  }
-
-  // check we parsed month and date correctly
-  if (Porffor.fastOr(m == -1, dt == 0, dt > 31)) {
-    return NaN;
-  }
-
-  let y: number = 0;
+  const end: i32 = Porffor.IR.ptr(string) + string.length;
+  let ptr: i32 = Porffor.IR.ptr(string);
+  let m: i32 = -1;
+  let dt: number = -1;
+  let y: number = -1;
+  let yDigits: i32 = 0;
   let h: number = 0;
   let min: number = 0;
   let s: number = 0;
-  // GMT+hhmm offset
-  let tz: number = 0;
-  let tzSign: number = 1;
+  let ms: number = 0;
+  let time: boolean = false;
+  let pm: i32 = -1;
+  let utc: boolean = false;
+  let offset: number = 0;
+  let numbers: boolean = false;
 
-  let n: number = 0;
-  let digits: boolean = false;
-  let nInd: number = 0;
-
-  const len: i32 = string.length;
-  const endPtr: i32 = Porffor.IR.ptr(string) + len;
-
-  while (ptr <= endPtr) { // <= to include extra null byte to set last n
-    const chr: i32 = Porffor.IR.loadU8(ptr++, 4);
-    if (Porffor.fastAnd(chr >= 48, chr <= 57)) { // 0-9
-      n *= 10;
-      n += chr - 48;
-      digits = true;
+  while (ptr < end) {
+    let chr: i32 = Porffor.IR.loadU8(ptr, 4);
+    if (chr == 40) { // ( comment )
+      while (Porffor.fastAnd(ptr < end, Porffor.IR.loadU8(ptr, 4) != 41)) ptr++;
+      ptr++;
       continue;
     }
 
-    // a field ends at any non-digit, zero fields (00:44) included
-    if (digits) {
-      if (nInd == 0) y = n;
-        else if (nInd == 1) h = n;
-        else if (nInd == 2) min = n;
-        else if (nInd == 3) s = n;
-        else if (nInd == 4) tz = n;
+    if (Porffor.fastAnd(chr >= 48, chr <= 57)) {
+      numbers = true;
+      let n: number = 0;
+      let digits: i32 = 0;
+      while (ptr < end) {
+        chr = Porffor.IR.loadU8(ptr, 4);
+        if (Porffor.fastOr(chr < 48, chr > 57)) break;
+        n = n * 10 + (chr - 48);
+        digits++;
+        ptr++;
+      }
 
-      n = 0;
-      digits = false;
-      nInd++;
+      if (Porffor.fastAnd(!time, ptr < end, chr == 58)) { // hh:mm[:ss[.ms]]
+        time = true;
+        h = n;
+        for (let part: i32 = 0; part < 3; part++) {
+          if (ptr >= end) break;
+          const sep: i32 = Porffor.IR.loadU8(ptr, 4);
+          if (sep != (part == 2 ? 46 : 58)) break;
+          ptr++;
+          let v: number = 0;
+          let scale: number = 1;
+          while (ptr < end) {
+            const d: i32 = Porffor.IR.loadU8(ptr, 4);
+            if (Porffor.fastOr(d < 48, d > 57)) break;
+            if (part < 2) v = v * 10 + (d - 48);
+              else if (scale < 1000) { v = v * 10 + (d - 48); scale *= 10; }
+            ptr++;
+          }
+          // out of range minutes and seconds are 0
+          if (part == 0) min = v < 60 ? v : 0;
+            else if (part == 1) s = v < 60 ? v : 0;
+            else ms = v * 1000 / scale;
+        }
+        continue;
+      }
+
+      // m/d/y, or y/m/d when the first is not a day
+      if (Porffor.fastAnd(m < 0, ptr < end, chr == 47)) {
+        if (Porffor.fastOr(y >= 0, Porffor.fastAnd(digits <= 2, n >= 1, n <= 31))) m = n - 1;
+          else {
+            y = n;
+            yDigits = digits;
+          }
+        continue;
+      }
+
+      // a day, then the year: one past 31 or of 3+ digits is the year
+      if (Porffor.fastAnd(dt < 0, digits <= 2, n <= 31)) dt = n;
+        else if (y < 0) {
+          y = n;
+          yDigits = digits;
+        } else if (dt < 0) dt = n;
+        else return NaN;
+      continue;
     }
 
-    if (Porffor.fastAnd(chr == 45, nInd == 4)) tzSign = -1; // -
+    if (Porffor.fastOr(chr == 43, chr == 45)) {
+      // offsets only after a time or zone
+      if (Porffor.fastAnd(!time, !utc)) return NaN;
+      const sign: number = chr == 45 ? -1 : 1;
+      let n: number = 0;
+      let digits: i32 = 0;
+      ptr++;
+      while (ptr < end) {
+        const d: i32 = Porffor.IR.loadU8(ptr, 4);
+        if (Porffor.fastOr(d < 48, d > 57)) break;
+        n = n * 10 + (d - 48);
+        digits++;
+        ptr++;
+      }
+      if (Porffor.fastOr(digits == 0, digits > 4)) return NaN;
+      if (digits > 2) n = Math.floor(n / 100) * 60 + n % 100;
+      else {
+        n *= 60;
+        if (Porffor.fastAnd(ptr < end, Porffor.IR.loadU8(ptr, 4) == 58)) { // :mm
+          let mm: number = 0;
+          ptr++;
+          while (ptr < end) {
+            const d: i32 = Porffor.IR.loadU8(ptr, 4);
+            if (Porffor.fastOr(d < 48, d > 57)) break;
+            mm = mm * 10 + (d - 48);
+            ptr++;
+          }
+          n += mm;
+        }
+      }
+      offset = sign * n;
+      utc = true;
+      continue;
+    }
+
+    if (Porffor.fastAnd((chr | 32) >= 97, (chr | 32) <= 122)) {
+      // a word, any case, known by its first 3 letters
+      const w: i32 = ptr;
+      while (ptr < end) {
+        const c: i32 = Porffor.IR.loadU8(ptr, 4) | 32;
+        if (Porffor.fastOr(c < 97, c > 122)) break;
+        ptr++;
+      }
+      const len: i32 = ptr - w;
+      const c0: i32 = Porffor.IR.loadU8(w, 4) | 32;
+      const c1: i32 = len > 1 ? Porffor.IR.loadU8(w, 5) | 32 : 0;
+      const c2: i32 = len > 2 ? Porffor.IR.loadU8(w, 6) | 32 : 0;
+
+      let month: i32 = -1;
+      let weekday: boolean = false;
+      if (len >= 3) {
+        const months: bytestring = 'janfebmaraprmayjunjulaugsepoctnovdec';
+        for (let k: i32 = 0; k < 12; k++) {
+          const p: i32 = Porffor.IR.ptr(months) + k * 3;
+          if (Porffor.fastAnd(Porffor.IR.loadU8(p, 4) == c0, Porffor.IR.loadU8(p, 5) == c1, Porffor.IR.loadU8(p, 6) == c2)) month = k;
+        }
+        const days: bytestring = 'sunmontuewedthufrisat';
+        for (let k: i32 = 0; k < 7; k++) {
+          const p: i32 = Porffor.IR.ptr(days) + k * 3;
+          if (Porffor.fastAnd(Porffor.IR.loadU8(p, 4) == c0, Porffor.IR.loadU8(p, 5) == c1, Porffor.IR.loadU8(p, 6) == c2)) weekday = true;
+        }
+      }
+
+      const us: i32 = c0 == 101 ? -5 : c0 == 99 ? -6 : c0 == 109 ? -7 : c0 == 112 ? -8 : 0;
+      if (month >= 0) {
+        if (m >= 0) return NaN;
+        m = month;
+      } else if (weekday) {
+      } else if (Porffor.fastAnd(len == 2, c1 == 109, Porffor.fastOr(c0 == 97, c0 == 112))) pm = c0 == 112 ? 1 : 0; // am, pm
+        else if (Porffor.fastAnd(len == 3, us != 0, Porffor.fastOr(c1 == 115, c1 == 100), c2 == 116)) { // est, pdt, ...
+          offset = (us + (c1 == 100 ? 1 : 0)) * 60;
+          utc = true;
+        } else if (Porffor.fastOr(Porffor.fastAnd(len == 1, c0 == 122), Porffor.fastAnd(len == 2, c0 == 117, c1 == 116), Porffor.fastAnd(len == 3, c0 == 117, c1 == 116, c2 == 99), Porffor.fastAnd(len == 3, c0 == 103, c1 == 109, c2 == 116))) utc = true; // z, ut, utc, gmt
+        else if (numbers) return NaN;
+      continue;
+    }
+
+    ptr++;
   }
 
-  const offset: number = tzSign * (Math.trunc(tz / 100) * 60 + tz % 100);
-  return __ecma262_TimeClip(__ecma262_MakeDate(
-    __ecma262_MakeDay(y, m, dt),
-    __ecma262_MakeTime(h, min - offset, s, 0)
-  ));
+  if (!numbers) return NaN;
+  if (y < 0) {
+    y = 2001;
+    yDigits = 4;
+  }
+  if (dt < 0) dt = 1;
+  if (Porffor.fastOr(m < 0, m > 11, dt < 1, dt > 31, h > 24, Porffor.fastAnd(h == 24, min + s + ms > 0))) return NaN;
+  if (yDigits <= 2) y += y < 50 ? 2000 : 1900;
+  if (pm >= 0) {
+    if (h > 12) return NaN;
+    h = h % 12 + pm * 12;
+  }
+
+  const t: number = __ecma262_MakeDate(__ecma262_MakeDay(y, m, dt), __ecma262_MakeTime(h, min, s, ms));
+  if (!utc) return __ecma262_TimeClip(__ecma262_UTC(t));
+  return __ecma262_TimeClip(t - offset * 60000);
 };
 
 // 21.4.3.2 Date.parse (string)
@@ -643,10 +711,11 @@ export const __Date_parse = (string: bytestring): number => {
   // > new Date().toString()
   // 'Sun May 12 2024 02:44:13 GMT+0000 (UTC)'
 
-  // if first char is numerical or a year sign, use DTSF parser
+  // if first char is numerical or a year sign, use DTSF parser, falling back to legacy formats
   const chr: i32 = Porffor.IR.loadU8(string, 4);
   if (Porffor.fastOr(Porffor.fastAnd(chr >= 48, chr <= 57), chr == 43, chr == 45)) { // 0-9 + -
-    return __ecma262_ParseDTSF(string);
+    const t: number = __ecma262_ParseDTSF(string);
+    if (Porffor.fastOr(!Number.isNaN(t), chr == 43, chr == 45)) return t;
   }
 
   // else, use RFC 7231 or Date.prototype.toString() parser
@@ -824,7 +893,8 @@ export const __Date_prototype_getTimezoneOffset = function (this: any) {
   if (Number.isNaN(t)) return NaN;
 
   // 5. Return (t - LocalTime(t)) / msPerMinute.
-  return (t - __ecma262_LocalTime(t)) / 60000;
+  // whole minutes like V8
+  return ((t - __ecma262_LocalTime(t)) / 60000) | 0;
 };
 
 // 21.4.4.12 Date.prototype.getUTCDate ()
@@ -1739,9 +1809,8 @@ export const __ecma262_DateString = (tv: number): bytestring => {
 
 // 21.4.4.41.3 TimeZoneString (tv)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-timezonestring
-export const __ecma262_TimeZoneString = () => {
-  // todo: time zone support
-  return '+0000 (UTC)';
+export const __ecma262_TimeZoneString = (tv: number) => {
+  return __Porffor_date_tzString(tv);
 };
 
 // 21.4.4.41.4 ToDateString (tv)
@@ -1761,7 +1830,7 @@ export const __ecma262_ToDateString = (tv: number) => {
 
   __Porffor_bytestring_appendStr(out, __ecma262_TimeString(t));
 
-  __Porffor_bytestring_appendStr(out, __ecma262_TimeZoneString());
+  __Porffor_bytestring_appendStr(out, __ecma262_TimeZoneString(tv));
   return out;
 };
 
@@ -1795,7 +1864,7 @@ export const __Date_prototype_toTimeString = function (this: any) {
   const out: bytestring = Porffor.malloc(64);
   Porffor.IR.storeI32(out, 0, 0);
   __Porffor_bytestring_appendStr(out, __ecma262_TimeString(t));
-  __Porffor_bytestring_appendStr(out, __ecma262_TimeZoneString());
+  __Porffor_bytestring_appendStr(out, __ecma262_TimeZoneString(tv));
   return out;
 };
 

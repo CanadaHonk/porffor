@@ -4732,6 +4732,131 @@ ${sti}f64 porf_performance_time_origin(void) {
   return porf_performance_time_origin_value;
 }
 
+// like node, TZ rules and missing zone files are utc
+static int porf_tz_ok = -1;
+static int porf_tz_known(void) {
+  if (porf_tz_ok < 0) {
+    const char* tz = getenv("TZ");
+    porf_tz_ok = 1;
+    if (tz && tz[0]) {
+      if (tz[0] == ':') tz++;
+      const char* dir = getenv("TZDIR");
+      char path[1024], magic[4] = { 0 };
+      snprintf(path, sizeof(path), tz[0] == '/' ? "%.0s%s" : "%s/%s", dir && dir[0] ? dir : "/usr/share/zoneinfo", tz);
+      FILE* f = fopen(path, "rb");
+      porf_tz_ok = (f != NULL && fread(magic, 1, 4, f) == 4 && memcmp(magic, "TZif", 4) == 0) || (!strchr(tz, ',') && !strchr(tz, '/'));
+      if (f) fclose(f);
+    }
+  }
+  return porf_tz_ok;
+}
+
+// local offset in ms at utc t, and its abbreviation
+static f64 porf_tz_offset_at(f64 t, char* name) {
+  const time_t s = (time_t)floor(t / 1000.0);
+  struct tm tm;
+  if (!porf_tz_known() || localtime_r(&s, &tm) == NULL) {
+    if (name) strcpy(name, "UTC");
+    return 0.0;
+  }
+  if (name) {
+    const char* z = tm.tm_zone ? tm.tm_zone : "";
+    size_t n = strlen(z);
+    if (n > 31) n = 31;
+    memcpy(name, z, n);
+    name[n] = 0;
+  }
+  return (f64)tm.tm_gmtoff * 1000.0;
+}
+
+// offsets change at most once an hour
+static f64 porf_tz_utc_lo = 1.0, porf_tz_utc_hi = 0.0, porf_tz_utc_off = 0.0;
+static char porf_tz_utc_name[32];
+static f64 porf_tz_loc_lo = 1.0, porf_tz_loc_hi = 0.0, porf_tz_loc_off = 0.0;
+${st}void porf_tz_changed(void) {
+  tzset();
+  porf_tz_ok = -1;
+  porf_tz_utc_lo = porf_tz_loc_lo = 1.0;
+  porf_tz_utc_hi = porf_tz_loc_hi = 0.0;
+}
+static f64 porf_tz_utc_offset(f64 t, char* name) {
+  if (t >= porf_tz_utc_lo && t < porf_tz_utc_hi) {
+    if (name) memcpy(name, porf_tz_utc_name, 32);
+    return porf_tz_utc_off;
+  }
+  const f64 lo = floor(t / 3600000.0) * 3600000.0;
+  char n[32];
+  const f64 off = porf_tz_offset_at(lo, n);
+  if (porf_tz_offset_at(lo + 3599000.0, NULL) == off) {
+    porf_tz_utc_lo = lo;
+    porf_tz_utc_hi = lo + 3600000.0;
+    porf_tz_utc_off = off;
+    memcpy(porf_tz_utc_name, n, 32);
+    if (name) memcpy(name, n, 32);
+    return off;
+  }
+  return porf_tz_offset_at(t, name);
+}
+
+// LocalTZA, 16h probes either side cover any offset (max 15:56)
+${st}f64 porf_local_offset(f64 t, i32 utc) {
+  if (t != t || t == INFINITY || t == -INFINITY) return 0.0;
+  if (utc) return porf_tz_utc_offset(t, NULL);
+  if (t >= porf_tz_loc_lo && t < porf_tz_loc_hi) return porf_tz_loc_off;
+  const f64 lo = floor(t / 3600000.0) * 3600000.0;
+  const f64 wideBefore = porf_tz_offset_at(lo - 57600000.0, NULL);
+  if (wideBefore == porf_tz_offset_at(lo + 3600000.0 + 57600000.0, NULL)) {
+    porf_tz_loc_lo = lo;
+    porf_tz_loc_hi = lo + 3600000.0;
+    porf_tz_loc_off = wideBefore;
+    return wideBefore;
+  }
+  const f64 before = porf_tz_offset_at(t - 57600000.0, NULL), after = porf_tz_offset_at(t + 57600000.0, NULL);
+  if (before == after) return before;
+  const int okBefore = porf_tz_offset_at(t - before, NULL) == before, okAfter = porf_tz_offset_at(t - after, NULL) == after;
+  // repeated: the earlier instant, skipped: the offset before
+  return okBefore && okAfter ? (before > after ? before : after) : okAfter && !okBefore ? after : before;
+}
+
+// +0100 (CET)
+${st}i32 porf_local_tz_string(f64 t, char* out) {
+  char name[32];
+  const i32 mins = (i32)(porf_tz_utc_offset(t, name) / 60000.0);
+  const i32 a = mins < 0 ? -mins : mins, hh = a / 60 % 100, mm = a % 60;
+  out[0] = mins < 0 ? '-' : '+';
+  out[1] = (char)('0' + hh / 10); out[2] = (char)('0' + hh % 10);
+  out[3] = (char)('0' + mm / 10); out[4] = (char)('0' + mm % 10);
+  out[5] = ' '; out[6] = '(';
+  const char* z = name[0] ? name : "UTC";
+  i32 n = 7;
+  while (*z && n < 46) out[n++] = *z++;
+  out[n++] = ')';
+  return n;
+}
+
+// Europe/Stockholm from TZ or /etc/localtime, empty when unknown
+${st}i32 porf_local_zone_id(char* out, i32 cap) {
+  out[0] = 0;
+  if (!porf_tz_known()) return 0;
+  const char* tz = getenv("TZ");
+  char buf[512];
+  if (tz && tz[0]) {
+    if (tz[0] == ':') tz++;
+  } else {
+    const ssize_t n = readlink("/etc/localtime", buf, sizeof(buf) - 1);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    tz = buf;
+  }
+  const char* z = strstr(tz, "zoneinfo/");
+  if (z) tz = z + 9;
+  if (tz[0] == '/' || tz[0] == '.') return 0;
+  const i32 n = (i32)strlen(tz);
+  if (n == 0 || n >= cap) return 0;
+  memcpy(out, tz, (size_t)n + 1);
+  return n;
+}
+
 // unaligned access (DataView, object entry values): memcpy folds to plain loads on x86/arm
 // tcc: plain derefs instead - it emits real memcpy calls, and it never optimizes on alignment UB
 #ifdef __TINYC__

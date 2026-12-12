@@ -2255,7 +2255,7 @@ const I$createDateTimeFormat = (locales, options, required, defaults, toLocaleSt
     // Temporal.ZonedDateTime.prototype.toLocaleString formats in its own time zone
     if (timeZone !== undefined) throw new TypeError('timeZone option is not allowed when formatting a Temporal.ZonedDateTime');
     timeZone = toLocaleStringTimeZone;
-  } else if (timeZone === undefined) timeZone = 'UTC';
+  } else if (timeZone === undefined) timeZone = T$systemZone();
   else timeZone = I$toStr(timeZone);
   const tz = I$resolveTimeZone(timeZone);
   o.timeZone = tz.id;
