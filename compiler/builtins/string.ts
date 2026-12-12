@@ -1194,8 +1194,8 @@ export const __Porffor_string_replaceAll = (str: any, searchValue: any, replaceV
 
     matched = true;
     match.index = matchIndex;
-    out = __Porffor_strcat(out, __Porffor_string_substringLike(str, appendIndex, matchIndex));
-    out = __Porffor_strcat(out, __Porffor_string_applyReplacer(str, match, matchIndex, replaceValue));
+    out = __Porffor_strappend(out, __Porffor_string_substringLike(str, appendIndex, matchIndex));
+    out = __Porffor_strappend(out, __Porffor_string_applyReplacer(str, match, matchIndex, replaceValue));
 
     appendIndex = matchIndex + searchLen;
     if (searchLen == 0) {
@@ -1208,7 +1208,7 @@ export const __Porffor_string_replaceAll = (str: any, searchValue: any, replaceV
   }
 
   if (!matched) return str;
-  return __Porffor_strcat(out, __Porffor_string_substringLike(str, appendIndex, thisLen));
+  return __Porffor_strseal(__Porffor_strappend(out, __Porffor_string_substringLike(str, appendIndex, thisLen)));
 };
 
 export const __String_prototype_replaceAll = function (this: any, searchValue: any, replaceValue: any) {

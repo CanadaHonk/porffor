@@ -4530,8 +4530,8 @@ export const __Porffor_regex_replacePlain = (searchValue: any, str: any, repl: a
       Porffor.IR.copy(buf + 4 + bufLen, Porffor.IR.ptr(repl) + 4, replLen);
       bufLen += replLen;
     } else {
-      out = __Porffor_strcat(out, __Porffor_regex_inputSubstring(str, strType, appendIndex, matchIndex));
-      out = __Porffor_strcat(out, repl);
+      out = __Porffor_strappend(out, __Porffor_regex_inputSubstring(str, strType, appendIndex, matchIndex));
+      out = __Porffor_strappend(out, repl);
     }
 
     appendIndex = matchEnd;
@@ -4548,7 +4548,7 @@ export const __Porffor_regex_replacePlain = (searchValue: any, str: any, repl: a
 
   if (global) Porffor.IR.storeI32(searchValue, 8, 0);
   if (!matched) return str;
-  if (!bytes) return __Porffor_strcat(out, __Porffor_regex_inputSubstring(str, strType, appendIndex, thisLen));
+  if (!bytes) return __Porffor_strseal(__Porffor_strappend(out, __Porffor_regex_inputSubstring(str, strType, appendIndex, thisLen)));
 
   const tailLen: i32 = thisLen - appendIndex;
   if (bufLen + tailLen > cap) {
@@ -4633,14 +4633,14 @@ export const __RegExp_prototype_Symbol_replace = function (this: any, string: an
     }
 
     if (position >= nextPos) {
-      acc = __Porffor_strcat(__Porffor_strcat(acc, __Porffor_regex_inputSubstring(s, sType, nextPos, position)), replacement);
+      acc = __Porffor_strappend(__Porffor_strappend(acc, __Porffor_regex_inputSubstring(s, sType, nextPos, position)), replacement);
       nextPos = position + matched.length;
     }
   }
 
   if (nResults == 0) return s;
-  if (nextPos >= lengthS) return acc;
-  return __Porffor_strcat(acc, __Porffor_regex_inputSubstring(s, sType, nextPos, lengthS));
+  if (nextPos < lengthS) acc = __Porffor_strappend(acc, __Porffor_regex_inputSubstring(s, sType, nextPos, lengthS));
+  return __Porffor_strseal(acc);
 };
 
 export const __RegExp_prototype_Symbol_split = function (this: any, string: any, limit: any) {

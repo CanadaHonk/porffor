@@ -466,6 +466,18 @@ export const __Porffor_rope_flat = (value: any): any => {
   return out;
 };
 
+// string a + b, may extend a in place: strseal before it escapes
+export const __Porffor_strappend = (a: any, b: any): any => {
+  let out: any = a;
+  Porffor.c`out = porf_str_append(a, b);`;
+  return out;
+};
+
+export const __Porffor_strseal = (a: any): any => {
+  Porffor.c`porf_str_seal(a);`;
+  return a;
+};
+
 // obj[key] += b: strings may become or extend ropes, which only own data properties keep
 export const __Porffor_rope_add = (a: any, b: any): any => {
   if ((Porffor.type(b) | 0b10000000) == Porffor.TYPES.bytestring) {
