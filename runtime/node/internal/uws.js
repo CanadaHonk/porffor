@@ -13,7 +13,7 @@ void porf_uws_close(int app);
 void porf_uws_ref(int app, int ref);
 void porf_uws_release(int slot);
 void porf_uws_end(int slot, const char *status, size_t status_len, const char **headers, const size_t *header_lens, int header_count, const char *body, size_t body_len, int no_body, double reported, int close);
-void porf_uws_write_head(int slot, const char *status, size_t status_len, const char **headers, const size_t *header_lens, int header_count);
+void porf_uws_write_head(int slot, const char *status, size_t status_len, const char **headers, const size_t *header_lens, int header_count, double total, int has_body);
 int porf_uws_write(int slot, const char *data, size_t len, double total);
 void porf_uws_finish(int slot, const char *data, size_t len, double total, int close);
 void porf_uws_write_continue(int slot);
@@ -255,14 +255,15 @@ export const end = (slot, status, headers, body, noBody, reported, closeConnecti
   nested--;
 };
 
-export const writeHead = (slot, status, headers) => {
+// total: content-length or -1 for chunked
+export const writeHead = (slot, status, headers, total, hasBody) => {
   Porffor.c`{
   size_t status_len;
   char *status_owned = NULL;
   const char *status_text = porf_uws_text(status, &status_len, &status_owned, 0);
   porf_uws_pairs pairs;
   porf_uws_pairs_of(headers, &pairs);
-  porf_uws_write_head((int)porf_jv_val(slot), status_text, status_len, pairs.ptrs, pairs.lens, pairs.n);
+  porf_uws_write_head((int)porf_jv_val(slot), status_text, status_len, pairs.ptrs, pairs.lens, pairs.n, porf_jv_val(total), (int)porf_jv_val(hasBody));
   porf_uws_pairs_free(&pairs);
   free(status_owned);
 }`;

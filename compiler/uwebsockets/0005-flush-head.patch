@@ -1,0 +1,93 @@
+diff --git a/src/HttpResponse.h b/src/HttpResponse.h
+index 9dbbb80..bb37bc1 100644
+--- a/src/HttpResponse.h
++++ b/src/HttpResponse.h
+@@ -88,6 +88,17 @@ private:
+ #endif
+     }
+ 
++    /* Each chunk first ends what came before it, which a head flushed on its own already did */
++    void writeChunkSeparator() {
++        HttpResponseData<SSL> *httpResponseData = getHttpResponseData();
++
++        if (httpResponseData->state & HttpResponseData<SSL>::HTTP_HEAD_ENDED) {
++            httpResponseData->state &= ~HttpResponseData<SSL>::HTTP_HEAD_ENDED;
++        } else {
++            Super::write("\r\n", 2);
++        }
++    }
++
+     /* Returns true on success, indicating that it might be feasible to write more data.
+      * Will start timeout if stream reaches totalSize or write failure. */
+     bool internalEnd(std::string_view data, uintmax_t totalSize, bool optional, bool allowContentLength = true, bool closeConnection = false) {
+@@ -122,7 +133,7 @@ private:
+ 
+             /* Do not allow sending 0 chunk here */
+             if (data.length()) {
+-                Super::write("\r\n", 2);
++                writeChunkSeparator();
+                 writeUnsignedHex((unsigned int) data.length());
+                 Super::write("\r\n", 2);
+ 
+@@ -131,7 +142,8 @@ private:
+             }
+ 
+             /* Terminating 0 chunk */
+-            Super::write("\r\n0\r\n\r\n", 7);
++            writeChunkSeparator();
++            Super::write("0\r\n\r\n", 5);
+ 
+             httpResponseData->markDone();
+ 
+@@ -449,6 +461,28 @@ public:
+         return {ok, hasResponded()};
+     }
+ 
++    /* Ends the head with the body still to come: of the reported length, chunked without one */
++    void endHead(std::optional<uintmax_t> reportedContentLength, bool hasBody) {
++        writeStatus(HTTP_200_OK);
++        writeMark();
++
++        HttpResponseData<SSL> *httpResponseData = getHttpResponseData();
++
++        if (hasBody && !reportedContentLength) {
++            writeHeader("Transfer-Encoding", "chunked");
++            httpResponseData->state |= HttpResponseData<SSL>::HTTP_WRITE_CALLED | HttpResponseData<SSL>::HTTP_HEAD_ENDED;
++        } else {
++            if (reportedContentLength) {
++                Super::write("Content-Length: ", 16);
++                writeUnsigned64(*reportedContentLength);
++                Super::write("\r\n", 2);
++            }
++            httpResponseData->state |= HttpResponseData<SSL>::HTTP_END_CALLED;
++        }
++
++        Super::write("\r\n", 2);
++    }
++
+     /* Write parts of the response in chunking fashion. Starts timeout if failed. */
+     bool write(std::string_view data) {
+         writeStatus(HTTP_200_OK);
+@@ -469,7 +503,7 @@ public:
+             httpResponseData->state |= HttpResponseData<SSL>::HTTP_WRITE_CALLED;
+         }
+ 
+-        Super::write("\r\n", 2);
++        writeChunkSeparator();
+         writeUnsignedHex((unsigned int) data.length());
+         Super::write("\r\n", 2);
+ 
+diff --git a/src/HttpResponseData.h b/src/HttpResponseData.h
+index 556039a..f0cd9bc 100644
+--- a/src/HttpResponseData.h
++++ b/src/HttpResponseData.h
+@@ -69,7 +69,8 @@ private:
+         HTTP_WRITE_CALLED = 2, // used
+         HTTP_END_CALLED = 4, // used
+         HTTP_RESPONSE_PENDING = 8, // used
+-        HTTP_CONNECTION_CLOSE = 16 // used
++        HTTP_CONNECTION_CLOSE = 16, // used
++        HTTP_HEAD_ENDED = 32 // head is out and no chunk has followed it yet
+     };
+ 
+     /* Per socket event handlers */

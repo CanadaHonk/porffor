@@ -58,7 +58,7 @@ const respond = (slot, method, response) => {
   const body = response._source ? response.body : response._body ?? '';
   const noBody = method === 'HEAD' || response.status === 204 || response.status === 304;
   if (body instanceof ReadableStream && !noBody) {
-    uws.writeHead(slot, statusLine(response), headers);
+    uws.writeHead(slot, statusLine(response), headers, -1, true);
     return pipeBody(slot, body.getReader());
   }
   uws.end(slot, statusLine(response), headers, body, noBody, noBody && method === 'HEAD' ? (typeof body === 'string' ? utf8Length(body) : body.byteLength) : -1, false);

@@ -1119,7 +1119,7 @@ U.flushHeaders = function () {
   if (!this._header) this._implicitHeader();
   if (this._headerSent || this._buffered !== null) return;
   this._headerSent = true;
-  uws.writeHead(this._slot, this._status, this._list);
+  uws.writeHead(this._slot, this._status, this._list, this._total, this._hasBody);
 };
 
 U.write = function (chunk, encoding, callback) {

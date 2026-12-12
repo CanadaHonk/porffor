@@ -471,12 +471,13 @@ void porf_uws_end(int slot, const char *status, size_t status_len, const char **
   if (close) close_after(slot);
 }
 
-void porf_uws_write_head(int slot, const char *status, size_t status_len, const char **headers, const size_t *header_lens, int header_count) {
+void porf_uws_write_head(int slot, const char *status, size_t status_len, const char **headers, const size_t *header_lens, int header_count, double total, int has_body) {
   if (!live(slot)) return;
   with_res(slot, [=](auto *res) {
     res->cork([=]() {
       res->writeStatus(std::string_view(status, status_len));
       for (int i = 0; i < header_count; i += 2) res->writeHeader(std::string_view(headers[i], header_lens[i]), std::string_view(headers[i + 1], header_lens[i + 1]));
+      res->endHead(total >= 0 ? std::optional<uintmax_t>((uintmax_t)total) : std::nullopt, has_body != 0);
     });
   });
 }
