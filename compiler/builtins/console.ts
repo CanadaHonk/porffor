@@ -64,6 +64,28 @@ export const __Porffor_consoleColors = (): boolean => {
   return consoleColors == 1;
 };
 
+// values being printed, for cycles
+let printStack: any = 0;
+
+export const __Porffor_printEnter = (arg: any): boolean => {
+  if (printStack == 0) printStack = Porffor.array.new(4);
+  const stack: any[] = printStack;
+  const len: i32 = stack.length;
+  for (let i: i32 = 0; i < len; i++) {
+    if (stack[i] === arg) {
+      Porffor.printStatic('[Circular]');
+      return false;
+    }
+  }
+  Porffor.array.fastPush(stack, arg);
+  return true;
+};
+
+export const __Porffor_printLeave = (): void => {
+  const stack: any[] = printStack;
+  stack.length = stack.length - 1;
+};
+
 export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleColors(), depth: number = 0): void => {
   const __Porffor_printArray = (arg: any[]|Uint8Array|Int8Array|Uint8ClampedArray|Uint16Array|Int16Array|Uint32Array|Int32Array|Float16Array|Float32Array|Float64Array, colors: boolean, length: boolean = false) => {
     const arrLen: i32 = arg.length;
@@ -75,13 +97,14 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
 
     if (arrLen == 0) {
       Porffor.printStatic('[]');
-    } else {
+    } else if (__Porffor_printEnter(arg)) {
       Porffor.printStatic('[ ');
       for (let i: i32 = 0; i < arrLen; i++) {
         __Porffor_print(arg[i], colors);
         if (i != arrLen - 1) Porffor.printStatic(', ');
       }
       Porffor.printStatic(' ]');
+      __Porffor_printLeave();
     }
   };
 
@@ -141,6 +164,7 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
           Porffor.printStatic('{}');
           return;
         }
+        if (!__Porffor_printEnter(arg)) return;
 
         Porffor.printStatic('{\n');
         const len: i32 = keys.length - 1;
@@ -159,6 +183,7 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
         Porffor.printStatic('\n');
         for (let j: i32 = 0; j < depth; j++) Porffor.printStatic('  ');
         Porffor.printStatic('}');
+        __Porffor_printLeave();
       } else {
         if (colors) Porffor.printStatic('\x1b[1m'); // bold
         Porffor.printStatic('null');
@@ -192,7 +217,10 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
       if (colors) Porffor.printStatic('\x1b[0m');
 
       Porffor.printStatic(', result: ');
-      __Porffor_print(__Porffor_promise_result(arg), colors, depth + 1);
+      if (__Porffor_printEnter(arg)) {
+        __Porffor_print(__Porffor_promise_result(arg), colors, depth + 1);
+        __Porffor_printLeave();
+      }
       Porffor.printStatic(')');
       return;
     }
@@ -270,6 +298,7 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
     case Porffor.TYPES.map:
     case Porffor.TYPES.weakset:
     case Porffor.TYPES.set:
+      if (!__Porffor_printEnter(arg)) return;
       if (Porffor.fastOr(Porffor.type(arg) == Porffor.TYPES.weakmap, Porffor.type(arg) == Porffor.TYPES.weakset)) Porffor.printStatic('Weak');
       if (Porffor.fastOr(Porffor.type(arg) == Porffor.TYPES.map, Porffor.type(arg) == Porffor.TYPES.weakmap)) Porffor.printStatic('Map');
         else Porffor.printStatic('Set');
@@ -296,6 +325,7 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
       }
 
       Porffor.printStatic(' }');
+      __Porffor_printLeave();
       return;
 
     case Porffor.TYPES.weakref:
@@ -364,6 +394,8 @@ export const __console_groupEnd = (): void => {
 
 // a leading string formats like node's util.format: %s %d %i %f %j %o %O %c %%
 export const __Porffor_consolePrintArgs = (args: any[]): void => {
+  // a throwing getter can leave values entered
+  if (printStack != 0) (printStack as any[]).length = 0;
   __Porffor_consoleIndent();
   const argLen: i32 = args.length;
   let i: i32 = 0;
