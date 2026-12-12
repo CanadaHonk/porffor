@@ -162,7 +162,7 @@ const foldBin = (op, type, a, b) => {
   switch (op) {
     case '+': v = x + y; break;
     case '-': v = x - y; break;
-    case '*': v = x * y; break;
+    case '*': v = type === T.f64 ? x * y : Math.imul(x, y); break;
     case '==': return Const(T.i32, x === y ? 1 : 0);
     case '!=': return Const(T.i32, x !== y ? 1 : 0);
     case '<': return Const(T.i32, x < y ? 1 : 0);

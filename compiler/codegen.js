@@ -2242,6 +2242,12 @@ const generateCall = (scope, decl) => {
   // Number() of nothing is 0, of undefined NaN
   if (decl.callee.name === 'Number' && !decl.callee._resolvedVariable && decl.arguments.length === 0) decl = { ...decl, arguments: [ { type: 'Literal', value: 0 } ] };
 
+  // inline Math.imul of two numbers
+  if (name === '__Math_imul' && decl.arguments.length === 2 && decl.arguments.every(x => x.type !== 'SpreadElement' && knownType(scope, getNodeType(scope, x)) === TYPES.number)) {
+    const [ a, b ] = generateArgs(scope, decl.arguments).map(x => toUint32(scope, numValue(x)));
+    return Box(Convert(T.f64, Convert(T.i32, Bin('*', T.u32, a, b), CONVERT_RANGE_KNOWN | CONVERT_SIGNED), CONVERT_SIGNED), Const(T.i32, TYPES.number));
+  }
+
   // JSON.parse only compiles its reviver path when a reviver can be passed
   if (name === '__JSON_parse' && !globalThis.precompile && (decl.arguments.length > 1 || decl.arguments.some(x => x.type === 'SpreadElement'))) includeBuiltin(scope, '__Porffor_json_reviverUsed');
 
