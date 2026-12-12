@@ -427,7 +427,7 @@ const declVar = (name, kind, node) => {
   const blockScoped = !globalThis.precompile && (kind === 'let' || kind === 'const') && name[0] !== '#' && node?.type !== 'FunctionDeclaration' && parent !== func && parent !== func.body;
   const internalName = evalScope ? `${evalScope._evalName}_${name}${id > 0 ? `#${id}` : ''}` :
     (id > 0 || shadowsOuterFuncBinding || blockScoped ? `${name}#${id}` : null);
-  const variable = { node, id, func, kind, scope: parent, internalName, inParams: paramDecl != null || paramTdz?.func === func, unit };
+  const variable = { node, id, func, kind, scope: parent, internalName, inParams: paramDecl != null || paramTdz?.func === func, unit, inEval };
   parent._variables[name] = variable;
   if (node && typeof node === 'object') node._variable = variable;
 

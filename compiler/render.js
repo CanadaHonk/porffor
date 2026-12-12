@@ -594,7 +594,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
       }
 
       case K.Global:
-        cur.globals[node[N_A]] = true;
+        return [globalRef(node[N_A]), P_PRIM];
       case K.Local:
         return [sanitize(node[N_A]), P_PRIM];
 
@@ -795,13 +795,23 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     }
   };
 
+  // globals shadowed by a local of the same name go through a pointer
+  let curNames = null;
+  const grefs = new Set();
+  const globalRef = name => {
+    cur.globals[name] = true;
+    if (!curNames?.has(name)) return sanitize(name);
+    grefs.add(name);
+    return `(*porf_gref_${sanitize(name)})`;
+  };
+  const lvalue = node => node[N_KIND] === K.Global ? globalRef(node[N_A]) : sanitize(node[N_A]);
+
   const renderStmt = node => {
     if (node == null) return;
     switch (node[N_KIND]) {
       case K.Assign:
         if (coro && isSuspend(node[N_B])) return renderSuspend(node[N_A], node[N_B]);
-        if (node[N_A][N_KIND] === K.Global) cur.globals[node[N_A][N_A]] = true;
-        emit(`${ind()}${sanitize(node[N_A][N_A])} = ${rx(node[N_B], P_COMMA)};\n`);
+        emit(`${ind()}${lvalue(node[N_A])} = ${rx(node[N_B], P_COMMA)};\n`);
         return;
 
       case K.Store: {
@@ -842,7 +852,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
         const [stmts, label] = node[N_C];
         const updateC = update == null ? null
           : update[N_KIND] === K.Assign
-            ? `${sanitize(update[N_A][N_A])} = ${rx(update[N_B], P_COMMA)}`
+            ? `${lvalue(update[N_A])} = ${rx(update[N_B], P_COMMA)}`
             : rx(update, P_COMMA);
         // resume through the header, a second loop entry would make the cfg irreducible
         const region = coro && hasSuspend(stmts) ? { id: coro.regions.length, cases: [] } : null;
@@ -1412,7 +1422,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     path[path.length - 1].cases.push(`case ${k}: goto _porf_r${k};`);
     for (let i = 0; i < path.length - 1; i++) path[i].cases.push(`case ${k}: goto _porf_t${path[i + 1].id};`);
 
-    const t = sanitize(target[N_A]);
+    const t = lvalue(target);
     const leave = `porf_fr->resume = ${k};${activeTryDepth ? ` porf_try_depth -= ${activeTryDepth};` : ''} goto _porf_save;`;
     emit(`${ind()}porf_fr->channel = ${rx(node[N_A], P_COMMA)};${node[N_KIND] === K.Await ? ' porf_fr->awaiting = 1;' : ''} ${leave}\n`);
     emit(`${ind()}_porf_r${k}: ${t} = porf_coro_received(porf_fr, ${node[N_B]});\n`);
@@ -1422,6 +1432,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
 
   const renderCoroFunc = f => {
     const sym = fnSym(f);
+    curNames = new Set([ ...f.params.map(p => p.name), ...Object.keys(f.locals) ]);
     suspendMemo = new Map();
     coroTmps = Object.create(null);
     coroTmpN = 0;
@@ -1495,6 +1506,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
   const renderFunc = f => {
     cur = partsOf(unitOf(f));
     if (needsCoro(f)) return renderCoroFunc(f);
+    curNames = new Set([ ...f.params.map(p => p.name), ...Object.keys(f.locals) ]);
     const ret = CT[f.retType];
     const volatiles = hasTry(f.body) ? tryVolatiles(f.body) : null;
     const qual = name => volatiles?.has(name) ? 'volatile ' : '';
@@ -1515,6 +1527,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
   };
 
   for (const f of linkFuncs) renderFunc(f);
+  curNames = null;
 
   // runtime prelude: porf.h + porf_runtime.c in split mode
   const runtimeRefs = [];
@@ -1701,6 +1714,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
 
   // module globals (top-level JS bindings)
   for (const g of globals) link.push(`${st}${CT[g.type]} ${sanitize(g.name)}${g.type === T.jsval ? ` = {0.0, ${TYPES.undefined}}` : ''};\n`);
+  if (!split) for (const x of grefs) link.push(`static ${CT[globals.find(g => g.name === x).type]}* const porf_gref_${sanitize(x)} = &${sanitize(x)};\n`);
   if (!split) for (const f of linkFuncs) link.push(guard(f));
   link.push('\n');
   if (gcEnabled) {
@@ -2116,7 +2130,7 @@ ${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr) 
       cur = parts;
       const tests = protos.map(guard);
       for (const x of Object.keys(parts.fnbases).sort()) text.push(`extern const u32 porf_fnbase_${sanitize(x)};\n`);
-      for (const x of Object.keys(parts.globals).sort()) text.push(`extern ${CT[globalTypes[x]]} ${sanitize(x)};\n`);
+      for (const x of Object.keys(parts.globals).sort()) text.push(`extern ${CT[globalTypes[x]]} ${sanitize(x)};\n${grefs.has(x) ? `static ${CT[globalTypes[x]]}* const porf_gref_${sanitize(x)} = &${sanitize(x)};\n` : ''}`);
       for (const f of protos) text.push(proto(f));
       for (const x of tests) text.push(x);
       text.push('\n');

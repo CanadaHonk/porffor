@@ -781,14 +781,15 @@ const lookup = (scope, name, allowImplicitArguments = true, markFunctionReferenc
   // self-reference reads the function's own value (#callee), preserving identity
   if (scope.selfAware && name === scope.name && !scope.ast._reassigned) return Local('#callee', T.jsval);
 
+  // a function's own var shadows globals and outer functions of its name
+  const ownVar = !scope.topLevel && scope.hoists?.get(name) === HOIST_DECL && !scope.namedFuncBindings?.[name];
+
   // a function declared in an enclosing function shadows a global of the same name
-  if (name in globals && !hasScopedNamedFunction(scope, name)) {
+  if (name in globals && !ownVar && !hasScopedNamedFunction(scope, name)) {
     const global = Global(name, globals[name].type ?? T.jsval);
     return (globals[name].type ?? T.jsval) === T.f64 ? valNumber(global) : global;
   }
 
-  // a function's own var shadows outer functions of its name
-  const ownVar = !scope.topLevel && scope.hoists?.get(name) === HOIST_DECL && !scope.namedFuncBindings?.[name];
   const hoisted = (!(name in funcIndex) || ownVar) && lookupHoistedVar(scope, name);
   if (hoisted) return hoisted;
 
@@ -1461,30 +1462,25 @@ const irBuiltinHelpers = (scope, name, def) => ({
   },
   remapAllocSite: id => id,
   global: builtinGlobal,
-  // top-level user bindings are own props of the global object: fill `sync` (inside
-  // #get_globalThis) with add-or-update writes reading current binding values, deferred
-  // until all globals exist. rerun-safe (the finalizer fixpoint runs every finalizer each pass)
-  globalThisUserSync: (objJv, sync) => {
-    const finalizer = () => {
-      sync.length = 0;
+  // define script globals once, then sync only changed bindings on access
+  globalThisUserSync: (objJv, initial, sync) => {
+    onFinalize(() => {
+      initial.length = sync.length = 0;
       const seen = new Set();
-      // after the first sync, only bindings whose value changed since they were last written
-      const first = [], changed = [];
-      // bindings only made by globalThis.x writes are not props until assigned
       const push = (key, value, appended = false, unset = false) => {
         seen.add(key);
         const exposed = preludeGlobals.get(key);
         if (exposed === false) return;
-        const read = appended ? Call('porf_str_seal', [ value ]) : value;
-        const write = [
-          exposed ? builtinCall(scope, '__Porffor_object_define', [ objJv, makeString(scope, key), read, Const(T.i32, 0b1010) ]) :
-            builtinCall(scope, '__Porffor_object_set', [ objJv, makeString(scope, key), read ]),
-          Assign(builtinGlobal('#gsync_' + key, T.jsval), value)
-        ];
-        const update = If(Bin('!=', T.u64, JvBits(value), JvBits(builtinGlobal('#gsync_' + key, T.jsval))), write, null);
-        if (unset) first.push(update);
-          else first.push(...write);
-        changed.push(update);
+        const args = [ objJv, makeString(scope, key), appended ? Call('porf_str_seal', [ value ]) : value ];
+        const last = builtinGlobal('#gsync_' + key, T.jsval);
+        const save = Assign(last, value);
+        const define = builtinCall(scope, '__Porffor_object_define', [ ...args, Const(T.i32, exposed ? 0b1010 : 0b1100) ]);
+        const write = exposed ? define : builtinCall(scope, '__Porffor_object_set', args);
+        const update = If(Bin('!=', T.u64, JvBits(value), JvBits(last)), [ write, save ], null);
+        // globalThis.x properties only exist after assignment, eval vars stay configurable
+        if (unset) initial.push(update);
+          else initial.push(scriptVariables?.[key]?.inEval ? write : define, save);
+        sync.push(update);
       };
 
       for (const name in topLevelFunc?.namedFuncBindings ?? {}) {
@@ -1499,12 +1495,7 @@ const irBuiltinHelpers = (scope, name, def) => ({
         const type = globals[name].type ?? T.jsval;
         push(name, type === T.jsval ? Global(name, T.jsval) : valNumber(Global(name, type)), globals[name].metadata.appended, globals[name].metadata.globalThisWrite);
       }
-
-      const done = builtinGlobal('#gsync', T.i32);
-      sync.push(If(done, changed, [ ...first, Assign(done, Const(T.i32, 1)) ]));
-    };
-
-    onFinalize(finalizer);
+    });
   }
 });
 
@@ -3408,7 +3399,11 @@ const globalThisBindingName = (scope, decl) => {
   const name = propertyNameForError(decl);
   // top-level this only reaches declared globals, the rest stay plain properties
   if (viaThis && name != null && lookupName(scope, name)[0] == null && lookupHoistedVar(scope, name) == null) return;
-  if (name != null && /^[A-Za-z_$][0-9A-Za-z_$]*$/.test(name) && !(name in builtinVars)) return name;
+  // only script vars and functions are global object properties
+  if (name == null || moduleVars.has(name)) return;
+  const kind = scriptVariables?.[name]?.kind ?? lookupName(scope, name)[0]?.metadata?.kind;
+  if (kind != null && kind !== 'var') return;
+  if (/^[A-Za-z_$][0-9A-Za-z_$]*$/.test(name) && !(name in builtinVars)) return name;
 };
 
 const bindMemberTarget = (scope, member, prefix, coerceKey = false) => {
@@ -3986,6 +3981,9 @@ const generateUnary = (scope, decl) => {
       if (decl.argument.type === 'MemberExpression') {
         const object = decl.argument.object;
         if (object.type === 'Super') return internalThrow(scope, 'ReferenceError', 'Cannot delete super property');
+        // script vars and functions are non-configurable
+        const globalName = globalThisBindingName(scope, decl.argument);
+        if (globalName && scriptVariables?.[globalName]?.kind === 'var' && !scriptVariables[globalName].inEval) return scope.strict ? internalThrow(scope, 'TypeError', `Cannot delete property '${globalName}' of #<Object>`) : valBool(false);
 
         const property = getProperty(decl.argument);
         const obj = reuse(scope, generate(scope, object));
@@ -6154,7 +6152,7 @@ const specializeFfi = program => {
 let definedKeys = new Set();
 let preludeGlobals = new Map();
 // linked modules' top-level variables, global storage even before their unit is generated
-let moduleVars = new Set();
+let moduleVars = new Set(), scriptVariables;
 const collectDefinedKeys = program => {
   const out = new Set();
   const walk = (node, called = false) => {
@@ -7015,6 +7013,7 @@ export default (program, opts = {}) => {
     }
   }
   inferDirectCallParamTypes(program);
+  scriptVariables = program._variables;
 
   generateFunc({}, {
     type: 'Program',
