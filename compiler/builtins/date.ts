@@ -505,15 +505,25 @@ export const __ecma262_ParseDTSF = (string: bytestring): number => {
       local = false;
       ptr++;
     } else if (Porffor.fastAnd(ptr < endPtr, Porffor.fastOr(chr == 43, chr == 45))) { // + -
-      if (Porffor.IR.loadU8(ptr + 3, 4) != 58) return NaN; // :
+      // +HH:mm, +HHmm or +HH
       const offsetH: number = __Porffor_date_digits(ptr + 1, 2, endPtr);
-      const offsetM: number = __Porffor_date_digits(ptr + 4, 2, endPtr);
+      let offsetM: number = 0;
+      ptr += 3;
+      if (ptr < endPtr) {
+        const next: i32 = Porffor.IR.loadU8(ptr, 4);
+        if (next == 58) { // :
+          offsetM = __Porffor_date_digits(ptr + 1, 2, endPtr);
+          ptr += 3;
+        } else if (Porffor.fastAnd(next >= 48, next <= 57)) {
+          offsetM = __Porffor_date_digits(ptr, 2, endPtr);
+          ptr += 2;
+        }
+      }
       if (Porffor.fastOr(offsetH > 23, offsetM > 59)) return NaN;
       const offset: number = offsetH * 60 + offsetM;
       if (chr == 43) min -= offset;
         else min += offset;
       local = false;
-      ptr += 6;
     }
   }
 
