@@ -1623,10 +1623,13 @@ const logicalChecks = { '||': falsy, '&&': truthy, '??': nullish };
 const generateLogicExp = (scope, decl, valueUnused = false) => {
   const check = logicalChecks[decl.operator];
   const res = tmp(scope, T.jsval, coerceValue(generate(scope, decl.left), T.jsval));
+  // the right may not run
+  inferBranchStart(scope);
   emitIf(scope, check(scope, res, getNodeType(scope, decl.left)), () => {
     if (valueUnused) exprStmt(scope, generate(scope, decl.right, undefined, true));
       else assign(scope, res, coerceValue(generate(scope, decl.right), T.jsval));
   });
+  inferBranchEnd(scope);
   return res;
 };
 
