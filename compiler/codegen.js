@@ -3469,6 +3469,12 @@ const ctHash = prop => {
 };
 
 
+// x @= y reads x before y, which may reassign it (x += (x = 1))
+const readBeforeRight = (scope, cur, right) => {
+  const r = right.type;
+  return r === 'Literal' || (r === 'Identifier' && !ifIdentifierErrors(scope, right)) || r === 'ThisExpression' ? cur : snapshot(scope, cur);
+};
+
 const generateAssign = (scope, decl, valueUnused = false) => {
   // NamedEvaluation, not for parenthesized targets
   if (decl.left.type === 'Identifier' && decl.left._resolvedVariable && decl.left.start === decl.start && isFuncType(decl.right.type) && [ '=', '||=', '&&=', '??=' ].includes(decl.operator)) setDefaultFuncName(decl.right, decl.left.name);
@@ -3507,6 +3513,7 @@ const generateAssign = (scope, decl, valueUnused = false) => {
   }
 
   const op = assignmentOp(decl.operator);
+  const compound = (cur, curType = null) => performOp(scope, op, readBeforeRight(scope, cur, decl.right), generate(scope, decl.right), curType, getNodeType(scope, decl.right));
 
   // logical assignment ops short-circuit: x @= y is x @ (x = y), NOT x = x @ y
   // (the store only happens on the branch that evaluates the right)
@@ -3545,9 +3552,7 @@ const generateAssign = (scope, decl, valueUnused = false) => {
     const base = reuse(scope, generate(scope, decl.left.object));
     if (op !== '=') key = reuse(scope, toPropertyKey(scope, key, decl.left.computed));
 
-    const value = reuse(scope, coerceValue(op === '=' ? generate(scope, decl.right) : performOp(scope, op,
-      builtinCall(scope, '__Porffor_object_getWithReceiver', [ base, key, thisVal ]),
-      generate(scope, decl.right), null, getNodeType(scope, decl.right)), T.jsval));
+    const value = reuse(scope, coerceValue(op === '=' ? generate(scope, decl.right) : compound(builtinCall(scope, '__Porffor_object_getWithReceiver', [ base, key, thisVal ])), T.jsval));
     const ok = builtinCall(scope, '__Porffor_object_setWithReceiver', [ base, key, value, thisVal ]);
     if (scope.strict) emitIf(scope, JvFalsy(ok), () => internalThrow(scope, 'TypeError', 'Cannot assign to super property'));
       else exprStmt(scope, ok);
@@ -3556,8 +3561,7 @@ const generateAssign = (scope, decl, valueUnused = false) => {
 
   if (type === 'MemberExpression' && decl.left.property.type === 'PrivateIdentifier') {
     const obj = reuse(scope, generate(scope, decl.left.object));
-    const value = reuse(scope, coerceValue(op === '=' ? generate(scope, decl.right) : performOp(scope, op,
-      privateGet(scope, decl.left.property, obj), generate(scope, decl.right), null, getNodeType(scope, decl.right)), T.jsval));
+    const value = reuse(scope, coerceValue(op === '=' ? generate(scope, decl.right) : compound(privateGet(scope, decl.left.property, obj)), T.jsval));
     exprStmt(scope, privateSet(scope, decl.left.property, obj, value));
     return valueUnused ? valUndefined() : value;
   }
@@ -3583,9 +3587,7 @@ const generateAssign = (scope, decl, valueUnused = false) => {
 
     const storeLength = (p, ensureArray = null) => {
       const ptr = reuse(scope, p);
-      const newVal = reuse(scope, op === '=' ? generate(scope, decl.right) : performOp(scope, op,
-        Box(Convert(T.f64, LenGet(ptr)), Const(T.i32, TYPES.number)),
-        generate(scope, decl.right), TYPES.number, getNodeType(scope, decl.right)));
+      const newVal = reuse(scope, op === '=' ? generate(scope, decl.right) : compound(Box(Convert(T.f64, LenGet(ptr)), Const(T.i32, TYPES.number)), TYPES.number));
       const lenValue = Convert(T.u32, numValue(newVal));
       // user arrays go through ArraySetLength (RangeError, non-writable length, non-configurable elements)
       const arrLenSet = () => globalThis.precompile ? stmt(scope, ArrLenSet(ptr, lenValue))
@@ -3669,9 +3671,7 @@ const generateAssign = (scope, decl, valueUnused = false) => {
       };
       if (op === '+' && knownType(scope, getNodeType(scope, decl.right)) !== TYPES.number) return ropeMemberAppend(scope, obj, key, hash, decl.right, setBuiltin === '__Porffor_object_setStrict', set);
       return set(op === '=' ? simpleValue
-        : performOp(scope, op,
-            hash != null ? builtinCall(scope, '__Porffor_object_get_withHash', [ obj, key, Const(T.i32, hash) ]) : builtinCall(scope, '__Porffor_object_get', [ obj, key ]),
-            generate(scope, decl.right), null, getNodeType(scope, decl.right)));
+        : compound(hash != null ? builtinCall(scope, '__Porffor_object_get_withHash', [ obj, key, Const(T.i32, hash) ]) : builtinCall(scope, '__Porffor_object_get', [ obj, key ])));
     };
 
     const arraySet = () => {
@@ -3680,7 +3680,7 @@ const generateAssign = (scope, decl, valueUnused = false) => {
       const res = tmp(scope, T.jsval);
       emitIf(scope, valid, () => {
         const v = reuse(scope, op === '=' ? simpleValue
-          : performOp(scope, op, ArrGet(arr, idx), generate(scope, decl.right), null, getNodeType(scope, decl.right)));
+          : compound(ArrGet(arr, idx)));
         stmt(scope, ArrSet(arr, idx, v));
         assign(scope, res, v[N_TYPE] === T.jsval ? v : valNumber(v));
       }, () => assign(scope, res, genericMemberSet()));
@@ -3689,14 +3689,14 @@ const generateAssign = (scope, decl, valueUnused = false) => {
 
     const taSet = t => () => {
       const v = reuse(scope, op === '=' ? simpleValue
-        : performOp(scope, op, typedArrayGet(scope, obj, prop, t), generate(scope, decl.right), null, getNodeType(scope, decl.right)));
+        : compound(typedArrayGet(scope, obj, prop, t)));
       typedArraySet(scope, obj, prop, t, v);
       return v[N_TYPE] === T.jsval ? v : valNumber(v);
     };
 
     const taSetCall = () => {
       const v = reuse(scope, op === '=' ? simpleValue
-        : performOp(scope, op, builtinCall(scope, '__Porffor_typedArray_getIndex', [ obj, prop ]), generate(scope, decl.right), null, getNodeType(scope, decl.right)));
+        : compound(builtinCall(scope, '__Porffor_typedArray_getIndex', [ obj, prop ])));
       return builtinCall(scope, '__Porffor_typedArray_setIndex', [ obj, prop, v ]);
     };
 
@@ -3805,7 +3805,7 @@ const generateAssign = (scope, decl, valueUnused = false) => {
   }
 
   // compound assignment: left @= right -> left = left @ right
-  const cur = isGlobal ? Global(name, globals[name]?.type ?? T.jsval) : Local(name, scope.locals[name]?.type ?? T.jsval);
+  const cur = readBeforeRight(scope, isGlobal ? Global(name, globals[name]?.type ?? T.jsval) : Local(name, scope.locals[name]?.type ?? T.jsval), decl.right);
   const appended = op === '+' && decl.left._resolvedVariable?.node._appended;
   const right = generate(scope, decl.right);
   const newVal = appended

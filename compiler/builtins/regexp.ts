@@ -426,7 +426,10 @@ export const __Porffor_regex_rangesFromScript = (idx: i32, ext: boolean): i32 =>
   __Porffor_regex_vPos = 0;
   const nSets: i32 = __Porffor_regex_varint(xdata);
   const setsPos: i32 = __Porffor_regex_vPos;
-  for (let i: i32 = 0; i < nSets; i++) __Porffor_regex_vPos += __Porffor_regex_varint(xdata);
+  for (let i: i32 = 0; i < nSets; i++) {
+    const len: i32 = __Porffor_regex_varint(xdata);
+    __Porffor_regex_vPos += len;
+  }
   const nRuns: i32 = __Porffor_regex_varint(xdata);
   const runsPos: i32 = __Porffor_regex_vPos;
 
@@ -457,7 +460,10 @@ export const __Porffor_regex_rangesFromScript = (idx: i32, ext: boolean): i32 =>
     const runPos: i32 = __Porffor_regex_vPos;
 
     __Porffor_regex_vPos = setsPos;
-    for (let s: i32 = 0; s < set; s++) __Porffor_regex_vPos += __Porffor_regex_varint(xdata);
+    for (let s: i32 = 0; s < set; s++) {
+      const len: i32 = __Porffor_regex_varint(xdata);
+      __Porffor_regex_vPos += len;
+    }
     const len: i32 = __Porffor_regex_varint(xdata);
     for (let k: i32 = 0; k < len; k++) {
       if (Porffor.IR.loadU8(xdata + __Porffor_regex_vPos + k, 0) == idx) {
