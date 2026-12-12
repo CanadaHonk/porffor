@@ -1,6 +1,7 @@
 import type {} from './porffor.d.ts';
 
-const __Porffor_dataview_reinterpretTemp: i32 = Porffor.malloc(8);
+// typed so the gc marks it through the global
+const __Porffor_dataview_reinterpretTemp: any = Porffor.malloc(8) as bytestring;
 
 // dataview layout: byteLength (i32, -1 if length-tracking), ptr (i32, buffer + 4 + byteOffset), byteOffset (i32)
 export const DataView = function (arg: any, byteOffset: any, length: any): DataView {
