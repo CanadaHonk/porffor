@@ -53,6 +53,9 @@ const isLoopScope = scope =>
   scope?.type === 'WhileStatement' ||
   scope?.type === 'DoWhileStatement';
 
+// evaluated again by a loop of the current function
+const inLoopHere = () => scopes.slice(scopes.lastFuncs.at(-1) + 1).some(isLoopScope);
+
 const bindingHasLoopScope = variable => {
   const funcInd = scopes.indexOf(variable.func);
   const scopeInd = scopes.indexOf(variable.scope);
@@ -567,16 +570,18 @@ const analyze = (node, strict = false) => {
       break;
 
     case 'ClassDeclaration':
+      if (inLoopHere()) node._inLoop = true;
       if (node.id?.name) {
         node.id._binding = true;
         declVar(node.id.name, 'let', node);
         // decorators may replace the class
-        if (node.decorators.length > 0) node._writes = (node._writes ?? 0) + 1;
+        if (node.decorators.length > 0 || node._inLoop) node._writes = (node._writes ?? 0) + 1;
       }
       declClass(node);
       break;
 
     case 'ClassExpression':
+      if (inLoopHere()) node._inLoop = true;
       declClass(node);
       // the scope only holds the class's name
       if (node.id?.name) {

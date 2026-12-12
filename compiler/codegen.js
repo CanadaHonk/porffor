@@ -3103,7 +3103,8 @@ const generateVarDstr = (scope, kind, pattern, init, defaultValue, global) => {
 
     // decorators may replace the class
     if (init?.type === 'ClassExpression' && init.decorators.length > 0) setDefaultFuncName(init, name);
-    else if (init && isFuncType(init.type)) {
+    // a class in a loop is a new class each time
+    else if (init && isFuncType(init.type) && !(init.type === 'ClassExpression' && init._inLoop)) {
       // opt: declare directly from the function expression
       setDefaultFuncName(init, name);
       init._varInit = true;
@@ -5711,8 +5712,16 @@ const generateClass = (scope, decl) => {
   if (classDecorators && !expr && decl._variable.scope.type === 'Program') allocVar(scope, name, true);
   if (decl._boxed) generateVarDstr(scope, 'let', decl.id, { type: 'ObjectExpression', properties: [] }, undefined, scope.topLevel);
 
-  const classRoot = reuseNamed(scope, materializeFunctionValue(scope, func));
+  const classRoot = reuseNamed(scope, decl._inLoop ? materializeFunctionExpr(scope, func) : materializeFunctionValue(scope, func));
   const rootIdent = { type: 'Identifier', name: classRoot[N_A] };
+  // a binding written elsewhere holds the class like a var, in loops before methods snapshot it
+  const bindClass = value => {
+    allocVar(scope, name, scope.topLevel);
+    setLocalWithType(scope, name, scope.topLevel, value, false, TYPES.function);
+    if (scope.closureOwnLocals?.[name]) mirrorToClosureEnv(scope, name);
+  };
+  const bindsClass = decl._writes && !classDecorators && !expr && !decl._boxed;
+  if (bindsClass && decl._inLoop) bindClass(classRoot);
 
   const classProto = reuse(scope, generate(scope, getObjProp(rootIdent, 'prototype')));
   // static elements already see the class binding
@@ -5891,11 +5900,7 @@ const generateClass = (scope, decl) => {
     classValue = reuseNamed(scope, builtinCall(scope, '__Porffor_decorate', [ classDecorators, makeString(scope, 'class'), classRoot,
       name.startsWith('#') ? valUndefined() : makeString(scope, name.split('#')[0]), valBool(false), valUndefined(), metadata, classExtra ]));
     if (decl._boxed) genStmt(scope, { type: 'AssignmentExpression', operator: '=', left: memberNode(decl.id, identNode('v')), right: named(classValue) });
-      else if (!expr) {
-        allocVar(scope, name, scope.topLevel);
-        setLocalWithType(scope, name, scope.topLevel, classValue, false, TYPES.function);
-        if (scope.closureOwnLocals?.[name]) mirrorToClosureEnv(scope, name);
-      }
+      else if (!expr) bindClass(classValue);
   }
   if (decorated) exprStmt(scope, builtinCall(scope, '__Porffor_object_class_value', [ classValue, generate(scope, getObjProp('Symbol', 'metadata')), metadata ]));
   if (staticExtra) exprStmt(scope, builtinCall(scope, '__Porffor_decorate_extra', [ classValue, staticExtra ]));
@@ -5903,12 +5908,7 @@ const generateClass = (scope, decl) => {
   scope.overrideThis = named(classValue);
   for (const x of staticInits) x();
   if (classExtra) exprStmt(scope, builtinCall(scope, '__Porffor_decorate_extra', [ classValue, classExtra ]));
-  // a binding written elsewhere holds the class like a var
-  if (decl._writes && !classDecorators && !expr && !decl._boxed) {
-    allocVar(scope, name, scope.topLevel);
-    setLocalWithType(scope, name, scope.topLevel, classValue, false, TYPES.function);
-    if (scope.closureOwnLocals?.[name]) mirrorToClosureEnv(scope, name);
-  }
+  if (bindsClass && !decl._inLoop) bindClass(classValue);
   if (decl._tdzCheck) tdzInit(scope, name);
 
   scope.overrideThis = outerThis;
