@@ -406,15 +406,20 @@ export function fchmod(fd, mode, cb) {
 
 export const fchmodSync = (fd, mode) => binding.fchmod(fd, mode);
 
+const truncateLen = (len = 0) => {
+  validateInteger(len, 'len');
+  return len;
+};
+
 export function ftruncate(fd, len, cb) {
   if (typeof len === 'function') {
     cb = len;
     len = 0;
   }
-  binding.ftruncate(fd, len ?? 0, callback(cb));
+  binding.ftruncate(fd, truncateLen(len), callback(cb));
 }
 
-export const ftruncateSync = (fd, len = 0) => binding.ftruncate(fd, len);
+export const ftruncateSync = (fd, len) => binding.ftruncate(fd, truncateLen(len));
 
 export function truncate(path, len, cb) {
   if (typeof path === 'number') return ftruncate(path, len, cb);
@@ -422,8 +427,7 @@ export function truncate(path, len, cb) {
     cb = len;
     len = 0;
   }
-  len ??= 0;
-  validateInteger(len, 'len');
+  len = truncateLen(len);
   cb = callback(cb);
   binding.open(path, 'r+', undefined, (err, fd) => {
     if (err) return cb(err);

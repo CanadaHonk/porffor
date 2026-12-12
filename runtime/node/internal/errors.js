@@ -71,7 +71,19 @@ export const errInvalidArgValue = (name, value, reason = 'is invalid', Base = Ty
   return make(Base, 'ERR_INVALID_ARG_VALUE', `The ${name.includes('.') ? 'property' : 'argument'} '${name}' ${reason}. Received ${inspected}`);
 };
 
-export const errOutOfRange = (name, range, value) => make(RangeError, 'ERR_OUT_OF_RANGE', `The value of "${name}" is out of range. It must be ${range}. Received ${typeof value === 'bigint' ? `${value}n` : value}`);
+// 4_294_967_296
+const separated = value => {
+  const s = String(value), start = s[0] === '-' ? 1 : 0;
+  let i = s.length, out = '';
+  for (; i >= start + 4; i -= 3) out = `_${s.slice(i - 3, i)}${out}`;
+  return s.slice(0, i) + out;
+};
+export const errOutOfRange = (name, range, value) => {
+  let received = value;
+  if (typeof value === 'bigint') received = `${value > 2 ** 32 || value < -(2 ** 32) ? separated(value) : value}n`;
+    else if (Number.isInteger(value) && Math.abs(value) > 2 ** 32) received = separated(value);
+  return make(RangeError, 'ERR_OUT_OF_RANGE', `The value of "${name}" is out of range. It must be ${range}. Received ${received}`);
+};
 export const errInvalidUri = () => make(URIError, 'ERR_INVALID_URI', 'URI malformed');
 export const errEventRecursion = type => make(Error, 'ERR_EVENT_RECURSION', `The event "${type}" is already being dispatched`);
 export const errUnknownEncoding = encoding => make(TypeError, 'ERR_UNKNOWN_ENCODING', `Unknown encoding: ${encoding}`);
