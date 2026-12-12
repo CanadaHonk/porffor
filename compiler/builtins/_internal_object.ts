@@ -1745,7 +1745,8 @@ export const __Porffor_object_set = (_obj: any, key: any, value: any): any => {
       if (needed > Porffor.IR.loadI32(arr, 0)) Porffor.IR.storeI32(arr, 0, needed);
 
       const entry: i32 = entries + index * 8;
-      if (Porffor.fastAnd(Porffor.type(value) == Porffor.TYPES.number, value === 0, 1 / value == Infinity)) {
+      // 1 / an object would run its valueOf
+      if (Porffor.type(value) == Porffor.TYPES.number && Porffor.fastAnd(value === 0, 1 / value == Infinity)) {
         Porffor.IR.storeU64(entry, 0, -2243003720663040);
       } else {
         Porffor.IR.storeJv(entry, 0, value);
@@ -2010,7 +2011,8 @@ export const __Porffor_object_setStrict = (_obj: any, key: any, value: any): any
       if (needed > Porffor.IR.loadI32(arr, 0)) Porffor.IR.storeI32(arr, 0, needed);
 
       const entry: i32 = entries + index * 8;
-      if (Porffor.fastAnd(Porffor.type(value) == Porffor.TYPES.number, value === 0, 1 / value == Infinity)) {
+      // 1 / an object would run its valueOf
+      if (Porffor.type(value) == Porffor.TYPES.number && Porffor.fastAnd(value === 0, 1 / value == Infinity)) {
         Porffor.IR.storeU64(entry, 0, -2243003720663040);
       } else {
         Porffor.IR.storeJv(entry, 0, value);
