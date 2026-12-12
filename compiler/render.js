@@ -96,6 +96,7 @@ const cReservedNames = new Set([
   'brk', 'sbrk', 'gethostname', 'sethostname', 'getlogin', 'fsync', 'fdatasync', 'pread',
   'pwrite', 'environ', 'getopt', 'optarg', 'optind', 'opterr', 'optopt', 'confstr', 'pathconf',
   'fpathconf', 'sysconf', 'chroot', 'vfork', 'daemon', 'setgroups', 'getgroups',
+  'select', 'pselect', 'fd_set', 'size_t', 'off_t', 'pid_t', 'uid_t', 'gid_t', 'mode_t', 'dev_t', 'time_t', 'sigset_t',
   // dirent
   'opendir', 'readdir', 'closedir', 'rewinddir', 'seekdir', 'telldir', 'scandir', 'alphasort',
   'dirfd', 'fdopendir',
