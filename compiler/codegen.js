@@ -6281,6 +6281,53 @@ const assignedBuiltinMembers = program => {
   return out;
 };
 
+// builtin namespace names (Math, JSON, ...) bound per scope, X.y stays a property access where X is bound
+let hackScopeStack = null;
+const hackShadowed = name => hackScopeStack ? hackScopeStack.some(x => x.has(name)) : objectHackShadowed.has(name);
+const hackScopeNames = node => {
+  let out = null;
+  const add = id => { if (id?.type === 'Identifier' && objectHackers.includes(id.name)) (out ??= new Set()).add(id.name); };
+  const pattern = p => {
+    if (!p) return;
+    if (p.type === 'Identifier') return add(p);
+    if (p.type === 'ObjectPattern') for (const x of p.properties) pattern(x.type === 'RestElement' ? x.argument : x.value);
+    else if (p.type === 'ArrayPattern') for (const x of p.elements) pattern(x);
+    else if (p.type === 'AssignmentPattern') pattern(p.left);
+    else if (p.type === 'RestElement') pattern(p.argument);
+  };
+  // var and function declarations, not in nested functions or classes
+  const hoisted = n => {
+    if (!n || typeof n !== 'object') return;
+    if (Array.isArray(n)) { for (const x of n) hoisted(x); return; }
+    if (n.type === 'FunctionDeclaration') return add(n.id);
+    if (n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression' || n.type === 'ClassDeclaration' || n.type === 'ClassExpression') return;
+    if (n.type === 'VariableDeclaration' && n.kind === 'var') for (const d of n.declarations) pattern(d.id);
+    for (const k in n) if (k[0] !== '_' && k !== 'start' && k !== 'end') hoisted(n[k]);
+  };
+  const lexical = body => {
+    for (const x of body) {
+      const d = x?.type === 'ExportNamedDeclaration' || x?.type === 'ExportDefaultDeclaration' ? x.declaration : x;
+      if (d?.type === 'VariableDeclaration') for (const y of d.declarations) pattern(y.id);
+        else if (d?.type === 'ClassDeclaration' || d?.type === 'FunctionDeclaration') add(d.id);
+    }
+  };
+  switch (node.type) {
+    case 'FunctionDeclaration': case 'FunctionExpression': case 'ArrowFunctionExpression':
+      if (node.type === 'FunctionExpression') add(node.id);
+      for (const x of node.params) pattern(x);
+      hoisted(node.body);
+      break;
+    case 'Program': hoisted(node.body); lexical(node.body); break;
+    case 'BlockStatement': case 'StaticBlock': lexical(node.body); break;
+    case 'SwitchStatement': for (const c of node.cases) lexical(c.consequent); break;
+    case 'ForStatement': if (node.init?.type === 'VariableDeclaration') lexical([ node.init ]); break;
+    case 'ForInStatement': case 'ForOfStatement': if (node.left.type === 'VariableDeclaration') lexical([ node.left ]); break;
+    case 'CatchClause': pattern(node.param); break;
+    case 'ClassExpression': add(node.id); break;
+  }
+  return out;
+};
+
 const objectHack = node => {
   if (!node) return node;
 
@@ -6308,7 +6355,7 @@ const objectHack = node => {
 
       if (node.object.type !== 'Identifier' && node.object.type !== 'MemberExpression') return;
       if (objectName && ['undefined', 'null', 'NaN', 'Infinity'].includes(objectName)) return;
-      if (node.object.type === 'Identifier' && objectHackShadowed.has(objectName)) return;
+      if (node.object.type === 'Identifier' && hackShadowed(objectName)) return;
 
       let objectOut;
       if (!objectName) {
@@ -6342,6 +6389,8 @@ const objectHack = node => {
     };
   }
 
+  const names = hackScopeStack && hackScopeNames(node);
+  if (names) hackScopeStack.push(names);
   for (const x in node) {
     if (x[0] === '_') continue;
     const value = node[x];
@@ -6355,6 +6404,7 @@ const objectHack = node => {
       }
     }
   }
+  if (names) hackScopeStack.pop();
 
   return node;
 };
@@ -7024,7 +7074,9 @@ export default (program, opts = {}) => {
   specializeFfi(program);
   objectHackAssigned = assignedBuiltinMembers(program);
   objectHackShadowed = globalThis.precompile ? new Set() : shadowedBuiltinNames(program);
+  hackScopeStack = globalThis.precompile ? null : [];
   program = objectHack(program);
+  hackScopeStack = null;
   if (Prefs.closures) program = semantic(program);
   // module classes are declared before their unit runs, their hidden bindings with them
   for (const x of program.body) if (x._unit != null && x._home && x.type === 'ClassDeclaration') {
