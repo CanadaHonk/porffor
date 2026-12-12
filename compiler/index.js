@@ -150,6 +150,7 @@ export default (code, module = Prefs.module, opts = {}) => {
       if (Prefs.musl) compiler = [ 'zig', 'cc', '-target', 'x86_64-linux-musl' ];
       if (Prefs.musl) cxx = [ 'zig', 'c++', '-target', 'x86_64-linux-musl' ];
       const isTinyCC = compiler[0].endsWith('tcc');
+      const isClang = !isTinyCC && /clang|porfcc/.test(spawnSync(compiler[0], [ ...compiler.slice(1), '--version' ], { encoding: 'utf8' }).stdout ?? '');
       // split builds skip lto by default: it costs seconds at every link for ~1% throughput
       if (!Prefs.d && Prefs.flto == null) Prefs.flto = !Prefs.musl && !isTinyCC && !split;
 
@@ -193,6 +194,8 @@ export default (code, module = Prefs.module, opts = {}) => {
         '-fno-exceptions',
         '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
         '-fno-ident', '-ffunction-sections', '-fdata-sections',
+        // c99 inline copies in split units inline as they would in one unit, gcc warns about each
+        ...(isClang ? [ '-mllvm', '-inlinehint-threshold=225' ] : [ '-w' ]),
         // js arithmetic rounds every op, no fused multiply-add
         '-ffp-contract=off',
         ...darwinReleaseCompileArgs,
@@ -208,7 +211,7 @@ export default (code, module = Prefs.module, opts = {}) => {
         const buildDir = `${process.env.HOME}/.cache/porffor/build/${hashId(entry)}`;
         fs.mkdirSync(buildDir, { recursive: true });
         // polyfill units (Temporal, its tz data, Intl) are rarely hot: size over speed
-        const job = 'case "$0" in *.cpp) exec ' + cxx + ' "$0" -o "${0%.cpp}.o";; */porf_temporal.c|*/porf_tz.c|*/porf_intl.c) exec ' + cc + ' -Oz "$0" -o "${0%.c}.o";; *) exec ' + cc + ' "$0" -o "${0%.c}.o";; esac';
+        const job = 'case "$0" in *.cpp) exec ' + cxx + ' "$0" -o "${0%.cpp}.o";; */porf_temporal.c|*/porf_temporal.*.c|*/porf_tz.c|*/porf_tz.*.c|*/porf_intl.c|*/porf_intl.*.c) exec ' + cc + ' -Oz "$0" -o "${0%.c}.o";; *) exec ' + cc + ' "$0" -o "${0%.c}.o";; esac';
         const stampFile = `${buildDir}/flags`;
         let stale = !fs.existsSync(stampFile) || fs.readFileSync(stampFile, 'utf8') !== job;
         const changed = [], objects = [];
@@ -221,18 +224,17 @@ export default (code, module = Prefs.module, opts = {}) => {
           objects.push(object);
           if (!same || !fs.existsSync(object)) {
             fs.rmSync(object, { force: true });
-            changed.push(path);
+            changed.push({ path, size: c.length });
           }
         }
         fs.writeFileSync(stampFile, job);
 
         if (logProgress) progressStart(`compiling ${changed.length}/${objects.length} units (using ${cc.split(' ')[0]})...`);
         const t5 = performance.now();
-        // biggest first, so no long unit starts last
-        const sizeOf = new Map(files.map(x => [ `${buildDir}/${x.name}`, x.c.length ]));
-        changed.sort((a, b) => (sizeOf.get(b) ?? 0) - (sizeOf.get(a) ?? 0));
         if (changed.length > 0) {
-          execSync('xargs -0 -P ' + (Prefs.j ?? '$(getconf _NPROCESSORS_ONLN)') + " -n 1 sh -c '" + job + "'", { input: changed.join('\0'), stdio: [ 'pipe', 'inherit', 'inherit' ] });
+          // biggest first, so no long unit starts last
+          changed.sort((a, b) => b.size - a.size);
+          execSync('xargs -0 -P ' + (Prefs.j ?? '$(getconf _NPROCESSORS_ONLN)') + " -n 1 sh -c '" + job + "'", { input: changed.map(x => x.path).join('\0'), stdio: [ 'pipe', 'inherit', 'inherit' ] });
         }
         if (logProgress) progressDone(`compiled ${changed.length}/${objects.length} units (using ${cc.split(' ')[0]})`, t5);
         // thousands of object paths overflow the linker's arguments

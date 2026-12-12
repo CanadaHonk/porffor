@@ -59,6 +59,10 @@ const ryuInv = Array.from({ length: RYU_INV_N }, (_, i) => {
   return ryuRow((1n << BigInt(ryuBits(p) - 1 + 125)) / p + 1n);
 }).join(', ');
 
+// split builds: about how much C goes in a file, and the biggest function copied into other files to inline
+const SPLIT_BYTES = 128 * 1024;
+const INLINE_BYTES = 2048;
+
 const uniqueName = (name, used) => {
   name = name.replace(/\W/g, '_');
   while (used.has(name)) name += '_';
@@ -381,7 +385,14 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
 
   // per-unit output and what it references (externs and prototypes in split mode)
   const unitParts = Object.create(null);
-  const partsOf = u => unitParts[u] ??= { out: [], chunks: [], protos: [], globals: Object.create(null), fnbases: Object.create(null) };
+  // refs: functions referenced in order, protos: the same by index
+  const newParts = (fn = false) => ({ out: [], chunks: [], protos: fn ? null : [], refs: [], globals: Object.create(null), fnbases: Object.create(null) });
+  const refer = (parts, f) => {
+    if (parts.protos ? parts.protos[f.index] : parts.refs.includes(f)) return;
+    if (parts.protos) parts.protos[f.index] = f;
+    parts.refs.push(f);
+  };
+  const partsOf = u => unitParts[u] ??= newParts();
   let cur = partsOf('main');
   let emitBuf = null;
   const emit = s => {
@@ -653,7 +664,7 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
       case K.Call: {
         if (node[N_A] === '__Porffor_coroutine_resume' || node[N_A] === '__Porffor_coroutine_value') usesCoro = true;
         const f = funcOf(node[N_A]);
-        if (f) cur.protos[f.index] = f;
+        if (f) refer(cur, f);
         // direct call to a coroutine starts it instead of running the body: split args into the invocation shape
         if (f && isCoro(f)) {
           let callee = 'JV_UNDEFINED', env = '0', thisv = 'JV_UNDEFINED', newtv = 'JV_UNDEFINED';
@@ -1427,8 +1438,10 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
     suspendMemo = coroTmps = coroLocals = null;
   };
 
+  // split: output per function
+  const fnParts = [];
   const renderFunc = f => {
-    cur = partsOf(unitOf(f));
+    cur = split ? fnParts[f.index] = newParts(true) : partsOf(unitOf(f));
     localNames = Object.create(null);
     usedLocals = new Set();
     if (needsCoro(f)) return renderCoroFunc(f);
@@ -1451,7 +1464,15 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
     emit(`}\n\n`);
   };
 
-  for (const f of linkFuncs) renderFunc(f);
+  for (const f of linkFuncs) {
+    renderFunc(f);
+    // one string per function, so its small pieces die young
+    if (split) {
+      const p = fnParts[f.index];
+      p.chunks = [ p.chunks.concat(p.out).join('') ];
+      p.out = [];
+    }
+  }
 
   // runtime prelude: porf.h + porf_runtime.c in split mode
   const runtimeRefs = [];
@@ -1691,7 +1712,7 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
   link.push('\n');
 
   cur = partsOf('main');
-  for (const f of linkFuncs) cur.protos[f.index] = f;
+  for (const f of linkFuncs) refer(cur, f);
 
   const returnBoxed = (f, call) =>
     f.retType === T.none ? `${call}; return JV_UNDEFINED;` :
@@ -2075,15 +2096,17 @@ ${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr) 
     if (split) {
       text.push('#define PORF_SET_ONCE const\n#include "porf.h"\n');
       // rendered first: their tests add to what the unit references
-      const protos = parts.protos.filter(Boolean).sort((a, b) => linkIdx[a.index] - linkIdx[b.index]);
+      const protos = [ ...parts.refs ].sort((a, b) => linkIdx[a.index] - linkIdx[b.index]);
       cur = parts;
       const tests = protos.map(guard);
       for (const x of Object.keys(parts.fnbases).sort()) text.push(`extern const u32 porf_fnbase_${x};\n`);
       for (const x of Object.keys(parts.globals).sort()) text.push(`extern ${CT[globalTypes[x]]} ${globalNames[x]};\n`);
-      for (const f of protos) text.push(proto(f));
+      // copies call static runtime helpers
+      if (parts.copies?.length) text.push('#pragma clang diagnostic ignored "-Wstatic-in-inline"\n');
+      for (const f of protos) text.push(parts.copies?.[f.index] ? 'inline ' + proto(f) : proto(f));
       for (const x of tests) text.push(x);
       text.push('\n');
-      if (u === 'main') text.push(link.join(''));
+      if (parts.link) text.push(link.join(''));
     }
     const out = text.concat(parts.chunks, parts.out).join('');
     if (!feats) return out;
@@ -2096,6 +2119,86 @@ ${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr) 
     for (const u of unitOrder) if (unitParts[u]) text.push(unitText(u, unitParts[u]));
     return text.join('');
   }
+
+  const fnSize = f => fnParts[f.index].chunks[0].length;
+  const inlinable = f => fnParts[f.index] && !needsCoro(f) && !NEVER_INLINE.has(f.name) && !f.ast?._module && !runtimeRefs.includes(f) &&
+    (ALWAYS_INLINE.has(f.name) || fnSize(f) <= INLINE_BYTES);
+
+  // split a unit into files of about maxBytes: cluster functions with their callees, smallest first,
+  // then give each file c99 inline copies of small callees from other files
+  const splitUnit = (u, maxBytes) => {
+    const total = funcsByUnit.get(u).reduce((n, f) => n + fnSize(f), 0);
+    const count = Math.max(1, Math.ceil(total / maxBytes));
+    const homes = Array.from({ length: count }, () => ({ funcs: [], size: 0 }));
+    if (count === 1) homes[0].funcs = funcsByUnit.get(u);
+      else {
+        const unitFuncs = [ ...funcsByUnit.get(u) ].sort((a, b) => String(a.name) < String(b.name) ? -1 : String(a.name) > String(b.name) ? 1 : a.index - b.index);
+
+        // union-find by function index
+        const root = [], size = [];
+        for (const f of unitFuncs) {
+          root[f.index] = f.index;
+          size[f.index] = fnSize(f);
+        }
+        const find = i => {
+          while (root[i] !== i) i = root[i] = root[root[i]];
+          return i;
+        };
+
+        const edges = [];
+        for (const f of unitFuncs) {
+          for (const g of fnParts[f.index].refs) {
+            if (g !== f && unitOf(g) === u) edges.push([ f, g, inlinable(g) ? fnSize(g) : INLINE_BYTES + fnSize(g) ]);
+          }
+        }
+        edges.sort((a, b) => a[2] - b[2]);
+        for (const [ f, g ] of edges) {
+          const a = find(f.index), b = find(g.index);
+          if (a === b || size[a] + size[b] > maxBytes) continue;
+          root[b] = a;
+          size[a] += size[b];
+        }
+
+        const clusters = [], roots = [];
+        for (const f of unitFuncs) {
+          const r = find(f.index);
+          if (!clusters[r]) {
+            clusters[r] = [];
+            roots.push(r);
+          }
+          clusters[r].push(f);
+        }
+        for (const r of roots.sort((a, b) => size[b] - size[a])) {
+          const home = homes.reduce((min, x) => x.size < min.size ? x : min);
+          home.funcs.push(...clusters[r]);
+          home.size += size[r];
+        }
+      }
+
+    return homes.filter(home => home.funcs.length > 0).map(home => {
+      const parts = newParts();
+      parts.copies = [];
+      const own = [];
+      for (const f of home.funcs) own[f.index] = true;
+      const add = f => {
+        const p = fnParts[f.index];
+        if (!own[f.index]) parts.chunks.push('inline ');
+        parts.chunks.push(p.chunks[0]);
+        Object.assign(parts.globals, p.globals);
+        Object.assign(parts.fnbases, p.fnbases);
+        for (const g of p.refs) {
+          refer(parts, g);
+          if (count > 1 && !own[g.index] && !parts.copies[g.index] && unitOf(g) === u && inlinable(g)) {
+            parts.copies[g.index] = true;
+            add(g);
+          }
+        }
+      };
+      for (const f of home.funcs.sort((a, b) => linkIdx[a.index] - linkIdx[b.index])) add(f);
+      return parts;
+    });
+  };
+
 
   const rt = splitRuntime(prelude.join('') + (feats ? feats.filter(f => !f.heavy).map(f => f.b + '\n').join('') : rawHead));
   const header = rt.header +
@@ -2114,7 +2217,20 @@ ${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr) 
     const deps = f.deps.map(d => `#include "${d.name}"\n`).join('');
     files.push({ name: f.name, c: `#ifndef PORF_H${f.i}\n#define PORF_H${f.i}\n${deps}${f.header}\n#endif\n` });
   }
-  for (const u of unitOrder) if (unitParts[u]) files.push({ name: unitName(u), c: unitText(u, unitParts[u]) });
+  for (const u of unitOrder) {
+    const groups = funcsByUnit.has(u) ? splitUnit(u, SPLIT_BYTES) : [];
+    // main's first file also has the link tables
+    if (u === 'main') {
+      const parts = groups[0] ??= newParts();
+      const extra = unitParts.main ?? newParts();
+      parts.link = true;
+      parts.chunks.push(...extra.chunks, extra.out.join(''));
+      for (const f of extra.refs) refer(parts, f);
+      Object.assign(parts.globals, extra.globals);
+      Object.assign(parts.fnbases, extra.fnbases);
+    }
+    groups.forEach((group, i) => files.push({ name: unitName(u).replace(/\.c$/, groups.length > 1 ? `.${i}.c` : '.c'), c: unitText(u, group) }));
+  }
   return { files };
 };
 
