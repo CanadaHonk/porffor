@@ -1,62 +1,62 @@
 import '../c-helpers.js';
 import { errnoError } from './bytes.js';
+import { validateString } from './validators.js';
 
 const trim = s => s.replace(/^[ \t\n]+|[ \t\n]+$/g, '');
 
-// keys sorted like node's std::map
+// node's src/node_dotenv.cc, keys sorted like its std::map
 export const parseEnv = content => {
-  const values = new Map();
-  content = trim(content.replaceAll('\r', ''));
-  const after = i => i === -1 ? '' : content.slice(i + 1);
-  while (content !== '') {
-    if (content[0] === '\n' || content[0] === '#') {
-      content = after(content.indexOf('\n'));
+  validateString(content, 'content');
+  const store = {};
+  let s = trim(content.replaceAll('\r', ''));
+  const skipPast = i => s = i === -1 ? '' : s.slice(i + 1);
+  while (s.length > 0) {
+    if (s[0] === '\n' || s[0] === '#') {
+      skipPast(s.indexOf('\n'));
       continue;
     }
-
-    const eq = content.search(/[=\n]/);
+    const eq = s.search(/[=\n]/);
     if (eq === -1) break;
-    if (content[eq] === '\n') {
-      content = trim(after(eq));
+    if (s[eq] === '\n') {
+      s = trim(s.slice(eq + 1));
       continue;
     }
-    let key = trim(content.slice(0, eq));
-    content = content.slice(eq + 1);
-    if (content === '' || content[0] === '\n') {
-      values.set(key, '');
+    let key = trim(s.slice(0, eq));
+    s = s.slice(eq + 1);
+    if (s.length === 0 || s[0] === '\n') {
+      store[key] = '';
       continue;
     }
-    content = trim(content);
-    if (key === '') {
-      const newline = content.indexOf('\n');
-      if (newline === -1) break;
-      content = trim(after(newline));
-      continue;
-    }
+    s = trim(s);
+    if (key.length === 0) continue;
     if (key.startsWith('export ')) key = trim(key.slice(7));
-
-    const quote = content[0];
-    const close = quote === '"' || quote === "'" || quote === '`' ? content.indexOf(quote, 1) : -1;
-    if (close !== -1) {
-      // double quotes expand \n
-      const value = content.slice(1, close);
-      values.set(key, quote === '"' ? value.replaceAll('\\n', '\n') : value);
-      content = after(content.indexOf('\n', close + 1));
-    } else {
-      const newline = content.indexOf('\n');
-      let value = newline === -1 ? content : content.slice(0, newline);
-      if (quote !== '"' && quote !== "'" && quote !== '`') {
-        const hash = value.indexOf('#');
-        value = trim(hash === -1 ? value : value.slice(0, hash));
-      }
-      values.set(key, value);
-      content = newline === -1 ? '' : content.slice(newline + 1);
+    if (s.length === 0) {
+      store[key] = '';
+      break;
     }
-    content = trim(content);
+    const q = s[0];
+    if (q === '"' || q === "'" || q === '`') {
+      const close = s.indexOf(q, 1);
+      if (close !== -1) {
+        const value = s.slice(1, close);
+        store[key] = q === '"' ? value.replaceAll('\\n', '\n') : value;
+        skipPast(s.indexOf('\n', close + 1));
+        continue;
+      }
+      const nl = s.indexOf('\n');
+      store[key] = nl === -1 ? s : s.slice(0, nl);
+      if (nl === -1) break;
+      s = s.slice(nl + 1);
+    } else {
+      const nl = s.indexOf('\n');
+      const line = nl === -1 ? s : s.slice(0, nl), hash = line.indexOf('#');
+      store[key] = trim(hash === -1 ? line : line.slice(0, hash));
+      skipPast(nl);
+    }
+    s = trim(s);
   }
-
-  const out = { __proto__: null };
-  for (const key of [ ...values.keys() ].sort()) out[key] = values.get(key);
+  const out = {};
+  for (const key of Object.keys(store).sort()) out[key] = store[key];
   return out;
 };
 
