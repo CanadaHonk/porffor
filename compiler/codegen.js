@@ -5613,12 +5613,12 @@ const bindClassFieldInitializer = (node, owner, currentArrow = null, root = node
 
   if (node.type === 'ArrowFunctionExpression') {
     currentArrow = node;
-  } else if (
-    node.type === 'FunctionDeclaration' ||
-    node.type === 'FunctionExpression' ||
-    node.type === 'ClassDeclaration' ||
-    node.type === 'ClassExpression'
-  ) {
+  } else if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression') {
+    return;
+  } else if (node.type === 'ClassDeclaration' || node.type === 'ClassExpression') {
+    // decorators, heritage, computed keys and static elements run where the class is evaluated
+    for (const x of [ ...node.decorators, node.superClass, ...node.body.body.flatMap(x => [ ...x.decorators ?? [], x.computed ? x.key : null, x.static ? x.value : x.type === 'StaticBlock' ? x.body : null ]) ])
+      bindClassFieldInitializer(x, owner, currentArrow, root);
     return;
   }
 
@@ -5712,7 +5712,7 @@ const declareClass = (scope, decl) => {
   if (decl._inLoop) {
     const captures = constructorDecl._captures = { ...constructorDecl._captures };
     for (const x of [ ...Object.values(decl._privates).flatMap(x => x.fn ? [ x.map, x.fn ] : [ x.map ]), decl._decorations ]) {
-      if (x?._variable) captures[x.name] = { func: x._variable.func, kind: 'let', node: x, perIteration: true };
+      if (x?._variable && x._variable.scope.type !== 'Program') captures[x.name] = { func: x._variable.func, kind: 'let', node: x, perIteration: true };
     }
   }
   if (decl._decorationsCtor) bindClassFieldInitializer(decl._decorationsCtor, constructorDecl);

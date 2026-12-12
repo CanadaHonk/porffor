@@ -962,6 +962,8 @@ const annotate = (node, parent = null, key = null) => {
 
     case 'ClassDeclaration':
     case 'ClassExpression': {
+      // a new class per instance, like in a loop
+      if (node.type === 'ClassExpression' && classFieldInitializerFunc && classFieldInitializerFunc === scopes[scopes.lastFuncs.at(-1)]) node._inLoop = true;
       // the class binding is uninitialized while the heritage evaluates
       const previous = heritage;
       heritage = { cls: node, func: scopes[scopes.lastFuncs.at(-1)] };
