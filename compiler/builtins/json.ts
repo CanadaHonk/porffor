@@ -68,7 +68,26 @@ export const __Porffor_json_toJSON = (value: any, key: any): any => {
   return value;
 };
 
-export const __Porffor_json_serialize = (_buffer: i32, value: any, depth: i32, space: bytestring|undefined, stack: any[]): i32 => {
+export const __Porffor_json_serializeProperty = (_buffer: i32, key: any, value: any, depth: i32, space: bytestring|undefined, stack: any[], keys: any): i32 => {
+  let buffer: i32 = _buffer;
+  const val: any = __Porffor_json_toJSON(value, key);
+  // skip non-serializable value
+  if (!__Porffor_json_canSerialize(val)) return buffer;
+
+  if (space !== undefined) {
+    buffer = __Porffor_bytestring_bufferChar(buffer, 10); // \n
+    for (let i: i32 = 0; i < depth; i++) buffer = __Porffor_bytestring_bufferStr(buffer, space as bytestring);
+  }
+
+  buffer = __Porffor_json_serialize(buffer, key, depth, space, stack, keys);
+  buffer = __Porffor_bytestring_bufferChar(buffer, 58); // :
+  if (space !== undefined) buffer = __Porffor_bytestring_bufferChar(buffer, 32); // space
+
+  buffer = __Porffor_json_serialize(buffer, val, depth, space, stack, keys);
+  return __Porffor_bytestring_bufferChar(buffer, 44); // ,
+};
+
+export const __Porffor_json_serialize = (_buffer: i32, value: any, depth: i32, space: bytestring|undefined, stack: any[], keys: any): i32 => {
   // somewhat modelled after 25.5.2.2 SerializeJSONProperty: https://tc39.es/ecma262/#sec-serializejsonproperty
   let buffer: i32 = _buffer;
 
@@ -213,7 +232,7 @@ export const __Porffor_json_serialize = (_buffer: i32, value: any, depth: i32, s
       }
 
       if (__Porffor_json_canSerialize(x)) {
-        buffer = __Porffor_json_serialize(buffer, x, depth, space, stack);
+        buffer = __Porffor_json_serialize(buffer, x, depth, space, stack, keys);
       } else {
         // non-serializable value, write null
         buffer = __Porffor_bytestring_bufferStr(buffer, 'null');
@@ -246,30 +265,19 @@ export const __Porffor_json_serialize = (_buffer: i32, value: any, depth: i32, s
     const hasSpace: boolean = space !== undefined;
     depth += 1;
 
-    // own keys only, for..in also walks inherited ones
-    const inherited: i32 = __Porffor_object_hasInheritedEnumerable(value);
-    for (const key in value) {
-      // skip symbol keys
-      if (Porffor.type(key) == Porffor.TYPES.symbol) continue;
-      if (inherited && !__Object_hasOwn(value, key)) continue;
+    if (keys !== undefined) {
+      // replacer array order, for..in puts index keys first
+      for (const key of (keys as any[])) if (__Object_hasOwn(value, key)) buffer = __Porffor_json_serializeProperty(buffer, key, value[key], depth, space, stack, keys);
+    } else {
+      // own keys only, for..in also walks inherited ones
+      const inherited: i32 = __Porffor_object_hasInheritedEnumerable(value);
+      for (const key in value) {
+        // skip symbol keys
+        if (Porffor.type(key) == Porffor.TYPES.symbol) continue;
+        if (inherited && !__Object_hasOwn(value, key)) continue;
 
-      const val: any = __Porffor_json_toJSON(value[key], key);
-      if (!__Porffor_json_canSerialize(val)) {
-        // skip non-serializable value
-        continue;
+        buffer = __Porffor_json_serializeProperty(buffer, key, value[key], depth, space, stack, keys);
       }
-
-      if (hasSpace) {
-        buffer = __Porffor_bytestring_bufferChar(buffer, 10); // \n
-        for (let i: i32 = 0; i < depth; i++) buffer = __Porffor_bytestring_bufferStr(buffer, space as bytestring);
-      }
-
-      buffer = __Porffor_json_serialize(buffer, key, depth, space, stack);
-      buffer = __Porffor_bytestring_bufferChar(buffer, 58); // :
-      if (hasSpace) buffer = __Porffor_bytestring_bufferChar(buffer, 32); // space
-
-      buffer = __Porffor_json_serialize(buffer, val, depth, space, stack);
-      buffer = __Porffor_bytestring_bufferChar(buffer, 44); // ,
     }
 
     depth -= 1;
@@ -355,12 +363,13 @@ export const __JSON_isRawJSON = (O: any): boolean => {
 };
 
 export const __JSON_stringify = (value: any, replacer: any, space: any) => {
+  let keys: any = undefined;
   if (Porffor.type(replacer) == Porffor.TYPES.function) {
     const holder: object = {};
     holder[''] = value;
     value = __Porffor_json_prepare(holder, '', value, replacer, undefined, Porffor.array.new(0));
   } else if (Array.isArray(replacer)) {
-    const keys: any[] = Porffor.array.new(0);
+    keys = Porffor.array.new(0);
     for (let i: i32 = 0; i < replacer.length; i++) {
       const x: any = replacer[i];
       let k: any = undefined;
@@ -418,13 +427,13 @@ export const __JSON_stringify = (value: any, replacer: any, space: any) => {
     else if (Porffor.type(value) == Porffor.TYPES.number) cap = 32;
   let buffer: bytestring = Porffor.malloc(6 + cap);
   __Porffor_json_bufLimit = (buffer as i32) + 4 + cap;
-  let out: i32 = __Porffor_json_serialize(buffer, value, 0, space, Porffor.array.new(0));
+  let out: i32 = __Porffor_json_serialize(buffer, value, 0, space, Porffor.array.new(0), keys);
   const needed: i32 = out - (buffer as i32);
   if (needed > cap) {
     cap = needed;
     buffer = Porffor.malloc(6 + cap);
     __Porffor_json_bufLimit = (buffer as i32) + 4 + cap;
-    out = __Porffor_json_serialize(buffer, value, 0, space, Porffor.array.new(0));
+    out = __Porffor_json_serialize(buffer, value, 0, space, Porffor.array.new(0), keys);
   }
 
   const hasWide: boolean = __Porffor_json_wide;

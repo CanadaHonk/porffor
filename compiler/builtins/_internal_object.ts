@@ -206,6 +206,8 @@ export const __Porffor_object_shapeHashSlot = (shape: i32, hash: i32, flags: i32
 
 export const __Porffor_object_shapeDescriptors = (shape: i32): i32 => Porffor.IR.loadI32(shapeTable + shape * 24, 8);
 
+export const __Porffor_object_shapeHasIndexKey = (shape: i32): i32 => Porffor.IR.loadU8(shapeTable + shape * 24, 22);
+
 // child of shape adding key with flags (the prototype for roots 2 and 3), 0 when out of shapes, symbols by pointer
 export const __Porffor_object_shapeTransition = (shape: i32, key: any, hash: i32, flags: i32): i32 => {
   let id: i32 = hash;
@@ -264,6 +266,7 @@ export const __Porffor_object_shapeTransition = (shape: i32, key: any, hash: i32
     Porffor.IR.storeI32(node, 16, Porffor.IR.ptr(key));
     Porffor.IR.storeU8(node, 21, Porffor.type(key));
     Porffor.IR.storeU16(node, 6, count + 1);
+    Porffor.IR.storeU8(node, 22, Porffor.fastOr(Porffor.IR.loadU8(parent, 22) != 0, __Porffor_array_propertyKeyIndex(key) != -1));
 
     // append to the parent's descriptors while they end at it, else copy its prefix
     let desc: i32 = Porffor.IR.loadI32(parent, 8);

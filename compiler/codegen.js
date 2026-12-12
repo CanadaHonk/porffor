@@ -4503,8 +4503,10 @@ const generateForIn = (scope, decl) => {
       // dictionaries and objects with inherited enumerable keys take the slow path, else the shape's keys
       const objPtr = reuse(scope, JvPtr(Local(objName, T.jsval)));
       const shape = reuse(scope, Load('u16', objPtr, 6));
-      emitIf(scope, Bin('||', T.i32, Bin('==', T.u32, shape, Const(T.u32, 0)),
-        truthy(scope, builtinCall(scope, '__Porffor_object_hasInheritedEnumerable', [ Local(objName, T.jsval) ], T.i32))), () => genStmt(scope, forInKeys()), () => {
+      // as do objects with array index keys
+      emitIf(scope, Bin('||', T.i32, Bin('||', T.i32, Bin('==', T.u32, shape, Const(T.u32, 0)),
+        truthy(scope, builtinCall(scope, '__Porffor_object_hasInheritedEnumerable', [ Local(objName, T.jsval) ], T.i32))),
+        builtinCall(scope, '__Porffor_object_shapeHasIndexKey', [ shape ], T.i32)), () => genStmt(scope, forInKeys()), () => {
         pendingLabels = labels;
         const counter = tmp(scope, T.i32);
         const pointer = tmp(scope, T.u32);
