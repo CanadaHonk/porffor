@@ -3937,12 +3937,22 @@ const generateUnary = (scope, decl) => {
       return valUndefined();
 
     case 'delete': {
+      // a short-circuited delete o?.a is true
+      if (decl.argument.type === 'ChainExpression' && decl.argument.expression.type === 'MemberExpression') {
+        const res = generateChain(scope, { ...decl.argument, expression: { ...decl, argument: decl.argument.expression } });
+        emitIf(scope, Bin('==', T.i32, JvType(res), Const(T.i32, TYPES.undefined)), () => assign(scope, res, valBool(true)));
+        return res;
+      }
       if (decl.argument.type === 'MemberExpression') {
         const object = decl.argument.object;
         if (object.type === 'Super') return internalThrow(scope, 'ReferenceError', 'Cannot delete super property');
 
         const property = getProperty(decl.argument);
         const obj = reuse(scope, generate(scope, object));
+        if (decl.argument.optional) emitIf(scope, nullish(scope, obj, knownType(scope, getNodeType(scope, object))), () => {
+          assign(scope, scope.chainRes, valUndefined());
+          stmt(scope, Break(scope.chainLabel));
+        });
         const key = decl.argument.computed ? builtinCall(scope, '__ecma262_ToPropertyKey', [ generate(scope, property) ]) : generate(scope, property);
         return builtinCall(scope, scope.strict ? '__Porffor_object_deleteStrict' : '__Porffor_object_delete', [ obj, key ]);
       }
