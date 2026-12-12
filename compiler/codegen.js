@@ -6262,9 +6262,17 @@ const assignedBuiltinMembers = program => {
   };
   const add = target => {
     if (target?.type !== 'MemberExpression') return;
-    const p = path(target);
-    // builtins never read Math methods back, so writes to them can stay static globals (constants are read-only)
-    if (p != null && p.includes('_') && !/^Math_[a-z]/.test(p)) out.add('__' + p);
+    let p = path(target);
+    if (p?.startsWith('globalThis_')) p = p.slice(11);
+    if (p != null && p.includes('_')) out.add('__' + p);
+  };
+  // polyfill guards (Math.x = Math.x || ..., Math.x ||= ...) keep the builtin
+  const sameMember = (a, b) => a?.type === 'MemberExpression' && b?.type === 'MemberExpression' && path(a) != null && path(a) === path(b);
+  const keepsBuiltin = node => {
+    const p = path(node.left);
+    if (p == null || !hasFuncWithName('__' + p)) return false;
+    if (node.operator === '||=' || node.operator === '??=') return true;
+    return node.operator === '=' && node.right.type === 'LogicalExpression' && (node.right.operator === '||' || node.right.operator === '??') && sameMember(node.left, node.right.left);
   };
   const walk = node => {
     if (!node || typeof node !== 'object') return;
@@ -6272,7 +6280,7 @@ const assignedBuiltinMembers = program => {
       for (const x of node) walk(x);
       return;
     }
-    if (node.type === 'AssignmentExpression') add(node.left);
+    if (node.type === 'AssignmentExpression' && !keepsBuiltin(node)) add(node.left);
       else if (node.type === 'UpdateExpression') add(node.argument);
       else if (node.type === 'UnaryExpression' && node.operator === 'delete') add(node.argument);
     for (const k in node) if (k[0] !== '_' && k !== 'loc' && k !== 'range') walk(node[k]);
