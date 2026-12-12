@@ -3026,6 +3026,20 @@ const generatePatternDstr = (scope, tmpPrefix, pattern, init, defaultValue, emit
       return { type: 'ConditionalExpression', test, consequent: iterated, alternate: indexed };
     };
 
+    // defaults and non-name targets can grow the array, stay done once past its end
+    const doneName = pattern.elements.some(e => e && e.type !== 'Identifier' && !(e.type === 'RestElement' && e.argument.type === 'Identifier')) ? '#dstr_done' + uniqId(scope) : null;
+    if (doneName) generateVarDstr(scope, 'let', doneName, { type: 'Literal', value: false }, undefined, false);
+    const indexedAt = i => {
+      const element = memberNode(identNode(tmpName), { type: 'Literal', value: i }, true);
+      if (!doneName) return element;
+      return {
+        type: 'ConditionalExpression',
+        test: { type: 'LogicalExpression', operator: '||', left: identNode(doneName), right: { type: 'BinaryExpression', operator: '>=', left: { type: 'Literal', value: i }, right: memberNode(identNode(tmpName), identNode('length')) } },
+        consequent: { type: 'SequenceExpression', expressions: [ { type: 'AssignmentExpression', operator: '=', left: identNode(doneName), right: { type: 'Literal', value: true } }, identNode('undefined') ] },
+        alternate: element
+      };
+    };
+
     let i = 0;
     const elements = pattern.elements.slice();
     for (const e of elements) {
@@ -3039,7 +3053,7 @@ const generatePatternDstr = (scope, tmpPrefix, pattern, init, defaultValue, emit
         if (e.argument.type === 'ArrayPattern' && !rec) {
           elements.push(...e.argument.elements);
         } else {
-          emit(e.argument, read({
+          const slice = {
             type: 'CallExpression',
             callee: { type: 'Identifier', name: '__Array_prototype_slice' },
             arguments: [
@@ -3047,14 +3061,16 @@ const generatePatternDstr = (scope, tmpPrefix, pattern, init, defaultValue, emit
             ],
             _thisArg: identNode(tmpName),
             _protoInternalCall: true
-          }, iterCall('__Porffor_iterator_rest')));
+          };
+          emit(e.argument, read(doneName ? { type: 'ConditionalExpression', test: identNode(doneName), consequent: { type: 'ArrayExpression', elements: [] }, alternate: slice } : slice,
+            iterCall('__Porffor_iterator_rest')));
         }
 
         continue;
       }
 
       emit(e.type === 'AssignmentPattern' ? e.left : e,
-        read(memberNode(identNode(tmpName), { type: 'Literal', value: i }, true), iterCall('__Porffor_iterator_step')),
+        read(indexedAt(i), iterCall('__Porffor_iterator_step')),
         e.type === 'AssignmentPattern' ? e.right : undefined);
 
       i++;
