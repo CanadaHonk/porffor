@@ -4009,6 +4009,9 @@ static void porf_gc_cons_scan_range(const u64* lo, const u64* hi) {
     if (v == 0) continue;
     porf_gc_cons_candidate((u32)v);
     porf_gc_cons_candidate((u32)(v >> 32));
+    // absolute pointers, for MEM off a 4GB boundary
+    const u64 rel = v - (u64)(uintptr_t)MEM;
+    if (rel < (1ull << 32)) porf_gc_cons_candidate((u32)rel);
     f64 d;
     memcpy(&d, w, 8);
     porf_gc_cons_f64(d);
