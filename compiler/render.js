@@ -4797,9 +4797,15 @@ ${st}void porf_idle_sleep(f64 ms) {
 // cached underlying object (props beyond the elements), see __Porffor_object_underlyingPtr
 #define PORF_ARR_UNDERLYING(a) (*(u32*)(MEM + (a) + 12))
 
+PORF_NORETURN ${st}void porf_arr_oom(u64 slots) {
+  fprintf(stderr, "porffor: out of memory (array of %llu elements)\\n", (unsigned long long)slots);
+  abort();
+}
+
 ${st}u32 porf_arr_new(i32 len, i32 cap) {
   if (cap < len) cap = len;
   if (cap < 4) cap = 4;
+  if ((u64)cap > (PORF_HEAP_LIMIT >> 3)) porf_arr_oom((u64)cap);
   const u32 a = porf_alloc(16 + ((u32)cap << 3), ${TYPES.array});
   PORF_ARR_LEN(a) = len; PORF_ARR_ENT(a) = a + 16; PORF_ARR_CAP(a) = cap; PORF_ARR_UNDERLYING(a) = 0;
   memset(MEM + PORF_ARR_ENT(a), 0, (size_t)cap << 3);
@@ -4820,11 +4826,15 @@ ${sti}jsval porf_arr_get(u32 a, u32 i) {
 }
 
 
-${st}u32 porf_arr_grow(u32 a, i32 need) {
-  i32 cap = PORF_ARR_CAP(a);
+${st}u32 porf_arr_grow(u32 a, u32 need) {
+  u64 cap = (u32)PORF_ARR_CAP(a);
   if (need <= cap) return PORF_ARR_ENT(a);
-  const i32 copy = PORF_ARR_LEN(a) < cap ? PORF_ARR_LEN(a) : cap;
+  const u32 copy = (u32)PORF_ARR_LEN(a) < cap ? (u32)PORF_ARR_LEN(a) : (u32)cap;
   while (cap < need) cap += cap >> 1 > 4 ? cap >> 1 : 4;
+  if (cap > (PORF_HEAP_LIMIT >> 3)) {
+    if ((u64)need > (PORF_HEAP_LIMIT >> 3)) porf_arr_oom(need);
+    cap = need;
+  }
   const u32 ent = porf_alloc((u32)cap << 3, 0);
   memcpy(MEM + ent, MEM + PORF_ARR_ENT(a), (size_t)copy << 3);
   memset(MEM + ent + ((u64)copy << 3), 0, ((size_t)cap - (size_t)copy) << 3);
@@ -4836,7 +4846,7 @@ ${st}u32 porf_arr_grow(u32 a, i32 need) {
 
 ${sti}void porf_arr_set(u32 a, u32 i, jsval v) {
   const i32 len = PORF_ARR_LEN(a);
-  if (i >= (u32)PORF_ARR_CAP(a)) porf_arr_grow(a, (i32)i + 1);
+  if (i >= (u32)PORF_ARR_CAP(a)) porf_arr_grow(a, i + 1u);
   if (i >= (u32)len) PORF_ARR_LEN(a) = (i32)i + 1;
   const u32 ent = PORF_ARR_ENT(a);
   *(jsbits*)(MEM + ent + ((u64)i << 3)) = porf_arr_pack(v);

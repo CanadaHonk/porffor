@@ -658,7 +658,7 @@ export const __Array_prototype_push = function (this: any, ...items: any[]) {
     const arr: any[] = this;
     const arrLen: i32 = arr.length;
     const u: any = __Porffor_object_underlyingIfAny(arr);
-    if (Porffor.fastAnd(arrLen + itemsLen <= 2147483647, __Porffor_object_indexKeysUsed() == 0, Porffor.fastOr(u == null, !Porffor.object.isInextensible(u)))) {
+    if (Porffor.fastAnd(arrLen >= 0, arrLen + itemsLen <= 2147483647, __Porffor_object_indexKeysUsed() == 0, Porffor.fastOr(u == null, !Porffor.object.isInextensible(u)))) {
       if (u != null) __Porffor_array_setLengthOf(arr, arrLen); // throws for non-writable length
 
       for (let i: i32 = 0; i < itemsLen; i++) {
@@ -900,7 +900,7 @@ export const __Array_prototype_unshift = function (this: any, ...items: any[]) {
   if (Porffor.type(this) == Porffor.TYPES.array) {
     const arr: any[] = this;
     const arrLen: i32 = arr.length;
-    if (arrLen + argCount <= 2147483647) if (__Porffor_array_fastMove(arr, 0, arrLen)) {
+    if (Porffor.fastAnd(arrLen >= 0, arrLen + argCount <= 2147483647)) if (__Porffor_array_fastMove(arr, 0, arrLen)) {
       const newLen: i32 = arrLen + argCount;
       if (argCount > 0) {
         const entries: i32 = __Porffor_array_ensure(arr, newLen);
@@ -925,6 +925,7 @@ export const __Array_prototype_unshift = function (this: any, ...items: any[]) {
   if (argCount > 0) {
     // a. If len + argCount > 2**53 - 1, throw a TypeError exception.
     if (len + argCount > 9007199254740991) throw new TypeError('Array length exceeds max safe integer');
+    if (Porffor.fastAnd(Porffor.type(O) == Porffor.TYPES.array, len + argCount > 4294967295)) throw new RangeError('Invalid array length');
 
     // b. Let k be len.
     // c. Repeat, while k > 0,
@@ -1484,6 +1485,17 @@ export const __Array_prototype_concat = function (this: any, ...items: any[]) {
   // 3. Let n be 0.
   let n: number = 0;
 
+  // throw for too long results before copying, like node
+  if (fresh) {
+    let total: number = 0;
+    for (let i: i32 = -1; i < items.length; i++) {
+      const E: any = i == -1 ? O : items[i];
+      if (Porffor.type(E) != Porffor.TYPES.array) break;
+      total += __Porffor_array_lengthOf(E);
+      if (total > 4294967295) throw new RangeError('Invalid array length');
+    }
+  }
+
   // 4. Prepend O to items.
   // 5. For each element E of items, do
   const itemsLen: i32 = items.length;
@@ -1498,17 +1510,23 @@ export const __Array_prototype_concat = function (this: any, ...items: any[]) {
 
       // ii. If n + len > 2**53 - 1, throw a TypeError exception.
       if (n + len > 9007199254740991) throw new TypeError('Array length exceeds max safe integer');
+      if (Porffor.fastAnd(fresh, Porffor.type(E) == Porffor.TYPES.array, n + len > 4294967295)) throw new RangeError('Invalid array length');
 
       // iii. Let k be 0.
       // iv. Repeat, while k < len,
-      if (Porffor.fastAnd(fresh, Porffor.type(E) == Porffor.TYPES.array)) {
+      if (Porffor.fastAnd(fresh, Porffor.type(E) == Porffor.TYPES.array, Porffor.fastOr(len <= 2147483647, __Porffor_object_indexKeysUsed() == 0))) {
         const src: any[] = E;
         const out: any[] = A;
-        for (let j: i32 = 0; j < len; j++) {
+        // past its storage an array is only holes, unless index keys are used
+        let stop: i32 = 0;
+        if (len <= 2147483647) stop = len;
+          else Porffor.c`stop = PORF_ARR_CAP((u32)src.val);`;
+        for (let j: i32 = 0; j < stop; j++) {
           if (__Porffor_array_has(src, j)) out[n] = src[j];
             else if (__Porffor_array_hasProperty(src, j)) out[n] = __Porffor_object_get(src, j);
           n++;
         }
+        n += len - stop;
         continue;
       }
 
