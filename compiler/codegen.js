@@ -3495,6 +3495,23 @@ const generateAssign = (scope, decl, valueUnused = false) => {
   }
   if (decl.left._tdzCheck) tdzCheck(scope, decl.left.name);
 
+  // const assignment throws after the right side runs
+  if (decl.left.type === 'Identifier' && decl.left._resolvedVariable?.kind === 'const') {
+    const op = assignmentOp(decl.operator), check = logicalChecks[op];
+    const fail = () => internalThrow(scope, 'TypeError', `Cannot assign to constant variable ${unhackName(decl.left.name)}`);
+    if (check) {
+      const cur = reuse(scope, coerceValue(generate(scope, decl.left), T.jsval));
+      emitIf(scope, check(scope, cur, getNodeType(scope, decl.left)), () => {
+        exprStmt(scope, generate(scope, decl.right));
+        fail();
+      });
+      return cur;
+    }
+    exprStmt(scope, op === '=' ? generate(scope, decl.right)
+      : performOp(scope, op, readBeforeRight(scope, generate(scope, decl.left), decl.right), generate(scope, decl.right), getNodeType(scope, decl.left), getNodeType(scope, decl.right)));
+    return fail();
+  }
+
   if (decl.left.type === 'Identifier' && decl.left._selfBinding) {
     if (scope.strict || decl.left._classBinding) return internalThrow(scope, 'TypeError', `Cannot assign to constant variable ${decl.left.name}`);
 
@@ -3962,6 +3979,10 @@ const generateUnary = (scope, decl) => {
 };
 
 const generateUpdate = (scope, decl, valueUnused = false) => {
+  if (decl.argument.type === 'Identifier' && decl.argument._resolvedVariable?.kind === 'const') {
+    exprStmt(scope, generate(scope, decl.argument));
+    return internalThrow(scope, 'TypeError', `Cannot assign to constant variable ${unhackName(decl.argument.name)}`);
+  }
   if (decl.argument.type === 'Identifier' && (decl.argument._closureFunc || scope.closureOwnLocals?.[decl.argument.name])) {
     return generateUpdate(scope, {
       ...decl,
