@@ -2086,7 +2086,8 @@ ${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr) 
     linkProtos.join('');
   const unitName = u => {
     const name = units?.find(x => x.id === u)?.name;
-    return name ? name.replace(/^[/]/, '').replace(/[^\w.-]/g, '_') + '.' + u + '.c' : `porf_${sanitize(u)}.c`;
+    // file names max out at 255 bytes, the id keeps it unique
+    return name ? name.replace(/^[/]/, '').replace(/[^\w.-]/g, '_').slice(-200) + '.' + u + '.c' : `porf_${sanitize(u)}.c`;
   };
   const files = [
     { name: 'porf.h', c: header },
