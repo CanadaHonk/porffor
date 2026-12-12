@@ -476,6 +476,12 @@ export const __Porffor_strappend = (a: any, b: any): any => {
   return out;
 };
 
+// string a + number b in place, else a normal +
+export const __Porffor_numappend = (a: any, b: any): any => {
+  if (Porffor.fastAnd((Porffor.type(a) | 0b10000000) == Porffor.TYPES.bytestring, Porffor.type(b) == Porffor.TYPES.number)) return __Porffor_strappend(a, __ecma262_ToString(b));
+  return __Porffor_add(a, b);
+};
+
 export const __Porffor_strseal = (a: any): any => {
   Porffor.c`porf_str_seal(a);`;
   return a;

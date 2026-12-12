@@ -1038,10 +1038,17 @@ const generateReturn = (scope, decl) => {
 // a + b: both known primitive strings -> direct strcat, else the coercing concatStrings builtin
 const knownStr = ty => ty === TYPES.string || ty === TYPES.bytestring;
 // x += y on an append target (see porf_str_append): strings may extend x in place, else a normal +
+// numbers append their ToString, out of line so number adds stay inline
 const appendOp = (scope, left, right, leftType, rightType) => {
-  if (left[N_TYPE] !== T.jsval || right[N_TYPE] !== T.jsval || leftType === TYPES.number || rightType === TYPES.number) return performOp(scope, '+', left, right, leftType, rightType);
-  const l = reuse(scope, left), r = reuse(scope, right);
+  const numRight = rightType === TYPES.number || (right[N_TYPE] !== T.jsval && isRawNum(right));
+  if (left[N_TYPE] !== T.jsval || leftType === TYPES.number || (right[N_TYPE] !== T.jsval && !numRight)) return performOp(scope, '+', left, right, leftType, rightType);
+  const l = reuse(scope, left), r = reuse(scope, coerceValue(right, T.jsval));
   if (knownStr(leftType) && knownStr(rightType)) return Call('porf_str_append', [ l, r ]);
+  if (knownStr(leftType) && numRight) return Call('porf_str_append', [ l, builtinCall(scope, '__ecma262_ToString', [ r ]) ]);
+  if (leftType != null && !knownStr(leftType)) return performOp(scope, '+', l, r, leftType, rightType);
+  const add = () => Select(Bin('&&', T.i32, JvIsNum(l), JvIsNum(r)), Box(Bin('+', T.f64, JvNum(l), JvNum(r)), Const(T.i32, TYPES.number)), builtinCall(scope, '__Porffor_numappend', [ l, r ]));
+  if (numRight) return add();
+  if (rightType != null && !knownStr(rightType)) return performOp(scope, '+', l, r, leftType, rightType);
 
   const isStrVal = x => Bin('==', T.i32, Bin('|', T.i32, JvType(x), Const(T.i32, 0b10000000)), Const(T.i32, TYPES.bytestring));
   const bothStr = tmp(scope, T.i32, Const(T.i32, 0));
@@ -1049,7 +1056,7 @@ const appendOp = (scope, left, right, leftType, rightType) => {
   const out = tmp(scope, T.jsval);
   emitIf(scope, bothStr,
     () => assign(scope, out, Call('porf_str_append', [ l, r ])),
-    () => assign(scope, out, coerceValue(performOp(scope, '+', l, r, leftType, rightType), T.jsval)));
+    () => assign(scope, out, add()));
   return out;
 };
 // obj[key] += y: strings may become or extend ropes (see porf_rope_add)
