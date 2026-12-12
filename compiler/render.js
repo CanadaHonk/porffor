@@ -489,13 +489,61 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     return node.some(hasNakedBreak);
   };
 
-  const hasRawC = node => {
+  const hasKind = (node, kind) => {
     if (!Array.isArray(node)) return false;
     if (isNode(node)) {
-      if (node[N_KIND] === K.RawC) return true;
-      return hasRawC(node[N_A]) || hasRawC(node[N_B]) || hasRawC(node[N_C]);
+      if (node[N_KIND] === kind) return true;
+      return hasKind(node[N_A], kind) || hasKind(node[N_B], kind) || hasKind(node[N_C], kind);
     }
-    return node.some(hasRawC);
+    return node.some(x => hasKind(x, kind));
+  };
+  const hasRawC = node => hasKind(node, K.RawC), hasTry = node => hasKind(node, K.Try);
+
+  // locals written in a try and read past its longjmp (C11 7.13.2.1p3)
+  const tryVolatiles = body => {
+    const refs = new Map(), out = new Set();
+    // reads before the write they feed
+    const each = (node, fn) => {
+      if (!Array.isArray(node)) return;
+      if (!isNode(node)) {
+        for (const x of node) each(x, fn);
+        return;
+      }
+      if (node[N_KIND] === K.Local) return fn(node[N_A], false);
+      if (node[N_KIND] === K.Assign) {
+        each(node[N_B], fn);
+        if (node[N_A][N_KIND] === K.Local) return fn(node[N_A][N_A], true);
+        return;
+      }
+      each(node[N_A], fn);
+      each(node[N_B], fn);
+      each(node[N_C], fn);
+    };
+    each(body, name => refs.set(name, (refs.get(name) ?? 0) + 1));
+
+    const findTries = (node, inLoop) => {
+      if (!Array.isArray(node)) return;
+      if (!isNode(node)) {
+        for (const x of node) findTries(x, inLoop);
+        return;
+      }
+      if (node[N_KIND] === K.Try) {
+        const inner = new Map(), written = new Set(), liveIn = new Set();
+        each(node[N_A], (name, write) => {
+          if (!inner.has(name) && !write) liveIn.add(name);
+          inner.set(name, (inner.get(name) ?? 0) + 1);
+          if (write) written.add(name);
+        });
+        // expression temps (#61) never outlive a throw
+        for (const name of written) if (!/^#\d+$/.test(name) && (refs.get(name) > inner.get(name) || (inLoop && liveIn.has(name)))) out.add(name);
+      }
+      const loop = inLoop || node[N_KIND] === K.Loop;
+      findTries(node[N_A], loop);
+      findTries(node[N_B], loop);
+      findTries(node[N_C], loop);
+    };
+    findTries(body, false);
+    return out;
   };
 
   // a leading simple test that returns is inlined before direct calls
@@ -1413,7 +1461,8 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     activeTryDepth = 0;
     loopStack.length = 0;
     usedLabels = new Set();
-    for (const [n, t] of locals) emit(`  ${CT[t]} ${n}${t === T.jsval ? ' = JV_UNDEFINED' : ' = 0'};\n`);
+    const volatiles = hasTry(f.body) ? new Set([ ...tryVolatiles(f.body) ].map(sanitize)) : null;
+    for (const [n, t] of locals) emit(`  ${volatiles?.has(n) ? 'volatile ' : ''}${CT[t]} ${n}${t === T.jsval ? ' = JV_UNDEFINED' : ' = 0'};\n`);
 
     const { pre, args } = invokeArgs(f, { env: 'porf_fr->env', thisv: 'porf_fr->thisv', newtv: 'porf_fr->newtv', callee: 'porf_fr->callee', argc: 'porf_fr->argc', argv: 'porf_coro_argv(porf_fr)',
       arg: j => `porf_unpack(porf_fr->argc > ${j} ? porf_coro_argv(porf_fr)[${j}] : JV_UNDEFINED_BITS)` });
@@ -1447,7 +1496,9 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     cur = partsOf(unitOf(f));
     if (needsCoro(f)) return renderCoroFunc(f);
     const ret = CT[f.retType];
-    const params = f.params.map(p => `${CT[p.type]} ${sanitize(p.name)}`).join(', ');
+    const volatiles = hasTry(f.body) ? tryVolatiles(f.body) : null;
+    const qual = name => volatiles?.has(name) ? 'volatile ' : '';
+    const params = f.params.map(p => `${qual(p.name)}${CT[p.type]} ${sanitize(p.name)}`).join(', ');
     emit(`${f.ast?._module ? 'PORF_ONCE ' : NEVER_INLINE.has(f.name) ? 'PORF_NOINLINE ' : ALWAYS_INLINE.has(f.name) ? '__attribute__((always_inline)) ' : ''}PORF_CC ${ret} ${fnSym(f)}(${params || 'void'}) {\n`);
     depth = 1;
     activeTryDepth = 0;
@@ -1457,7 +1508,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     for (const name in f.locals) {
       if (paramNames.has(name)) continue;
       const t = f.locals[name].type;
-      emit(`  ${CT[t]} ${sanitize(name)}${t === T.jsval ? ' = JV_UNDEFINED' : ' = 0'};\n`);
+      emit(`  ${qual(name)}${CT[t]} ${sanitize(name)}${t === T.jsval ? ' = JV_UNDEFINED' : ' = 0'};\n`);
     }
     renderStmts(f.body);
     emit(`}\n\n`);
