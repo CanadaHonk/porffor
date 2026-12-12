@@ -517,11 +517,11 @@ const pure = (node, src) => {
 // the binding a droppable top-level declaration defines
 const declName = (x, src) => x.type === 'FunctionDeclaration' || (x.type === 'ClassDeclaration' && pureClass(x, src)) ? x.id.name :
   x.type === 'VariableDeclaration' && x.declarations.length === 1 && x.declarations[0].id.type === 'Identifier' && (!x.declarations[0].init || pure(x.declarations[0].init, src)) ? x.declarations[0].id.name : null;
-const countRefs = (node, refs) => {
+const countRefs = (node, refs, by = 1) => {
   if (!node || typeof node !== 'object') return;
-  if (Array.isArray(node)) { for (const x of node) countRefs(x, refs); return; }
-  if (node.type === 'Identifier') { if (node.name.includes('#m')) refs[node.name] = (refs[node.name] ?? 0) + 1; return; }
-  for (const key in node) if (key !== 'start' && key !== 'end') countRefs(node[key], refs);
+  if (Array.isArray(node)) { for (const x of node) countRefs(x, refs, by); return; }
+  if (node.type === 'Identifier') { if (node.name.includes('#m')) refs[node.name] = (refs[node.name] ?? 0) + by; return; }
+  for (const key in node) if (key !== 'start' && key !== 'end') countRefs(node[key], refs, by);
 };
 
 // names builtins read off objects themselves
@@ -1542,17 +1542,20 @@ export default (entrySource, entryFile, opts = {}) => {
   const literalsOf = mod => mod.literals ??= [ ...new Set(Array.from(mod.src.matchAll(/(['"`])([^'"`\n\\]{1,200})\1/g), m => m[2])) ];
   const plainPath = x => /^[\w@+-][\w@.+/-]*$/.test(x) && !x.split('/').some(s => s === '..' || s === '.');
   const badCandidates = new Set();
-  // a directory's entries, read once, rule out most candidates without a stat each
+  // a directory's entries (and stems), read once, rule out most candidates without a stat each
   const dirEntries = new Map();
   const mayExist = p => {
-    const dir = dirname(p), base = p.slice(p.lastIndexOf('/') + 1), stem = base.replace(/\.[cm]?js$/, '');
+    const dir = dirname(p), base = p.slice(p.lastIndexOf('/') + 1);
     if (!base) return true;
-    let entries = dirEntries.get(dir);
-    if (!entries) {
+    let names = dirEntries.get(dir);
+    if (!names) {
+      let entries;
       try { entries = fs.readdirSync(dir); } catch { entries = []; }
-      dirEntries.set(dir, entries);
+      names = new Set(entries);
+      for (const e of entries) for (let i = e.indexOf('.'); i !== -1; i = e.indexOf('.', i + 1)) names.add(e.slice(0, i));
+      dirEntries.set(dir, names);
     }
-    return entries.some(e => e === base || e.startsWith(base + '.') || e.startsWith(stem + '.'));
+    return names.has(base) || names.has(base.replace(/\.[cm]?js$/, ''));
   };
   const requireCandidates = mod => {
     // the module and what it depends on, in its package when it is a dependency
@@ -1562,10 +1565,16 @@ export default (entrySource, entryFile, opts = {}) => {
       if (inPackage ? nearestPackage(dirname(d.file)) === inPackage : !d.file.includes('/node_modules/')) scope.push(d);
     }
     const dirs = new Set(scope.flatMap(m => [ dirname(m.file), dirname(dirname(m.file)) ]));
-    const names = scope.flatMap(literalsOf).filter(plainPath);
+    const names = [ ...new Set(scope.flatMap(literalsOf).filter(plainPath)) ];
+    // joinPath is slow, most names just concatenate
+    const simple = names.map(x => !x.includes('//') && !x.endsWith('/'));
     for (const dir of dirs) {
       if (dirs.size > 256) break;
-      for (const x of names) if (mayExist(joinPath(dir, x)) && isDir(joinPath(dir, x))) dirs.add(joinPath(dir, x));
+      const nd = joinPath(dir, ''), pre = nd === '/' ? '/' : nd + '/';
+      for (let i = 0; i < names.length; i++) {
+        const p = simple[i] ? pre + names[i] : joinPath(dir, names[i]);
+        if (mayExist(p) && isDir(p)) dirs.add(p);
+      }
     }
 
     for (const x of literalsOf(mod)) {
@@ -1974,8 +1983,18 @@ export default (entrySource, entryFile, opts = {}) => {
   const cjsIds = new Set(order.filter(mod => !mod.esm).map(mod => mod.id));
   const moduleOf = name => name.startsWith('module#m') && cjsIds.has(name.slice(8)) ? name.slice(8) : null;
   const baseRef = node => node._required ? baseRef(node.expressions.at(-1)) : node.type === 'MemberExpression' && !node.computed && node.property.name === 'exports' && node.object.type === 'Identifier' ? moduleOf(node.object.name) : null;
+  // names the last shake keyed on
+  let shakeAlias = null;
+  const touchesShake = node => {
+    if (!node || typeof node !== 'object') return false;
+    if (Array.isArray(node)) { for (const x of node) if (touchesShake(x)) return true; return false; }
+    if (node.type === 'Identifier') return node.name in shakeAlias || moduleOf(node.name) != null;
+    for (const key in node) if (key !== 'start' && key !== 'end' && touchesShake(node[key])) return true;
+    return false;
+  };
   const shakeExports = () => {
     const alias = Object.create(null), forward = Object.create(null), rebound = [];
+    shakeAlias = alias;
     const collect = node => {
       if (!node || typeof node !== 'object') return;
       if (Array.isArray(node)) { for (const x of node) collect(x); return; }
@@ -2049,17 +2068,25 @@ export default (entrySource, entryFile, opts = {}) => {
   const cryptoMod = modules.get(RUNTIME_ROOT + '/node/crypto.js');
   const randomBytes = cryptoMod && globalName(cryptoMod, 'randomBytes');
   const globalsUnit = order.find(mod => mod.file === RUNTIME_ROOT + '/node/internal/globals.js')?.id;
-  for (let dropped = true; dropped;) {
-    dropped = shakeExports();
-    const refs = Object.create(null);
-    countRefs(body, refs);
-    for (let i = body.length - 1; i >= 0; i--) {
-      const x = body[i], name = declName(x, srcs[x._unit] ?? '');
-      const self = x.declarations?.[0].init?.id?.name === name ? 2 : 1;
-      if (!name?.includes('#m') || refs[name] > self) continue;
-      body.splice(i, 1);
-      dropped = true;
+  let refs = null, shakeStale = true;
+  for (;;) {
+    const shook = shakeStale && shakeExports();
+    shakeStale = false;
+    if (shook || !refs) countRefs(body, refs = Object.create(null));
+    let declsDropped = false;
+    for (let again = true; again;) {
+      again = false;
+      for (let i = body.length - 1; i >= 0; i--) {
+        const x = body[i], name = declName(x, srcs[x._unit] ?? '');
+        const self = x.declarations?.[0].init?.id?.name === name ? 2 : 1;
+        if (!name?.includes('#m') || refs[name] > self) continue;
+        body.splice(i, 1);
+        countRefs(x, refs, -1);
+        if (!shakeStale && touchesShake(x)) shakeStale = true;
+        again = declsDropped = true;
+      }
     }
+    if (!shook && !declsDropped) break;
   }
 
   // runtime and side effect free package code kept by reachability: decls wait for a reference, modules for a read of their names, members for their key

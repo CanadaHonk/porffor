@@ -93,6 +93,8 @@ const initBuilder = scope => {
   scope.blockStack = [ scope.body ];
   scope.locals ??= Object.create(null);
   scope.tmpPool = Object.create(null);
+  // times each name is pooled, so most unpool calls skip scanning
+  scope.tmpPooled = new Map();
   scope.tmpBusy = [];
   scope.tmpCount = Object.create(null);
   scope.labelId ??= 0;
@@ -131,6 +133,7 @@ const collect = (scope, fn) => {
 const tmp = (scope, type = T.jsval, init = null) => {
   const pool = scope.tmpPool[type] ??= [];
   let name = pool.pop();
+  if (name !== undefined) scope.tmpPooled.set(name, scope.tmpPooled.get(name) - 1);
   if (name === undefined) {
     name = `#${type}${scope.tmpCount[type] = (scope.tmpCount[type] ?? 0) + 1}`;
     scope.locals[name] = { type, temp: true };
@@ -141,6 +144,33 @@ const tmp = (scope, type = T.jsval, init = null) => {
   return node;
 };
 
+// take temps out of their pools, one pass per pool
+const unpool = (scope, temps) => {
+  const pooled = scope.tmpPooled;
+  if (!temps.some(x => pooled.get(x.name))) return;
+  const byType = new Map();
+  for (const { name, type } of temps) {
+    let counts = byType.get(type);
+    if (!counts) byType.set(type, counts = new Map());
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  for (const [ type, counts ] of byType) {
+    const pool = scope.tmpPool[type];
+    if (!pool) continue;
+    let w = 0;
+    for (let r = 0; r < pool.length; r++) {
+      const name = pool[r], c = counts.get(name);
+      if (c) {
+        counts.set(name, c - 1);
+        pooled.set(name, pooled.get(name) - 1);
+        continue;
+      }
+      pool[w++] = name;
+    }
+    pool.length = w;
+  }
+};
+
 // release() returns temps taken since mark, only release where provably dead (reuse-while-live miscompiles)
 const mark = scope => scope.tmpBusy.length;
 const release = (scope, m) => {
@@ -148,6 +178,7 @@ const release = (scope, m) => {
   while (busy.length > m) {
     const { name, type } = busy.pop();
     scope.tmpPool[type].push(name);
+    scope.tmpPooled.set(name, (scope.tmpPooled.get(name) ?? 0) + 1);
   }
 };
 
@@ -1577,7 +1608,7 @@ const irBuiltin = (name, def) => {
     locals: Object.create(null)
   };
 
-  funcs.push(func);
+  addFunc(func);
   funcsByIndex[func.index] = func;
   setFuncIndex(name, func.index);
   return materializeIRBuiltin(func, name, def);
@@ -2728,9 +2759,14 @@ const typeSwitch = (scope, subject, staticType, bc, fallthrough = false) => {
   let def;
   const collectAssign = (target, value) => {
     target.push(...collect(scope, () => {
-      const pool = scope.tmpPool[res[N_TYPE]];
-      const i = pool ? pool.indexOf(res[N_A]) : -1;
-      if (i !== -1) pool.splice(i, 1);
+      if (scope.tmpPooled.get(res[N_A])) {
+        const pool = scope.tmpPool[res[N_TYPE]];
+        const i = pool ? pool.indexOf(res[N_A]) : -1;
+        if (i !== -1) {
+          pool.splice(i, 1);
+          scope.tmpPooled.set(res[N_A], scope.tmpPooled.get(res[N_A]) - 1);
+        }
+      }
       assign(scope, res, typeof value === 'function' ? value() : value);
     }));
   };
@@ -2769,11 +2805,7 @@ const typeSwitch = (scope, subject, staticType, bc, fallthrough = false) => {
     const prevLabel = scope.chainLabel, prevRes = scope.chainRes;
     scope.chainLabel = chainLabel;
     scope.chainRes = chainRes;
-    for (const { name, type } of pinned) {
-      const pool = scope.tmpPool[type];
-      const i = pool ? pool.indexOf(name) : -1;
-      if (i !== -1) pool.splice(i, 1);
-    }
+    unpool(scope, pinned);
     for (let i = 0; i < finalizers.length; i++) finalizers[i]();
     scope.chainLabel = prevLabel;
     scope.chainRes = prevRes;
@@ -6109,17 +6141,29 @@ const find = (node, f, out = []) => {
   return out;
 };
 
+const findAny = (node, f) => {
+  if (!node || typeof node !== 'object') return false;
+  if (Array.isArray(node)) {
+    for (const x of node) if (findAny(x, f)) return true;
+    return false;
+  }
+  if (f(node)) return true;
+  for (const k in node) if (k[0] !== '_' && findAny(node[k], f)) return true;
+  return false;
+};
+
 // specialize literal-arg calls to functions whose new Function sources use their params
 const specializeFunctionSources = program => {
   const funcs = new Map();
   for (const x of program.body) {
     if (x.type !== 'FunctionDeclaration' || !x.params.every(p => p.type === 'Identifier')) continue;
     const names = x.params.map(p => p.name);
-    if (find(x.body, n => (n.type === 'CallExpression' || n.type === 'NewExpression') && n.callee.name === 'Function').length === 0 ||
-      find(x.body, n => n.name === 'arguments' || names.includes(n.type === 'AssignmentExpression' ? n.left.name : n.type === 'UpdateExpression' && n.argument.name)).length > 0) continue;
+    if (!findAny(x.body, n => (n.type === 'CallExpression' || n.type === 'NewExpression') && n.callee.name === 'Function') ||
+      findAny(x.body, n => n.name === 'arguments' || names.includes(n.type === 'AssignmentExpression' ? n.left.name : n.type === 'UpdateExpression' && n.argument.name))) continue;
     // only names that are nothing but this declaration and its direct calls
     if (find(program, n => n.name === x.id.name).length === find(program, n => n.type === 'CallExpression' && n.callee.name === x.id.name).length + 1) funcs.set(x.id.name, x);
   }
+  if (funcs.size === 0) return;
 
   for (const call of find(program, n => n.type === 'CallExpression' && funcs.has(n.callee.name))) {
     const func = funcs.get(call.callee.name);
@@ -6337,7 +6381,8 @@ const objectHack = node => {
 
   if (Array.isArray(node)) {
     for (let i = 0; i < node.length; i++) {
-      node[i] = objectHack(node[i]);
+      const v = node[i], out = objectHack(v);
+      if (out !== v) node[i] = out;
     }
     return node;
   }
@@ -6401,10 +6446,12 @@ const objectHack = node => {
     if (value != null && typeof value === 'object') {
       if (Array.isArray(value)) {
         for (let i = 0; i < value.length; i++) {
-          value[i] = objectHack(value[i]);
+          const v = value[i], out = objectHack(v);
+          if (out !== v) value[i] = out;
         }
       } else if (value.type) {
-        node[x] = objectHack(value);
+        const out = objectHack(value);
+        if (out !== value) node[x] = out;
       }
     }
   }
@@ -6468,13 +6515,20 @@ const resolveNamedFunction = (scope, name) => {
 };
 
 // a user top-level function of the same name replaces the builtin prototype method (eg from the Intl polyfill)
-const builtinShadow = name => name.includes('_prototype_') && funcIndex[name] != null ? funcs.find(x => x.name === name && !x.internal) : null;
+const builtinShadow = name => name.includes('_prototype_') && funcIndex[name] != null ? userFuncByName.get(name) : null;
 
 const builtinFuncByName = name => {
   const normal = funcByName(name);
   if (!normal || normal.internal) return normal;
 
-  return funcs.find(x => x.name === name && x.internal);
+  return internalFuncByName.get(name);
+};
+
+// by name: the first user and first internal function
+const addFunc = func => {
+  funcs.push(func);
+  const byName = func.internal ? internalFuncByName : userFuncByName;
+  if (!byName.has(func.name)) byName.set(func.name, func);
 };
 let irFinalizers;
 const onFinalize = fn => { (irFinalizers ??= []).push(fn); };
@@ -6697,7 +6751,7 @@ const generateFunc = (scope, decl, forceNoExpr = false) => {
   if (!decl._method && !decl._noFuncIndex) setFuncIndex(name, func.index);
   if (decl.type === 'FunctionDeclaration' && !decl._onlyConstr) bindNamedFunction(scope, name, func);
   if (func.topLevel && !decl._module) topLevelFunc = func;
-  funcs.push(func);
+  addFunc(func);
   funcsByIndex[func.index] = func;
 
   if (typedInput && decl.returnType) {
@@ -6955,12 +7009,12 @@ const inferDirectCallParamTypes = root => {
   }
 };
 
-let rawHeadUnits, globals, funcs, funcsByIndex, funcIndex, funcNameCollisions, currentFuncIndex, depth, data, dataUnits, dataKeys, dataCache, modular, rawHead, linkLibs, builtinGlobalInits, includedBuiltinGlobalInits, usedTypes, globalInfer, builtinFuncs, builtinVars, builtinPrototypeFuncs, builtinStaticFuncs, builtinPrototypeGetters, builtinPrototypeObjectGetters, topLevelFunc;
+let userFuncByName, internalFuncByName, rawHeadUnits, globals, funcs, funcsByIndex, funcIndex, funcNameCollisions, currentFuncIndex, depth, data, dataUnits, dataKeys, dataCache, modular, rawHead, linkLibs, builtinGlobalInits, includedBuiltinGlobalInits, usedTypes, globalInfer, builtinFuncs, builtinVars, builtinPrototypeFuncs, builtinStaticFuncs, builtinPrototypeGetters, builtinPrototypeObjectGetters, topLevelFunc;
 
 export default (program, opts = {}) => {
   const entryName = opts.entryName ?? '#main';
   globals = Object.create(null);
-  funcs = []; funcsByIndex = [];
+  funcs = []; funcsByIndex = []; userFuncByName = new Map(); internalFuncByName = new Map();
   funcIndex = Object.create(null);
   funcNameCollisions = Object.create(null);
   depth = [];

@@ -1205,8 +1205,18 @@ const renameRefs = (node, from, to) => {
 // a self-referencing class expression becomes a class declaration in an arrow, so its name is an ordinary binding
 const declareSelfNamedClasses = node => {
   if (!node || typeof node !== 'object') return node;
-  if (Array.isArray(node)) { for (let i = 0; i < node.length; i++) node[i] = declareSelfNamedClasses(node[i]); return node; }
-  for (const key in node) if (key !== 'start' && key !== 'end' && key[0] !== '_') node[key] = declareSelfNamedClasses(node[key]);
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      const v = node[i], out = declareSelfNamedClasses(v);
+      if (out !== v) node[i] = out;
+    }
+    return node;
+  }
+  for (const key in node) {
+    if (key === 'start' || key === 'end' || key[0] === '_') continue;
+    const v = node[key], out = declareSelfNamedClasses(v);
+    if (out !== v) node[key] = out;
+  }
   if (node.type !== 'ClassExpression' || !node.id || !refsName(node.body, node.id.name) || writesName([ node.superClass, node.body ], node.id.name) ||
     suspends(node.superClass) || suspends(node.body.body.filter(x => x.computed).map(x => x.key))) return node;
   // linked module bindings (X#m...) name the outer binding too, so the inner one gets its own

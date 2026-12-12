@@ -874,10 +874,10 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
         // effect-free, repeating it (multi-value condition) needs it trivial
         const subjTrivial = subj[N_KIND] === K.Local || subj[N_KIND] === K.Global || subj[N_KIND] === K.Const;
         if (kept.length <= 1 &&
-            !hasNakedBreak(kept.length ? kept[0][1] : null) && !hasNakedBreak(def) &&
             (kept.length === 1
               ? kept[0][0].length === 1 || subjTrivial
-              : (subj[N_FX] & (FX.call | FX.writeMem | FX.writeLocal)) === 0)) {
+              : (subj[N_FX] & (FX.call | FX.writeMem | FX.writeLocal)) === 0) &&
+            !hasNakedBreak(kept.length ? kept[0][1] : null) && !hasNakedBreak(def)) {
           if (kept.length === 0) {
             if (def) renderStmts(def);
             return;
@@ -998,6 +998,8 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
           const value = node[N_B][i];
           code += (Array.isArray(value) ? lvalue(value) : value) + node[N_A][i + 1];
         }
+        // searched for which headers it needs
+        (cur.raw ??= []).push(code);
         emit(`${ind()}${code}\n`);
         return;
       }
@@ -2111,7 +2113,7 @@ ${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr) 
     const out = text.concat(parts.chunks, parts.out).join('');
     if (!feats) return out;
     const at = out.indexOf('#include "porf.h"\n') + '#include "porf.h"\n'.length;
-    return out.slice(0, at) + featIncludes(out, u) + out.slice(at);
+    return out.slice(0, at) + featIncludes(parts.raw?.join('\n') ?? '', u) + out.slice(at);
   };
 
   if (!split) {
@@ -2184,6 +2186,7 @@ ${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr) 
         const p = fnParts[f.index];
         if (!own[f.index]) parts.chunks.push('inline ');
         parts.chunks.push(p.chunks[0]);
+        if (p.raw) (parts.raw ??= []).push(...p.raw);
         Object.assign(parts.globals, p.globals);
         Object.assign(parts.fnbases, p.fnbases);
         for (const g of p.refs) {
@@ -2225,6 +2228,7 @@ ${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr) 
       const extra = unitParts.main ?? newParts();
       parts.link = true;
       parts.chunks.push(...extra.chunks, extra.out.join(''));
+      if (extra.raw) (parts.raw ??= []).push(...extra.raw);
       for (const f of extra.refs) refer(parts, f);
       Object.assign(parts.globals, extra.globals);
       Object.assign(parts.fnbases, extra.fnbases);
