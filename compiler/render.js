@@ -126,6 +126,19 @@ const ALWAYS_INLINE = new Set([
 ]);
 
 const sanitizeMemo = new Map();
+// ryu power of 5 tables: 5^i scaled to 125 bits, and 2^(bits + 124) / 5^i rounded up
+const RYU_SPLIT_N = 64, RYU_INV_N = 32;
+const ryuRow = v => `{ ${v & 0xffffffffffffffffn}ull, ${v >> 64n}ull }`;
+const ryuBits = v => v.toString(2).length;
+const ryuSplit = Array.from({ length: RYU_SPLIT_N }, (_, i) => {
+  const p = 5n ** BigInt(i), sh = ryuBits(p) - 125;
+  return ryuRow(sh >= 0 ? p >> BigInt(sh) : p << BigInt(-sh));
+}).join(', ');
+const ryuInv = Array.from({ length: RYU_INV_N }, (_, i) => {
+  const p = 5n ** BigInt(i);
+  return ryuRow((1n << BigInt(ryuBits(p) - 1 + 125)) / p + 1n);
+}).join(', ');
+
 const sanitizeUsed = new Set();
 export const sanitize = str => {
   const memod = sanitizeMemo.get(str);
@@ -5393,12 +5406,146 @@ static i32 porf_num_digits(f64 x, i32 prec, char* digits) {
   return e;
 }
 
+// ryu (Adams 2018), its tables only cover 1e-45 to 1e47
+#ifdef __SIZEOF_INT128__
+static const u64 porf_ryu_pow5[${RYU_SPLIT_N}][2] = { ${ryuSplit} };
+static const u64 porf_ryu_pow5inv[${RYU_INV_N}][2] = { ${ryuInv} };
+static inline u32 porf_ryu_pow5bits(i32 e) { return (u32)(((e * 1217359) >> 19) + 1); }
+static inline u32 porf_ryu_pow5factor(u64 v) { u32 n = 0; while (v % 5 == 0) { v /= 5; n++; } return n; }
+static inline u64 porf_ryu_mulshift(u64 m, const u64* mul, i32 j) {
+  const unsigned __int128 b0 = (unsigned __int128)m * mul[0], b2 = (unsigned __int128)m * mul[1];
+  return (u64)(((b0 >> 64) + b2) >> (j - 64));
+}
+static i32 porf_ryu(f64 x, u64* out, i32* exp10) {
+  u64 bits;
+  memcpy(&bits, &x, 8);
+  const u64 ieeeM = bits & ((1ull << 52) - 1);
+  const u32 ieeeE = (u32)(bits >> 52) & 0x7ffu;
+  if (ieeeE == 0 || ieeeE == 0x7ffu) return 0;
+  const i32 e2 = (i32)ieeeE - 1023 - 52 - 2;
+  const u64 m2 = (1ull << 52) | ieeeM;
+  const int acceptBounds = (m2 & 1) == 0;
+  const u64 mv = 4 * m2;
+  const u32 mmShift = ieeeM != 0 || ieeeE <= 1;
+  u64 vr, vp, vm;
+  i32 e10;
+  int vmTrailingZeros = 0, vrTrailingZeros = 0;
+  if (e2 >= 0) {
+    const u32 q = (u32)((e2 * 78913) >> 18) - (e2 > 3);
+    if (q >= ${RYU_INV_N}u) return 0;
+    e10 = (i32)q;
+    const i32 k = 125 + (i32)porf_ryu_pow5bits((i32)q) - 1;
+    const i32 i = -e2 + (i32)q + k;
+    vr = porf_ryu_mulshift(4 * m2, porf_ryu_pow5inv[q], i);
+    vp = porf_ryu_mulshift(4 * m2 + 2, porf_ryu_pow5inv[q], i);
+    vm = porf_ryu_mulshift(4 * m2 - 1 - mmShift, porf_ryu_pow5inv[q], i);
+    if (q <= 21) {
+      if (mv % 5 == 0) vrTrailingZeros = porf_ryu_pow5factor(mv) >= q;
+        else if (acceptBounds) vmTrailingZeros = porf_ryu_pow5factor(mv - 1 - mmShift) >= q;
+        else vp -= porf_ryu_pow5factor(mv + 2) >= q;
+    }
+  } else {
+    const u32 q = (u32)((-e2 * 732923) >> 20) - (-e2 > 1);
+    e10 = (i32)q + e2;
+    const i32 i = -e2 - (i32)q;
+    if (i >= ${RYU_SPLIT_N}) return 0;
+    const i32 k = (i32)porf_ryu_pow5bits(i) - 125;
+    const i32 j = (i32)q - k;
+    vr = porf_ryu_mulshift(4 * m2, porf_ryu_pow5[i], j);
+    vp = porf_ryu_mulshift(4 * m2 + 2, porf_ryu_pow5[i], j);
+    vm = porf_ryu_mulshift(4 * m2 - 1 - mmShift, porf_ryu_pow5[i], j);
+    if (q <= 1) {
+      vrTrailingZeros = 1;
+      if (acceptBounds) vmTrailingZeros = mmShift == 1;
+        else --vp;
+    } else if (q < 63) vrTrailingZeros = (mv & ((1ull << q) - 1)) == 0;
+  }
+  i32 removed = 0;
+  u32 lastRemoved = 0;
+  u64 output;
+  if (vmTrailingZeros || vrTrailingZeros) {
+    for (;;) {
+      const u64 vpDiv10 = vp / 10, vmDiv10 = vm / 10;
+      if (vpDiv10 <= vmDiv10) break;
+      const u32 vmMod10 = (u32)(vm - 10 * vmDiv10);
+      const u64 vrDiv10 = vr / 10;
+      const u32 vrMod10 = (u32)(vr - 10 * vrDiv10);
+      vmTrailingZeros &= vmMod10 == 0;
+      vrTrailingZeros &= lastRemoved == 0;
+      lastRemoved = vrMod10;
+      vr = vrDiv10; vp = vpDiv10; vm = vmDiv10;
+      removed++;
+    }
+    if (vmTrailingZeros) {
+      for (;;) {
+        const u64 vmDiv10 = vm / 10;
+        const u32 vmMod10 = (u32)(vm - 10 * vmDiv10);
+        if (vmMod10 != 0) break;
+        const u64 vpDiv10 = vp / 10, vrDiv10 = vr / 10;
+        const u32 vrMod10 = (u32)(vr - 10 * vrDiv10);
+        vrTrailingZeros &= lastRemoved == 0;
+        lastRemoved = vrMod10;
+        vr = vrDiv10; vp = vpDiv10; vm = vmDiv10;
+        removed++;
+      }
+    }
+    // exactly ...50..0: round to even
+    if (vrTrailingZeros && lastRemoved == 5 && vr % 2 == 0) lastRemoved = 4;
+    output = vr + ((vr == vm && (!acceptBounds || !vmTrailingZeros)) || lastRemoved >= 5);
+  } else {
+    int roundUp = 0;
+    const u64 vpDiv100 = vp / 100, vmDiv100 = vm / 100;
+    if (vpDiv100 > vmDiv100) {
+      const u64 vrDiv100 = vr / 100;
+      roundUp = vr - 100 * vrDiv100 >= 50;
+      vr = vrDiv100; vp = vpDiv100; vm = vmDiv100;
+      removed += 2;
+    }
+    for (;;) {
+      const u64 vpDiv10 = vp / 10, vmDiv10 = vm / 10;
+      if (vpDiv10 <= vmDiv10) break;
+      const u64 vrDiv10 = vr / 10;
+      roundUp = vr - 10 * vrDiv10 >= 5;
+      vr = vrDiv10; vp = vpDiv10; vm = vmDiv10;
+      removed++;
+    }
+    output = vr + (vr == vm || roundUp);
+  }
+  *out = output;
+  *exp10 = e10 + removed;
+  return 1;
+}
+#endif
+
 static i32 porf_num_shortest(f64 x, char* digits, i32* e) {
+#ifdef __SIZEOF_INT128__
+  u64 out;
+  i32 exp10;
+  if (porf_ryu(x, &out, &exp10)) {
+    char tmp[24];
+    i32 n = 0;
+    do tmp[n++] = (char)('0' + out % 10u); while (out /= 10u);
+    for (i32 i = 0; i < n; i++) digits[i] = tmp[n - 1 - i];
+    *e = exp10 + n - 1;
+    while (n > 1 && digits[n - 1] == '0') n--;
+    return n;
+  }
+#endif
   char buf[32];
   i32 prec = isnormal(x) ? 15 : 1;
   for (; prec < 17; prec++) {
     snprintf(buf, sizeof buf, "%.*e", prec - 1, x);
-    if (strtod(buf, NULL) == x) break;
+    const f64 back = strtod(buf, NULL);
+    if (back == x) break;
+    // the neighbour toward x may read back as x
+    u64 m = (u64)(buf[0] - '0');
+    for (i32 i = 2; i <= prec; i++) m = m * 10u + (u64)(buf[i] - '0');
+    m = back < x ? m + 1u : m - 1u;
+    char num[24], alt[32];
+    if (snprintf(num, sizeof num, "%llu", (unsigned long long)m) == prec) {
+      snprintf(alt, sizeof alt, "%c%s%s%s", num[0], prec > 1 ? "." : "", num + 1, strchr(buf, 'e'));
+      if (strtod(alt, NULL) == x) { memcpy(buf, alt, sizeof buf); break; }
+    }
   }
   if (prec == 17) snprintf(buf, sizeof buf, "%.16e", x);
   *e = atoi(strchr(buf, 'e') + 1);
