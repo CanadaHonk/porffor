@@ -141,8 +141,8 @@ export const sanitize = str => {
   }
   if (out.length === 0) out = 'anon';
   if (out[0] >= '0' && out[0] <= '9') out = '_' + out;
-  // keep prefixing: one '_' can itself collide (exit -> _exit), and all-caps names may be header macros (FALSE, ENOENT)
-  while (cReservedNames.has(out) || /^[A-Z][A-Z0-9_]*$/.test(out) || sanitizeUsed.has(out)) out = '_' + out;
+  // header macros (FALSE, ENOENT) and implementation names (_LP64, __inline), a '_' prefix can collide again (_exit)
+  while (cReservedNames.has(out) || /^[A-Z][A-Z0-9_]*$/.test(out) || /^_[A-Z]|^__[A-Za-z0-9]*$|^__\w*__$/.test(out) || sanitizeUsed.has(out)) out = 'js_' + out;
   sanitizeUsed.add(out);
   sanitizeMemo.set(str, out);
   return out;
