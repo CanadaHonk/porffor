@@ -2575,7 +2575,8 @@ const derivedThis = (scope, binding) => {
 };
 
 const generateThis = (scope, decl) => {
-  if (decl._classThis) return generate(scope, decl._classThis);
+  // static initializers see the decorated class
+  if (decl._classThis) return generate(scope, scope.overrideThis ?? decl._classThis);
 
   // arrows read the enclosing `this` out of the closure env
   if (decl._closureThisFunc) return generate(scope, closureEnvNode(scope, '#this', decl._closureThisFunc));
@@ -5928,6 +5929,7 @@ const generateClass = (scope, decl) => {
   if (staticExtra) exprStmt(scope, builtinCall(scope, '__Porffor_decorate_extra', [ classValue, staticExtra ]));
 
   scope.overrideThis = named(classValue);
+  if (decl._staticThis?._refs) writeBinding(scope, decl._staticThis, classValue, TYPES.function);
   for (const x of staticInits) x();
   if (classExtra) exprStmt(scope, builtinCall(scope, '__Porffor_decorate_extra', [ classValue, classExtra ]));
   if (bindsClass && !decl._inLoop) bindClass(classValue);

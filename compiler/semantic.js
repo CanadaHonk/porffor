@@ -449,6 +449,11 @@ const declHome = node => {
 // hidden class bindings: home object, private names (#priv_), instance private methods (#privfn_), decorations (#decorations_)
 const declClass = node => {
   declHome(node);
+  // static arrows' this is the decorated class, the home stays the original for super
+  if (node.decorators?.length) {
+    node._staticThis = { type: 'Identifier', name: `#static_${unitTag()}${node.start}`, _binding: true, _writes: 1 };
+    declVar(node._staticThis.name, 'let', node._staticThis);
+  }
   node._privates = Object.create(null);
   const hidden = name => {
     const x = { type: 'Identifier', name, _binding: true, _writes: 1 };
@@ -907,7 +912,7 @@ const annotate = (node, parent = null, key = null) => {
       // arrows in static initializers see the class
       const func = thisFunc(currentFunc);
       if (classStaticFunc && currentFunc.type === 'ArrowFunctionExpression' && !func) {
-        node._classThis = { type: 'Identifier', name: `#home_${unitTag()}${classStack.at(-1).start}` };
+        node._classThis = { type: 'Identifier', name: (classStack.at(-1)._staticThis ?? classStack.at(-1)._home).name };
         annotate(node._classThis, node, '_classThis');
         break;
       }
