@@ -945,6 +945,8 @@ const generateYield = (scope, decl) => {
     return value;
   }
 
+  // AsyncGeneratorYield(? Await(value))
+  if (scope.async) arg = { type: 'AwaitExpression', argument: arg };
   return Yield(coerceValue(generate(scope, arg), T.jsval));
 };
 
@@ -958,7 +960,8 @@ const jvIsObject = (v, t) => Bin('&&', T.i32,
     Bin('!=', T.i32, t, Const(T.i32, TYPES.bytestring))));
 
 const generateReturn = (scope, decl) => {
-  const arg = decl.argument ?? DEFAULT_VALUE;
+  let arg = decl.argument ?? DEFAULT_VALUE;
+  if (scope.async && scope.generator && decl.argument) arg = { type: 'AwaitExpression', argument: arg };
 
   // inside try/catch with a finally: park the value and let the finalizer complete the return
   const fin = scope.finallyStack?.[scope.finallyStack.length - 1];
