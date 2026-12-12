@@ -6436,7 +6436,8 @@ const globalFuncByName = (scope, name) => {
     for (let cursor = scope; cursor; cursor = cursor.parentFunc) if (cursor === func) return func;
     return null;
   }
-  if (!func?.closureAware) return func;
+  // one declared in a function is only bound inside it
+  if (!func?.closureAware && (!func || func.internal || !func.parentFunc || func.parentFunc.topLevel || func.parentFunc.ast._evalBody)) return func;
   for (let cursor = scope; cursor; cursor = cursor.parentFunc) if (cursor === func.parentFunc) return func;
   return null;
 };
