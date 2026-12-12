@@ -2389,7 +2389,7 @@ const generateCall = (scope, decl) => {
           Object.keys(protoBC).length > 1 && !decl.arguments.some(x => x?.type === 'SpreadElement')) {
           const params = decl.arguments.map((_, i) => 'a' + i);
           const func = sharedFunc(`((${[ 'r', ...params ].join(', ')}) => r.${protoName}(${params.join(', ')}))`);
-          return Call(func.index, [ targetTmp, ...args.map(x => coerceValue(generate(scope, x), T.jsval)) ], func.retType);
+          return Call(func.index, [ targetTmp, ...generateArgs(scope, args).map(x => coerceValue(x, T.jsval)) ], func.retType);
         }
 
         const entries = Object.keys(protoBC).map(x => [ +x, protoBC[x] ]).sort((a, b) => a[0] - b[0]);
@@ -2422,7 +2422,7 @@ const generateCall = (scope, decl) => {
   if (decl.callee.type === 'Super') {
     const superCtor = reuse(scope, decl.callee._home ? generateSuper(scope, decl.callee) : generate(scope, scope.ast._superClassExpr));
     const spreadArr = spreadArgs();
-    const argVals = userArgs.map(a => reuse(scope, generate(scope, a)));
+    const argVals = generateArgs(scope, userArgs);
     emitIf(scope, JvFalsy(builtinCall(scope, '__ecma262_IsConstructor', [ superCtor ])),
       () => internalThrow(scope, 'TypeError', 'Super constructor is not a constructor'));
     const newTarget = reuse(scope, generate(scope, decl.callee._newTarget ?? { type: 'MetaProperty', meta: { name: 'new' }, property: { name: 'target' } }));
@@ -2500,7 +2500,7 @@ const generateCall = (scope, decl) => {
 
   if (isBuiltin && !hasSpread) {
     const f = includeBuiltin(scope, name);
-    const argv = userArgs.map(a => reuse(scope, generate(scope, a)));
+    const argv = generateArgs(scope, userArgs);
     if (decl._new && f.constr === false) return internalThrow(scope, 'TypeError', `${unhackName(name)} is not a constructor`);
     const newTargetVal = decl._new ? materializeFunctionValue(scope, f, false) : null;
     return Call(f.index, buildDirectArgs(scope, decl, f, argv, newTargetVal, decl._thisArg ? reuse(scope, generate(scope, decl._thisArg)) : null), f.retType ?? T.jsval);
@@ -2516,7 +2516,7 @@ const generateCall = (scope, decl) => {
 
     // evaluate every arg left-to-right up front, before #this creation (C doesn't order
     // call args), args beyond the callee's arity still run
-    const argv = userArgs.map(a => reuse(scope, generate(scope, a)));
+    const argv = generateArgs(scope, userArgs);
     if (decl._new && func.constr === false) return internalThrow(scope, 'TypeError', `${unhackName(name)} is not a constructor`);
     const newTargetVal = decl._new ? materializeFunctionValue(scope, func, false) : null;
     const args = buildDirectArgs(scope, decl, func, argv, newTargetVal, decl._thisArg ? reuse(scope, generate(scope, decl._thisArg)) : null, directCallEnv);
@@ -2547,7 +2547,7 @@ const generateCall = (scope, decl) => {
   }
 
   const spreadArr = spreadArgs();
-  const argVals = userArgs.map(a => reuse(scope, generate(scope, a)));
+  const argVals = generateArgs(scope, userArgs);
 
   if (decl._new) {
     emitIf(scope, JvFalsy(builtinCall(scope, '__ecma262_IsConstructor', [ calleeVal ])),
@@ -3469,10 +3469,20 @@ const ctHash = prop => {
 };
 
 
+// node can't change a variable
+const runsNoCode = (scope, node) => {
+  const t = node.type;
+  return t === 'Literal' || (t === 'Identifier' && !ifIdentifierErrors(scope, node)) || t === 'ThisExpression';
+};
+
 // x @= y reads x before y, which may reassign it (x += (x = 1))
-const readBeforeRight = (scope, cur, right) => {
-  const r = right.type;
-  return r === 'Literal' || (r === 'Identifier' && !ifIdentifierErrors(scope, right)) || r === 'ThisExpression' ? cur : snapshot(scope, cur);
+const readBeforeRight = (scope, cur, right) => runsNoCode(scope, right) ? cur : snapshot(scope, cur);
+
+// copy reads a later argument may change (f(x, x++))
+const generateArgs = (scope, args) => {
+  let last = args.length - 1;
+  while (last >= 0 && runsNoCode(scope, args[last])) last--;
+  return args.map((a, i) => i < last ? snapshot(scope, generate(scope, a)) : reuse(scope, generate(scope, a)));
 };
 
 const generateAssign = (scope, decl, valueUnused = false) => {
