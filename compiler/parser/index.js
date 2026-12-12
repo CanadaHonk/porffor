@@ -2660,6 +2660,7 @@ const parseVarStatement = kind => {
   if (kind === 'await using') next();
   const declarations = parseVar(false, kind);
   semicolon();
+  if (kind === 'using' || kind === 'await using') usingSeen = true;
   return { type: 'VariableDeclaration', start, end: prevEnd, declarations, kind };
 };
 
@@ -2745,6 +2746,7 @@ const parseForStatement = () => {
     }
     next();
     const declarations = parseVar(true, kind);
+    if (kind === 'using' || kind === 'await using') usingSeen = true;
     const init = { type: 'VariableDeclaration', start: varStart, end: prevEnd, declarations, kind };
     if ((tokKind === T_IN || isContextual('of')) && declarations.length === 1) {
       if (tokKind === T_IN) {
@@ -4677,6 +4679,10 @@ const tsParseImplements = () => {
   }
   return list;
 };
+
+// any parse so far had a using declaration
+let usingSeen = false;
+export const sawUsing = () => usingSeen;
 
 export default (src, opts = {}) => {
   initLexer(src, !!opts.module, !!opts.ts);

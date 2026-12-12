@@ -17,6 +17,7 @@ import temporalPolyfillSource from './intl/temporal.js';
 import intlPolyfillSource from './intl/intl.js';
 import tzSource from './intl/tz.js';
 import desugarUsing from './using.js';
+import { sawUsing } from './parser/index.js';
 import './prefs.js';
 
 // jsval constants
@@ -6249,23 +6250,42 @@ const collectDefinedKeys = program => {
       for (const x of node) walk(x);
       return;
     }
-    if (node.type === 'Literal' && typeof node.value === 'string') out.add(node.value);
-    if (node.type === 'VariableDeclarator' && node.id.type === 'ObjectPattern' && !globalThis.precompile && mayBeGlobal(node.init))
-      for (const x of node.id.properties) if (x.key?.name) globalDemands.add(x.key.name);
-    if (node.type === 'CallExpression' && !globalThis.precompile && mayBeGlobal(node.arguments[0]))
-      for (const x of node.arguments) if (typeof x.value === 'string') globalDemands.add(x.value);
-    // string keys passed after an object or listed in an array can name builtin members (verifyProperty(o, 'key'), for (const k of ['a', 'b']) o[k])
-    if (node.type === 'CallExpression' && !globalThis.precompile && (node.arguments.length > 1 ? typeof node.arguments[0].value !== 'string' :
-      node.callee.property?.name === 'hasOwnProperty' || node.callee.property?.name === 'propertyIsEnumerable'))
-      for (const x of node.arguments) if (typeof x.value === 'string') memberDemands.add(x.value);
-    if (node.type === 'ArrayExpression' && !globalThis.precompile)
-      for (const x of node.elements) if (typeof x?.value === 'string') memberDemands.add(x.value);
-    if (node.type === 'TemplateElement') out.add(node.value.cooked);
-    // new Function sources are only parsed while generating
-    if ((node.type === 'CallExpression' || node.type === 'NewExpression') && node.callee.name === 'Function')
-      for (const x of node.arguments) for (const w of (x.value ?? x.quasis?.map(q => q.value.cooked).join('') ?? '').match?.(/[\w$]+/g) ?? []) out.add(w);
-    if ((node.type === 'Property' || node.type === 'MethodDefinition' || node.type === 'PropertyDefinition') && !node.computed) out.add(node.key.name ?? String(node.key.value));
-    if (node.type === 'MemberExpression' && !node.computed && !called) out.add(node.property.name);
+    switch (node.type) {
+      case 'Literal':
+        if (typeof node.value === 'string') out.add(node.value);
+        break;
+      case 'VariableDeclarator':
+        if (node.id.type === 'ObjectPattern' && !globalThis.precompile && mayBeGlobal(node.init))
+          for (const x of node.id.properties) if (x.key?.name) globalDemands.add(x.key.name);
+        break;
+      case 'CallExpression':
+        if (!globalThis.precompile && mayBeGlobal(node.arguments[0]))
+          for (const x of node.arguments) if (typeof x.value === 'string') globalDemands.add(x.value);
+        // string keys passed after an object or listed in an array can name builtin members (verifyProperty(o, 'key'), for (const k of ['a', 'b']) o[k])
+        if (!globalThis.precompile && (node.arguments.length > 1 ? typeof node.arguments[0].value !== 'string' :
+          node.callee.property?.name === 'hasOwnProperty' || node.callee.property?.name === 'propertyIsEnumerable'))
+          for (const x of node.arguments) if (typeof x.value === 'string') memberDemands.add(x.value);
+        // falls through
+      case 'NewExpression':
+        // new Function sources are only parsed while generating
+        if (node.callee.name === 'Function')
+          for (const x of node.arguments) for (const w of (x.value ?? x.quasis?.map(q => q.value.cooked).join('') ?? '').match?.(/[\w$]+/g) ?? []) out.add(w);
+        break;
+      case 'ArrayExpression':
+        if (!globalThis.precompile) for (const x of node.elements) if (typeof x?.value === 'string') memberDemands.add(x.value);
+        break;
+      case 'TemplateElement':
+        out.add(node.value.cooked);
+        break;
+      case 'Property':
+      case 'MethodDefinition':
+      case 'PropertyDefinition':
+        if (!node.computed) out.add(node.key.name ?? String(node.key.value));
+        break;
+      case 'MemberExpression':
+        if (!node.computed && !called) out.add(node.property.name);
+        break;
+    }
     // writes to Array.prototype[Symbol.iterator] make arrays iterate through it
     const target = node.type === 'AssignmentExpression' ? node.left : node.operator === 'delete' ? node.argument : null;
     if (target?.object?.name === '__Array_prototype' && target.property.name === '__Symbol_iterator') out.add('#arrayIterator');
@@ -6278,33 +6298,21 @@ const collectDefinedKeys = program => {
   return out;
 };
 
-const shadowedBuiltinNames = program => {
-  const out = new Set();
-  const add = id => { if (id?.type === 'Identifier' && objectHackers.includes(id.name)) out.add(id.name); };
-  const walk = node => {
-    if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node)) { for (const x of node) walk(x); return; }
-    if (node.type === 'FunctionDeclaration' || node.type === 'ClassDeclaration' || node.type === 'VariableDeclarator') add(node.id);
-    if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') for (const x of node.params) add(x);
-    for (const key in node) if (key !== 'start' && key !== 'end' && key[0] !== '_') walk(node[key]);
-  };
-  walk(program);
-  return out;
-};
-
-const assignedBuiltinMembers = program => {
-  const out = new Set();
+// builtin names the program binds and builtin members it writes (__X_y)
+const builtinShadowsAndWrites = program => {
+  const shadowed = new Set(), assigned = new Set();
+  const bind = id => { if (id?.type === 'Identifier' && objectHackers.includes(id.name)) shadowed.add(id.name); };
   const path = node => {
     if (node.type === 'Identifier') return node.name;
     if (node.type !== 'MemberExpression' || node.computed || node.property.type !== 'Identifier') return null;
     const obj = path(node.object);
     return obj == null ? null : obj + '_' + node.property.name;
   };
-  const add = target => {
+  const write = target => {
     if (target?.type !== 'MemberExpression') return;
     let p = path(target);
     if (p?.startsWith('globalThis_')) p = p.slice(11);
-    if (p != null && p.includes('_')) out.add('__' + p);
+    if (p != null && p.includes('_')) assigned.add('__' + p);
   };
   // polyfill guards (Math.x = Math.x || ..., Math.x ||= ...) keep the builtin
   const sameMember = (a, b) => a?.type === 'MemberExpression' && b?.type === 'MemberExpression' && path(a) != null && path(a) === path(b);
@@ -6320,13 +6328,31 @@ const assignedBuiltinMembers = program => {
       for (const x of node) walk(x);
       return;
     }
-    if (node.type === 'AssignmentExpression' && !keepsBuiltin(node)) add(node.left);
-      else if (node.type === 'UpdateExpression') add(node.argument);
-      else if (node.type === 'UnaryExpression' && node.operator === 'delete') add(node.argument);
-    for (const k in node) if (k[0] !== '_' && k !== 'loc' && k !== 'range') walk(node[k]);
+    switch (node.type) {
+      case 'FunctionDeclaration':
+      case 'FunctionExpression':
+      case 'ArrowFunctionExpression':
+        if (node.type === 'FunctionDeclaration') bind(node.id);
+        for (const x of node.params) bind(x);
+        break;
+      case 'ClassDeclaration':
+      case 'VariableDeclarator':
+        bind(node.id);
+        break;
+      case 'AssignmentExpression':
+        if (!keepsBuiltin(node)) write(node.left);
+        break;
+      case 'UpdateExpression':
+        write(node.argument);
+        break;
+      case 'UnaryExpression':
+        if (node.operator === 'delete') write(node.argument);
+        break;
+    }
+    for (const key in node) if (key[0] !== '_' && key !== 'start' && key !== 'end') walk(node[key]);
   };
   walk(program);
-  return out;
+  return { shadowed, assigned };
 };
 
 // builtin namespace names (Math, JSON, ...) bound per scope, X.y stays a property access where X is bound
@@ -7127,12 +7153,13 @@ export default (program, opts = {}) => {
 
   // todo/perf: make this lazy per func (again)
   // semantic relies on object hack happening before
-  program = desugarUsing(program);
+  if (sawUsing()) program = desugarUsing(program);
   letAssignedClasses(program);
   specializeFunctionSources(program);
   specializeFfi(program);
-  objectHackAssigned = assignedBuiltinMembers(program);
-  objectHackShadowed = globalThis.precompile ? new Set() : shadowedBuiltinNames(program);
+  const builtinUses = builtinShadowsAndWrites(program);
+  objectHackAssigned = builtinUses.assigned;
+  objectHackShadowed = globalThis.precompile ? new Set() : builtinUses.shadowed;
   hackScopeStack = globalThis.precompile ? null : [];
   program = objectHack(program);
   hackScopeStack = null;

@@ -334,10 +334,16 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
   const zeroed = data.map(seg => !seg.staticArray && seg.every(b => b === 0));
   let off = 16; // 0 reserved (null), small pad
   // units packed, padding between them would grow the image
+  const unitData = new Map();
+  for (let i = 0; i < data.length; i++) {
+    const list = unitData.get(dataUnits[i]);
+    if (list) list.push(i);
+      else unitData.set(dataUnits[i], [ i ]);
+  }
   const placeData = zero => {
     for (const u of unitOrder) {
-      for (let i = 0; i < data.length; i++) {
-        if (dataUnits[i] !== u || zeroed[i] !== zero) continue;
+      for (const i of unitData.get(u) ?? []) {
+        if (zeroed[i] !== zero) continue;
         dataOffsets[i] = off;
         off += align8(data[i].length);
       }
