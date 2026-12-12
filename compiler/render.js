@@ -61,6 +61,7 @@ const ryuInv = Array.from({ length: RYU_INV_N }, (_, i) => {
 
 // split builds: about how much C goes in a file, and the biggest function copied into other files to inline
 const SPLIT_BYTES = 128 * 1024;
+const STREAM_FUNCS = 8192;
 const INLINE_BYTES = 2048;
 
 const uniqueName = (name, used) => {
@@ -263,6 +264,8 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
   }
 
   const fnSym = f => syms[f.index] ??= uniqueName(`p_${unitOf(f)}_${f.name}`, symsUsed);
+  // named in link order, suffixes of clashing names must not depend on render order
+  for (const f of linkFuncs) fnSym(f);
 
   // flags are derived here (only consumer), no stored func.flags. coroFlags = FN_* kind, fnFlags byte:
   // bits 0-2 coroutine kind, 3 callable (has return type), 4 constructor, 5 generator init suspension, 6 sloppy ordinary function
@@ -1472,19 +1475,8 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
     emit(`}\n\n`);
   };
 
-  for (const f of linkFuncs) {
-    renderFunc(f);
-    // one string per function, so its small pieces die young
-    if (split) {
-      const p = fnParts[f.index];
-      p.chunks = [ p.chunks.concat(p.out).join('') ];
-      p.out = [];
-    }
-  }
-
   // runtime prelude: porf.h + porf_runtime.c in split mode
   const runtimeRefs = [];
-  const prelude = [];
   const toStr = funcs.find(x => x && x.name === '__ecma262_ToString' && x.body);
   if (toStr) runtimeRefs.push(toStr);
   const iterClose = funcs.find(x => x && x.name === '__Porffor_iterator_close' && x.body);
@@ -1492,9 +1484,310 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
   if (promiseResolveFunc) runtimeRefs.push(promiseResolveFunc);
   const fatal = funcs.find(x => x && x.name === '__Porffor_fatal' && x.body);
   if (fatal) runtimeRefs.push(fatal);
-  prelude.push(RUNTIME_HEAD(prefs, toStr ? fnSym(toStr) : null, iterClose ? fnSym(iterClose) : null, bigints, fatal ? fnSym(fatal) : null));
-  if (usesCoro || usesSyncAsync) prelude.push(PROMISE_DIRECT_RUNTIME());
-  if (usesCoro) prelude.push(CORO_RUNTIME());
+  const preludeOf = () => {
+    const prelude = [ RUNTIME_HEAD(prefs, toStr ? fnSym(toStr) : null, iterClose ? fnSym(iterClose) : null, bigints, fatal ? fnSym(fatal) : null) ];
+    if (usesMath) prelude.push('#include <math.h>\n');
+    if (usesCoro || usesSyncAsync) prelude.push(PROMISE_DIRECT_RUNTIME());
+    if (usesCoro) prelude.push(CORO_RUNTIME());
+    return prelude;
+  };
+
+  const proto = f => `${needsCoro(f) ? '' : 'PORF_CC '}${CT[f.retType]} ${fnSym(f)}(${needsCoro(f) ? 'porf_coro_call*' : f.params.map(p => CT[p.type]).join(', ') || 'void'});\n`;
+  const guard = f => {
+    if (!guardOf(f)) return '';
+    localNames = Object.create(null);
+    usedLocals = new Set();
+    const names = f.params.map(p => local(p.name));
+    emitBuf = [];
+    depth = 1;
+    activeTryDepth = 0;
+    renderStmt(guardOf(f));
+    const test = emitBuf.join('');
+    emitBuf = null;
+    return `static inline __attribute__((always_inline)) PORF_CC ${CT[f.retType]} guard_${fnSym(f)}(${f.params.map((p, i) => `${CT[p.type]} ${names[i]}`).join(', ') || 'void'}) {\n${test}  ${f.retType === T.none ? '' : 'return '}${fnSym(f)}(${names.join(', ')});\n}\n`;
+  };
+  const linkProtosOf = () => {
+    const linkProtos = [
+      `${st}jsval porf_call_dynamic(jsval fn, jsval thisv, jsval newtv, i32 argc, jsbits* argv);\n`,
+      `${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr);\n`
+    ];
+    if (usesDynReg) {
+      linkProtos.push(`typedef PORF_CC jsval (*porf_thk_t)(${dynThunkParams});\n`, dynTableDecls());
+      for (let n = 0; n <= DYN_REGS; n++) linkProtos.push(`${split ? '' : 'static inline '}PORF_CC jsval porf_call${n}(${dynCallParams(n)});\n`);
+    }
+    if (usesSyncAsync) linkProtos.push(`${st}jsval porf_async_call_sync(u32 idx, jsval callee, u32 env, jsval thisv, jsval newtv, i32 argc, jsbits* argv);\n`);
+    if (usesCoro) {
+      // coroutine entry points called from user code / builtins above their definitions
+      linkProtos.push(`${st}jsval porf_coro_start(u8 flags, u32 idx, jsval callee, u32 env, jsval thisv, jsval newtv, i32 argc, jsbits* argv);\n`);
+      linkProtos.push(`${st}i32 __Porffor_coroutine_resume(jsval gen, jsval value, i32 mode);\n`);
+      linkProtos.push(`${st}jsval __Porffor_coroutine_value(jsval gen);\n`);
+      linkProtos.push(`${st}i32 __Porffor_coroutine_raw(jsval gen);\n`);
+      linkProtos.push(`${st}i32 __Porffor_coroutine_awaiting(jsval gen);\n`);
+      linkProtos.push(`${st}void __Porffor_coroutine_setRaw(i32 raw);\n`);
+      linkProtos.push(`${st}jsval __Porffor_coroutine_callee(jsval gen);\n`);
+    }
+    return linkProtos;
+  };
+
+  const returnBoxed = (f, call) =>
+    f.retType === T.none ? `${call}; return JV_UNDEFINED;` :
+    f.retType === T.f64 ? `return porf_box_num(${call});` :
+    f.retType === T.jsval ? `return ${call};` :
+    `return porf_box_num((f64)${call});`;
+
+  // adapt a uniform dynamic-call ABI to f's signature
+  const dynInvokeCall = (f, v, sym = fnSym(f)) => {
+    const { pre, args } = invokeArgs(f, v);
+    const ret = returnBoxed(f, `${sym}(${args.join(', ')})`);
+    return pre.length ? `{ ${pre.join(' ')} ${ret} }` : ret;
+  };
+
+  // dynamic call thunks: slow path, trap, then one per function
+  const regsVoid = dynRegs().map((_, j) => `(void)a${j};`).join(' ');
+  const thunkBase = () => `${st}PORF_THK_ATTR PORF_CC jsval porf_thk_slow(${dynThunkParams}) {
+  jsbits argv[${DYN_REGS}] = { ${dynRegs().map((_, j) => `porf_pack(a${j})`).join(', ')} };
+  return porf_call_dynamic(porf_box((f64)(u32)ra, ${TYPES.function}), thisv, JV_UNDEFINED, (i32)(ra >> 32), argv);
+}
+${st}PORF_THK_ATTR PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
+  (void)ra; (void)thisv; ${regsVoid}
+  porf_unreachable("uncompiled function");
+  return JV_UNDEFINED;
+}
+`;
+  const thunkName = (f, i) => dynRegThunk(f) ? `porf_thk_${i}` : f.indirect || needsCoro(f) || isSyncAsync(f) ? 'porf_thk_slow' : 'porf_thk_bad';
+  const thunkText = (f, i) => `${st}PORF_THK_ATTR PORF_CC jsval porf_thk_${i}(${dynThunkParams}) { (void)ra; (void)thisv; ${regsVoid} ${dynInvokeCall(f, {
+    env: '(*(u32*)(MEM + (u32)ra + 4))',
+    thisv: 'thisv',
+    callee: `porf_box((f64)(u32)ra, ${TYPES.function})`,
+    newtv: 'JV_UNDEFINED',
+    arg: j => j < DYN_REGS ? `a${j}` : 'JV_UNDEFINED'
+  })} }\n`;
+
+  // raw c may call the link prototypes
+  const rawHead = prefs.rawHead ? prefs.rawHead + '\n' : '';
+
+  // split builds: raw c including big library headers gets its own header, only for units using it
+  const LIBS = [
+    [ /#\s*include\s*<openssl\//, /\b(?:EVP|SSL|BIO|X509|ERR|RAND|PEM|OSSL|OPENSSL|EC|BN|RSA|HMAC|CRYPTO|ASN1|DH|DSA|OBJ|PKCS\d*|ENGINE|TLS|DTLS)_|\bSSL\b|\bBIO\b|\bX509\b|\bEVP\b/ ],
+    [ /#\s*include\s*<uv\.h>/, /\buv_|\bUV_/ ],
+    [ /#\s*include\s*<(?:zlib\.h|brotli\/|zstd)/, /\bz_stream|\b(?:deflate|inflate|crc32|adler32)\w*\s*\(|\bZ_[A-Z]|\bBrotli|\bBROTLI_|\bZSTD_/ ],
+    [ /#\s*include\s*<ada_c\.h>/, /\bada_/ ]
+  ];
+  let feats = null;
+  if (split && prefs.rawHeadBlocks?.length > 1) {
+    const all = prefs.rawHeadBlocks.map((b, i) => {
+      const rt = splitRuntime(b + '\n');
+      const lib = LIBS.find(([ inc ]) => inc.test(b));
+      return { i, b, unit: prefs.rawHeadUnits?.[i] ?? null, ...rt, names: declaredNames(rt.header), heavy: !!lib, api: lib?.[1] ?? null, name: `porf_h${i}.h` };
+    });
+    const refs = (text, f) => {
+      for (const n of f.names) if (text.includes(n) && new RegExp(`\\b${n}\\b`).test(text)) return true;
+      return false;
+    };
+    // so do blocks using one of those
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const f of all) if (!f.heavy && all.some(d => d.heavy && d.i < f.i && refs(f.b, d))) { f.heavy = true; changed = true; }
+    }
+    if (all.some(f => f.heavy)) feats = all;
+    if (feats) for (const f of feats) f.deps = f.heavy ? feats.filter(d => d.heavy && d.i < f.i && (refs(f.b, d) || (d.api && d.api.test(f.b)))) : [];
+    if (feats) feats.uses = (text, u, f) => f.unit === u || refs(text, f) || (f.api && f.api.test(text));
+  }
+  const featIncludes = (text, u) => {
+    if (!feats) return '';
+    const need = new Set();
+    const add = f => { if (need.has(f)) return; for (const d of f.deps) add(d); need.add(f); };
+    for (const f of feats) if (f.heavy && feats.uses(text, u, f)) add(f);
+    return feats.filter(f => need.has(f)).map(f => `#include "${f.name}"\n`).join('');
+  };
+
+  const unitText = (u, parts) => {
+    const text = [];
+    if (split) {
+      text.push('#define PORF_SET_ONCE const\n#include "porf.h"\n');
+      // rendered first: their tests add to what the unit references
+      const protos = [ ...parts.refs ].sort((a, b) => linkIdx[a.index] - linkIdx[b.index]);
+      cur = parts;
+      const tests = protos.map(guard);
+      for (const x of Object.keys(parts.fnbases).sort()) text.push(`extern const u32 porf_fnbase_${x};\n`);
+      for (const x of Object.keys(parts.globals).sort()) text.push(`extern ${CT[globalTypes[x]]} ${globalNames[x]};\n`);
+      // copies call static runtime helpers
+      if (parts.copies?.length) text.push('#pragma clang diagnostic ignored "-Wstatic-in-inline"\n');
+      for (const f of protos) text.push(parts.copies?.[f.index] ? 'inline ' + proto(f) : proto(f));
+      for (const x of tests) text.push(x);
+      text.push('\n');
+      if (parts.link) text.push(link.join(''));
+    }
+    const out = text.concat(parts.chunks, parts.out).join('');
+    if (!feats) return out;
+    const at = out.indexOf('#include "porf.h"\n') + '#include "porf.h"\n'.length;
+    return out.slice(0, at) + featIncludes(parts.raw?.join('\n') ?? '', u) + out.slice(at);
+  };
+
+
+  const fnSize = f => fnParts[f.index].chunks[0].length;
+  const inlinable = f => fnParts[f.index] && !needsCoro(f) && !NEVER_INLINE.has(f.name) && !f.ast?._module && !runtimeRefs.includes(f) &&
+    (ALWAYS_INLINE.has(f.name) || fnSize(f) <= INLINE_BYTES);
+
+  // split a unit into files of about maxBytes: cluster functions with their callees, smallest first,
+  // then give each file c99 inline copies of small callees from other files
+  const splitUnit = (u, maxBytes) => {
+    const total = funcsByUnit.get(u).reduce((n, f) => n + fnSize(f), 0);
+    const count = Math.max(1, Math.ceil(total / maxBytes));
+    const homes = Array.from({ length: count }, () => ({ funcs: [], size: 0 }));
+    if (count === 1) homes[0].funcs = funcsByUnit.get(u);
+      else {
+        const unitFuncs = [ ...funcsByUnit.get(u) ].sort((a, b) => String(a.name) < String(b.name) ? -1 : String(a.name) > String(b.name) ? 1 : a.index - b.index);
+
+        // union-find by function index
+        const root = [], size = [];
+        for (const f of unitFuncs) {
+          root[f.index] = f.index;
+          size[f.index] = fnSize(f);
+        }
+        const find = i => {
+          while (root[i] !== i) i = root[i] = root[root[i]];
+          return i;
+        };
+
+        const edges = [];
+        for (const f of unitFuncs) {
+          for (const g of fnParts[f.index].refs) {
+            if (g !== f && unitOf(g) === u) edges.push([ f, g, inlinable(g) ? fnSize(g) : INLINE_BYTES + fnSize(g) ]);
+          }
+        }
+        edges.sort((a, b) => a[2] - b[2]);
+        for (const [ f, g ] of edges) {
+          const a = find(f.index), b = find(g.index);
+          if (a === b || size[a] + size[b] > maxBytes) continue;
+          root[b] = a;
+          size[a] += size[b];
+        }
+
+        const clusters = [], roots = [];
+        for (const f of unitFuncs) {
+          const r = find(f.index);
+          if (!clusters[r]) {
+            clusters[r] = [];
+            roots.push(r);
+          }
+          clusters[r].push(f);
+        }
+        for (const r of roots.sort((a, b) => size[b] - size[a])) {
+          const home = homes.reduce((min, x) => x.size < min.size ? x : min);
+          home.funcs.push(...clusters[r]);
+          home.size += size[r];
+        }
+      }
+
+    return homes.filter(home => home.funcs.length > 0).map(home => {
+      const parts = newParts();
+      parts.copies = [];
+      const own = [];
+      for (const f of home.funcs) own[f.index] = true;
+      const add = f => {
+        const p = fnParts[f.index];
+        if (!own[f.index]) parts.chunks.push('inline ');
+        parts.chunks.push(p.chunks[0]);
+        if (p.raw) (parts.raw ??= []).push(...p.raw);
+        Object.assign(parts.globals, p.globals);
+        Object.assign(parts.fnbases, p.fnbases);
+        for (const g of p.refs) {
+          refer(parts, g);
+          if (count > 1 && !own[g.index] && !parts.copies[g.index] && unitOf(g) === u && inlinable(g)) {
+            parts.copies[g.index] = true;
+            add(g);
+          }
+        }
+      };
+      for (const f of home.funcs.sort((a, b) => linkIdx[a.index] - linkIdx[b.index])) add(f);
+      return parts;
+    });
+  };
+
+
+  const headFiles = (prelude, linkProtos) => {
+    const rt = splitRuntime(prelude.join('') + (feats ? feats.filter(f => !f.heavy).map(f => f.b + '\n').join('') : rawHead));
+    const header = rt.header +
+      `extern const u8 porf_fnflags[];\n${usesSyncAsync ? 'extern const u8 porf_fnneeds_coro[];\n' : ''}extern const u16 porf_fnlen[];\nextern const u32 porf_fnname[];\n` +
+      linkProtos.join('');
+    const files = [
+      { name: 'porf.h', c: header },
+      { name: 'porf_runtime.c', c: '#include "porf.h"\n' + (feats ? feats.filter(f => f.heavy).map(f => `#include "${f.name}"\n`).join('') : '') + runtimeRefs.map(proto).join('') + rt.impl + (feats ? feats.filter(f => f.heavy).map(f => f.impl).join('') : '') }
+    ];
+    if (feats) for (const f of feats) if (f.heavy) {
+      const deps = f.deps.map(d => `#include "${d.name}"\n`).join('');
+      files.push({ name: f.name, c: `#ifndef PORF_H${f.i}\n#define PORF_H${f.i}\n${deps}${f.header}\n#endif\n` });
+    }
+    return files;
+  };
+  const unitName = u => {
+    const name = units?.find(x => x.id === u)?.name;
+    // file names max out at 255 bytes, the id keeps it unique
+    return name ? name.replace(/^[/]/, '').replace(/[^\w.-]/g, '_').slice(-200) + '.' + u + '.c' : `porf_${u}.c`;
+  };
+  const unitFiles = new Map();
+  const renderUnit = u => {
+    const groups = funcsByUnit.has(u) ? splitUnit(u, SPLIT_BYTES) : [];
+    // main's first file also has the link tables
+    if (u === 'main') {
+      const parts = groups[0] ??= newParts();
+      const extra = unitParts.main ?? newParts();
+      parts.link = true;
+      parts.chunks.push(...extra.chunks, extra.out.join(''));
+      if (extra.raw) (parts.raw ??= []).push(...extra.raw);
+      for (const f of extra.refs) refer(parts, f);
+      Object.assign(parts.globals, extra.globals);
+      Object.assign(parts.fnbases, extra.fnbases);
+    }
+    const out = groups.map((group, i) => ({ name: unitName(u).replace(/\.c$/, groups.length > 1 ? `.${i}.c` : '.c'), c: unitText(u, group) }));
+    unitFiles.set(u, out);
+    if (stream) {
+      for (const x of out) stream(x);
+      // nothing else reads this unit's text
+      for (const f of funcsByUnit.get(u) ?? []) fnParts[f.index] = null;
+    }
+    return out;
+  };
+
+  // big split builds stream files as they are done, so porf.h assumes math and register calls
+  const stream = split && prefs.onFile && usesCoro && linkFuncs.length >= STREAM_FUNCS ? prefs.onFile : null;
+  let streamed = null, thunkFiles = [];
+  if (stream) {
+    usesMath = usesDynReg = true;
+    streamed = headFiles(preludeOf(), linkProtosOf());
+    for (const x of streamed) stream(x);
+    let parts = null;
+    const flush = () => {
+      thunkFiles.push({ name: `porf_thunks.${thunkFiles.length}.c`, c: unitText('thunks', parts) });
+      stream(thunkFiles.at(-1));
+      parts = null;
+    };
+    const add = (text, f) => {
+      parts ??= Object.assign(newParts(), { size: 0 });
+      parts.chunks.push(text);
+      if (f) refer(parts, f);
+      if ((parts.size += text.length) >= SPLIT_BYTES) flush();
+    };
+    add(thunkBase());
+    for (let i = 0; i < linkFuncs.length; i++) if (dynRegThunk(linkFuncs[i])) add(thunkText(linkFuncs[i], i), linkFuncs[i]);
+    if (parts) flush();
+  }
+
+  for (let i = 0; i < linkFuncs.length; i++) {
+    const f = linkFuncs[i];
+    renderFunc(f);
+    // one string per function, so its small pieces die young
+    if (split) {
+      const p = fnParts[f.index];
+      p.chunks = [ p.chunks.concat(p.out).join('') ];
+      p.out = [];
+    }
+    // last function of the unit
+    const u = unitOf(f);
+    if (stream && u !== 'main' && (i + 1 === linkFuncs.length || unitOf(linkFuncs[i + 1]) !== u)) renderUnit(u);
+  }
+
 
   // link unit head: static data image, globals, gc roots, per-function tables
   const link = [];
@@ -1632,39 +1925,7 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
     link.push('static void porf_data_init(void) {}\n\n');
   }
 
-  const proto = f => `${needsCoro(f) ? '' : 'PORF_CC '}${CT[f.retType]} ${fnSym(f)}(${needsCoro(f) ? 'porf_coro_call*' : f.params.map(p => CT[p.type]).join(', ') || 'void'});\n`;
-  const guard = f => {
-    if (!guardOf(f)) return '';
-    localNames = Object.create(null);
-    usedLocals = new Set();
-    const names = f.params.map(p => local(p.name));
-    emitBuf = [];
-    depth = 1;
-    activeTryDepth = 0;
-    renderStmt(guardOf(f));
-    const test = emitBuf.join('');
-    emitBuf = null;
-    return `static inline __attribute__((always_inline)) PORF_CC ${CT[f.retType]} guard_${fnSym(f)}(${f.params.map((p, i) => `${CT[p.type]} ${names[i]}`).join(', ') || 'void'}) {\n${test}  ${f.retType === T.none ? '' : 'return '}${fnSym(f)}(${names.join(', ')});\n}\n`;
-  };
-  const linkProtos = [
-    `${st}jsval porf_call_dynamic(jsval fn, jsval thisv, jsval newtv, i32 argc, jsbits* argv);\n`,
-    `${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr);\n`
-  ];
-  if (usesDynReg) {
-    linkProtos.push(`typedef PORF_CC jsval (*porf_thk_t)(${dynThunkParams});\n`, dynTableDecls());
-    for (let n = 0; n <= DYN_REGS; n++) linkProtos.push(`${split ? '' : 'static inline '}PORF_CC jsval porf_call${n}(${dynCallParams(n)});\n`);
-  }
-  if (usesSyncAsync) linkProtos.push(`${st}jsval porf_async_call_sync(u32 idx, jsval callee, u32 env, jsval thisv, jsval newtv, i32 argc, jsbits* argv);\n`);
-  if (usesCoro) {
-    // coroutine entry points called from user code / builtins above their definitions
-    linkProtos.push(`${st}jsval porf_coro_start(u8 flags, u32 idx, jsval callee, u32 env, jsval thisv, jsval newtv, i32 argc, jsbits* argv);\n`);
-    linkProtos.push(`${st}i32 __Porffor_coroutine_resume(jsval gen, jsval value, i32 mode);\n`);
-    linkProtos.push(`${st}jsval __Porffor_coroutine_value(jsval gen);\n`);
-    linkProtos.push(`${st}i32 __Porffor_coroutine_raw(jsval gen);\n`);
-    linkProtos.push(`${st}i32 __Porffor_coroutine_awaiting(jsval gen);\n`);
-    linkProtos.push(`${st}void __Porffor_coroutine_setRaw(i32 raw);\n`);
-    linkProtos.push(`${st}jsval __Porffor_coroutine_callee(jsval gen);\n`);
-  }
+  const linkProtos = linkProtosOf();
   if (!split) {
     for (const f of linkFuncs) link.push(proto(f));
     for (const x of linkProtos) link.push(x);
@@ -1722,55 +1983,16 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
   cur = partsOf('main');
   for (const f of linkFuncs) refer(cur, f);
 
-  const returnBoxed = (f, call) =>
-    f.retType === T.none ? `${call}; return JV_UNDEFINED;` :
-    f.retType === T.f64 ? `return porf_box_num(${call});` :
-    f.retType === T.jsval ? `return ${call};` :
-    `return porf_box_num((f64)${call});`;
-
-  // adapt a uniform dynamic-call ABI to f's signature
-  const dynInvokeCall = (f, v, sym = fnSym(f)) => {
-    const { pre, args } = invokeArgs(f, v);
-    const ret = returnBoxed(f, `${sym}(${args.join(', ')})`);
-    return pre.length ? `{ ${pre.join(' ')} ${ret} }` : ret;
-  };
-
   if (usesDynReg) {
-    const regsVoid = dynRegs().map((_, j) => `(void)a${j};`).join(' ');
-    emit(`${st}PORF_THK_ATTR PORF_CC jsval porf_thk_slow(${dynThunkParams}) {
-  jsbits argv[${DYN_REGS}] = { ${dynRegs().map((_, j) => `porf_pack(a${j})`).join(', ')} };
-  return porf_call_dynamic(porf_box((f64)(u32)ra, ${TYPES.function}), thisv, JV_UNDEFINED, (i32)(ra >> 32), argv);
-}
-${st}PORF_THK_ATTR PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
-  (void)ra; (void)thisv; ${regsVoid}
-  porf_unreachable("uncompiled function");
-  return JV_UNDEFINED;
-}
-`);
-    const thkOf = [];
-    for (let i = 0; i < linkFuncs.length; i++) {
-      const f = linkFuncs[i];
-      if (!dynRegThunk(f)) {
-        thkOf[i] = f.indirect || needsCoro(f) || isSyncAsync(f) ? 'porf_thk_slow' : 'porf_thk_bad';
-        continue;
-      }
-      const body = dynInvokeCall(f, {
-        env: '(*(u32*)(MEM + (u32)ra + 4))',
-        thisv: 'thisv',
-        callee: `porf_box((f64)(u32)ra, ${TYPES.function})`,
-        newtv: 'JV_UNDEFINED',
-        arg: j => j < DYN_REGS ? `a${j}` : 'JV_UNDEFINED'
-      });
-      emit(`${st}PORF_THK_ATTR PORF_CC jsval porf_thk_${i}(${dynThunkParams}) { (void)ra; (void)thisv; ${regsVoid} ${body} }\n`);
-      thkOf[i] = `porf_thk_${i}`;
-    }
+    const thkOf = linkFuncs.map(thunkName);
+    if (!stream) emit(thunkBase() + linkFuncs.map((f, i) => dynRegThunk(f) ? thunkText(f, i) : '').join(''));
     // offsets from the table itself need no dynamic relocations in pie
     emit(`#if PORF_THK_REL
 __asm__(".pushsection .rodata.porf_thk_rel,\\"a\\"\\n.p2align 2\\n.globl " PORF_ASYM(porf_thk_rel) "\\n.hidden " PORF_ASYM(porf_thk_rel) "\\n" PORF_ASYM(porf_thk_rel) ":\\n"
 ${thkOf.map(x => `  ".long " PORF_ASYM(${x}) " - " PORF_ASYM(porf_thk_rel) "\\n"`).join('\n')}
   ".popsection\\n");
 #else
-const porf_thk_t porf_thk_ptr[] = { ${thkOf.join(', ') || 'porf_thk_bad'} };
+${stream ? [ ...new Set(thkOf) ].map(x => `PORF_CC jsval ${x}(${dynThunkParams});\n`).join('') : ''}const porf_thk_t porf_thk_ptr[] = { ${thkOf.join(', ') || 'porf_thk_bad'} };
 #endif
 const u32 porf_thk_count = ${linkFuncs.length}u;
 `);
@@ -2060,187 +2282,17 @@ ${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr) 
       `int main(int argc, char** argv) {\n  porf_init(argc, argv);\n  ${gcEnabled ? 'volatile int porf_stack_anchor = 0;\n  porf_c_stack_top = (void*)&porf_stack_anchor;\n  ' : ''}porf_start();\n  return 0;\n}\n`);
   }
 
-  if (usesMath) prelude.splice(1, 0, '#include <math.h>\n');
-  // raw c may call the link prototypes
-  const rawHead = prefs.rawHead ? prefs.rawHead + '\n' : '';
-
-  // split builds: raw c including big library headers gets its own header, only for units using it
-  const LIBS = [
-    [ /#\s*include\s*<openssl\//, /\b(?:EVP|SSL|BIO|X509|ERR|RAND|PEM|OSSL|OPENSSL|EC|BN|RSA|HMAC|CRYPTO|ASN1|DH|DSA|OBJ|PKCS\d*|ENGINE|TLS|DTLS)_|\bSSL\b|\bBIO\b|\bX509\b|\bEVP\b/ ],
-    [ /#\s*include\s*<uv\.h>/, /\buv_|\bUV_/ ],
-    [ /#\s*include\s*<(?:zlib\.h|brotli\/|zstd)/, /\bz_stream|\b(?:deflate|inflate|crc32|adler32)\w*\s*\(|\bZ_[A-Z]|\bBrotli|\bBROTLI_|\bZSTD_/ ],
-    [ /#\s*include\s*<ada_c\.h>/, /\bada_/ ]
-  ];
-  let feats = null;
-  if (split && prefs.rawHeadBlocks?.length > 1) {
-    const all = prefs.rawHeadBlocks.map((b, i) => {
-      const rt = splitRuntime(b + '\n');
-      const lib = LIBS.find(([ inc ]) => inc.test(b));
-      return { i, b, unit: prefs.rawHeadUnits?.[i] ?? null, ...rt, names: declaredNames(rt.header), heavy: !!lib, api: lib?.[1] ?? null, name: `porf_h${i}.h` };
-    });
-    const refs = (text, f) => {
-      for (const n of f.names) if (text.includes(n) && new RegExp(`\\b${n}\\b`).test(text)) return true;
-      return false;
-    };
-    // so do blocks using one of those
-    for (let changed = true; changed;) {
-      changed = false;
-      for (const f of all) if (!f.heavy && all.some(d => d.heavy && d.i < f.i && refs(f.b, d))) { f.heavy = true; changed = true; }
-    }
-    if (all.some(f => f.heavy)) feats = all;
-    if (feats) for (const f of feats) f.deps = f.heavy ? feats.filter(d => d.heavy && d.i < f.i && (refs(f.b, d) || (d.api && d.api.test(f.b)))) : [];
-    if (feats) feats.uses = (text, u, f) => f.unit === u || refs(text, f) || (f.api && f.api.test(text));
-  }
-  const featIncludes = (text, u) => {
-    if (!feats) return '';
-    const need = new Set();
-    const add = f => { if (need.has(f)) return; for (const d of f.deps) add(d); need.add(f); };
-    for (const f of feats) if (f.heavy && feats.uses(text, u, f)) add(f);
-    return feats.filter(f => need.has(f)).map(f => `#include "${f.name}"\n`).join('');
-  };
-
-  const unitText = (u, parts) => {
-    const text = [];
-    if (split) {
-      text.push('#define PORF_SET_ONCE const\n#include "porf.h"\n');
-      // rendered first: their tests add to what the unit references
-      const protos = [ ...parts.refs ].sort((a, b) => linkIdx[a.index] - linkIdx[b.index]);
-      cur = parts;
-      const tests = protos.map(guard);
-      for (const x of Object.keys(parts.fnbases).sort()) text.push(`extern const u32 porf_fnbase_${x};\n`);
-      for (const x of Object.keys(parts.globals).sort()) text.push(`extern ${CT[globalTypes[x]]} ${globalNames[x]};\n`);
-      // copies call static runtime helpers
-      if (parts.copies?.length) text.push('#pragma clang diagnostic ignored "-Wstatic-in-inline"\n');
-      for (const f of protos) text.push(parts.copies?.[f.index] ? 'inline ' + proto(f) : proto(f));
-      for (const x of tests) text.push(x);
-      text.push('\n');
-      if (parts.link) text.push(link.join(''));
-    }
-    const out = text.concat(parts.chunks, parts.out).join('');
-    if (!feats) return out;
-    const at = out.indexOf('#include "porf.h"\n') + '#include "porf.h"\n'.length;
-    return out.slice(0, at) + featIncludes(parts.raw?.join('\n') ?? '', u) + out.slice(at);
-  };
-
+  // raw c and link guards may still need math.h
+  const prelude = preludeOf();
   if (!split) {
     const text = prelude.concat(link, rawHead);
     for (const u of unitOrder) if (unitParts[u]) text.push(unitText(u, unitParts[u]));
     return text.join('');
   }
-
-  const fnSize = f => fnParts[f.index].chunks[0].length;
-  const inlinable = f => fnParts[f.index] && !needsCoro(f) && !NEVER_INLINE.has(f.name) && !f.ast?._module && !runtimeRefs.includes(f) &&
-    (ALWAYS_INLINE.has(f.name) || fnSize(f) <= INLINE_BYTES);
-
-  // split a unit into files of about maxBytes: cluster functions with their callees, smallest first,
-  // then give each file c99 inline copies of small callees from other files
-  const splitUnit = (u, maxBytes) => {
-    const total = funcsByUnit.get(u).reduce((n, f) => n + fnSize(f), 0);
-    const count = Math.max(1, Math.ceil(total / maxBytes));
-    const homes = Array.from({ length: count }, () => ({ funcs: [], size: 0 }));
-    if (count === 1) homes[0].funcs = funcsByUnit.get(u);
-      else {
-        const unitFuncs = [ ...funcsByUnit.get(u) ].sort((a, b) => String(a.name) < String(b.name) ? -1 : String(a.name) > String(b.name) ? 1 : a.index - b.index);
-
-        // union-find by function index
-        const root = [], size = [];
-        for (const f of unitFuncs) {
-          root[f.index] = f.index;
-          size[f.index] = fnSize(f);
-        }
-        const find = i => {
-          while (root[i] !== i) i = root[i] = root[root[i]];
-          return i;
-        };
-
-        const edges = [];
-        for (const f of unitFuncs) {
-          for (const g of fnParts[f.index].refs) {
-            if (g !== f && unitOf(g) === u) edges.push([ f, g, inlinable(g) ? fnSize(g) : INLINE_BYTES + fnSize(g) ]);
-          }
-        }
-        edges.sort((a, b) => a[2] - b[2]);
-        for (const [ f, g ] of edges) {
-          const a = find(f.index), b = find(g.index);
-          if (a === b || size[a] + size[b] > maxBytes) continue;
-          root[b] = a;
-          size[a] += size[b];
-        }
-
-        const clusters = [], roots = [];
-        for (const f of unitFuncs) {
-          const r = find(f.index);
-          if (!clusters[r]) {
-            clusters[r] = [];
-            roots.push(r);
-          }
-          clusters[r].push(f);
-        }
-        for (const r of roots.sort((a, b) => size[b] - size[a])) {
-          const home = homes.reduce((min, x) => x.size < min.size ? x : min);
-          home.funcs.push(...clusters[r]);
-          home.size += size[r];
-        }
-      }
-
-    return homes.filter(home => home.funcs.length > 0).map(home => {
-      const parts = newParts();
-      parts.copies = [];
-      const own = [];
-      for (const f of home.funcs) own[f.index] = true;
-      const add = f => {
-        const p = fnParts[f.index];
-        if (!own[f.index]) parts.chunks.push('inline ');
-        parts.chunks.push(p.chunks[0]);
-        if (p.raw) (parts.raw ??= []).push(...p.raw);
-        Object.assign(parts.globals, p.globals);
-        Object.assign(parts.fnbases, p.fnbases);
-        for (const g of p.refs) {
-          refer(parts, g);
-          if (count > 1 && !own[g.index] && !parts.copies[g.index] && unitOf(g) === u && inlinable(g)) {
-            parts.copies[g.index] = true;
-            add(g);
-          }
-        }
-      };
-      for (const f of home.funcs.sort((a, b) => linkIdx[a.index] - linkIdx[b.index])) add(f);
-      return parts;
-    });
-  };
-
-
-  const rt = splitRuntime(prelude.join('') + (feats ? feats.filter(f => !f.heavy).map(f => f.b + '\n').join('') : rawHead));
-  const header = rt.header +
-    `extern const u8 porf_fnflags[];\n${usesSyncAsync ? 'extern const u8 porf_fnneeds_coro[];\n' : ''}extern const u16 porf_fnlen[];\nextern const u32 porf_fnname[];\n` +
-    linkProtos.join('');
-  const unitName = u => {
-    const name = units?.find(x => x.id === u)?.name;
-    // file names max out at 255 bytes, the id keeps it unique
-    return name ? name.replace(/^[/]/, '').replace(/[^\w.-]/g, '_').slice(-200) + '.' + u + '.c' : `porf_${u}.c`;
-  };
-  const files = [
-    { name: 'porf.h', c: header },
-    { name: 'porf_runtime.c', c: '#include "porf.h"\n' + (feats ? feats.filter(f => f.heavy).map(f => `#include "${f.name}"\n`).join('') : '') + runtimeRefs.map(proto).join('') + rt.impl + (feats ? feats.filter(f => f.heavy).map(f => f.impl).join('') : '') }
-  ];
-  if (feats) for (const f of feats) if (f.heavy) {
-    const deps = f.deps.map(d => `#include "${d.name}"\n`).join('');
-    files.push({ name: f.name, c: `#ifndef PORF_H${f.i}\n#define PORF_H${f.i}\n${deps}${f.header}\n#endif\n` });
-  }
-  for (const u of unitOrder) {
-    const groups = funcsByUnit.has(u) ? splitUnit(u, SPLIT_BYTES) : [];
-    // main's first file also has the link tables
-    if (u === 'main') {
-      const parts = groups[0] ??= newParts();
-      const extra = unitParts.main ?? newParts();
-      parts.link = true;
-      parts.chunks.push(...extra.chunks, extra.out.join(''));
-      if (extra.raw) (parts.raw ??= []).push(...extra.raw);
-      for (const f of extra.refs) refer(parts, f);
-      Object.assign(parts.globals, extra.globals);
-      Object.assign(parts.fnbases, extra.fnbases);
-    }
-    groups.forEach((group, i) => files.push({ name: unitName(u).replace(/\.c$/, groups.length > 1 ? `.${i}.c` : '.c'), c: unitText(u, group) }));
-  }
+  const files = streamed ?? headFiles(prelude, linkProtos);
+  if (streamed && headFiles(prelude, linkProtos).some((x, i) => x.c !== streamed[i].c)) throw new Error('streamed porf.h differs from the final one');
+  files.push(...thunkFiles);
+  for (const u of unitOrder) files.push(...(unitFiles.get(u) ?? renderUnit(u)));
   return { files };
 };
 

@@ -6,7 +6,7 @@ import './prefs.js';
 
 const fs = (typeof process?.version !== 'undefined' ? (await import('node:fs')) : undefined);
 const path = (typeof process?.version !== 'undefined' ? (await import('node:path')).default : undefined);
-const { execSync, spawnSync } = (typeof process?.version !== 'undefined' ? (await import('node:child_process')) : {});
+const { execSync, spawnSync, spawn } = (typeof process?.version !== 'undefined' ? (await import('node:child_process')) : {});
 const uwebsockets = (typeof process?.version !== 'undefined' ? (await import('./uwebsockets.js')) : undefined);
 const ada = (typeof process?.version !== 'undefined' ? (await import('./ada.js')) : undefined);
 
@@ -106,12 +106,18 @@ export default (code, module = Prefs.module, opts = {}) => {
   const outDir = !!outFile && !cFileOut && (target === 'c' || outFile.endsWith('/') || (fs.existsSync(outFile) && fs.statSync(outFile).isDirectory()));
   const split = !!cg.units && (target === 'native' || outDir);
 
-  if (logProgress) progressStart('rendering C...');
-  const t4 = performance.now();
-  const cOut = render({ ...cg, prefs: { ...cg.prefs, split } });
-  const c = typeof cOut === 'string' ? cOut : cOut.c;
-  // stop the render spinner on every target, or the native path's setInterval spins forever
-  if (logProgress) progressDone('rendered C', t4);
+  // split native builds render inside the compile step
+  let cOut = null, c = null;
+  const renderC = onFile => {
+    if (logProgress) progressStart('rendering C...');
+    const t4 = performance.now();
+    cOut = render({ ...cg, prefs: { ...cg.prefs, split, onFile } });
+    c = typeof cOut === 'string' ? cOut : cOut.c;
+    // stop the render spinner on every target, or the native path's setInterval spins forever
+    if (logProgress) progressDone('rendered C', t4);
+    return cOut;
+  };
+  if (target !== 'native' || !split) renderC();
 
   if (target === 'c') {
     if (split) {
@@ -206,36 +212,89 @@ export default (code, module = Prefs.module, opts = {}) => {
       ];
 
       // content-cached units: only changed ones recompile, all of them when porf.h or flags change
-      const compileUnits = (files, cc, cxx) => {
-        const entry = globalThis.file[0] === '/' ? globalThis.file : process.cwd() + '/' + globalThis.file;
-        const buildDir = `${process.env.HOME}/.cache/porffor/build/${hashId(entry)}`;
+      const buildDirOf = () => `${process.env.HOME}/.cache/porffor/build/${hashId(globalThis.file[0] === '/' ? globalThis.file : process.cwd() + '/' + globalThis.file)}`;
+      const compileUnits = (files, cc, cxx, first = []) => {
+        const buildDir = buildDirOf();
         fs.mkdirSync(buildDir, { recursive: true });
         // polyfill units (Temporal, its tz data, Intl) are rarely hot: size over speed
         const job = 'case "$0" in *.cpp) exec ' + cxx + ' "$0" -o "${0%.cpp}.o";; */porf_temporal.c|*/porf_temporal.*.c|*/porf_tz.c|*/porf_tz.*.c|*/porf_intl.c|*/porf_intl.*.c) exec ' + cc + ' -Oz "$0" -o "${0%.c}.o";; *) exec ' + cc + ' "$0" -o "${0%.c}.o";; esac';
+        const xargs = 'xargs -0 -P ' + (Prefs.j ?? '$(getconf _NPROCESSORS_ONLN)') + " -n 1 sh -c '" + job + "'";
         const stampFile = `${buildDir}/flags`;
         let stale = !fs.existsSync(stampFile) || fs.readFileSync(stampFile, 'utf8') !== job;
-        const changed = [], objects = [];
-        for (const { name, c } of files) {
+        fs.writeFileSync(stampFile, job);
+        const changed = [], added = new Set();
+        let queue = null;
+        const add = ({ name, c }) => {
           const path = `${buildDir}/${name}`;
           const same = !stale && fs.existsSync(path) && fs.readFileSync(path, 'utf8') === c;
           if (!same) fs.writeFileSync(path, c);
-          if (name.endsWith('.h')) { stale ||= !same; continue; }
+          added.add(name);
+          if (name.endsWith('.h')) {
+            stale ||= !same;
+            return;
+          }
           const object = path.replace(/\.c(pp)?$/, '.o');
-          objects.push(object);
           if (!same || !fs.existsSync(object)) {
             fs.rmSync(object, { force: true });
             changed.push({ path, size: c.length });
+            queue?.push(path);
+          }
+        };
+
+        // one fifo feeds xargs without blocking the render, the other returns its exit status
+        if (typeof files === 'function' && spawn && process.platform !== 'win32') {
+          const qf = `${buildDir}/.queue-${process.pid}`, sf = `${buildDir}/.status-${process.pid}`;
+          for (const x of [ qf, sf ]) fs.rmSync(x, { force: true });
+          if (spawnSync('mkfifo', [ qf, sf ]).status === 0) {
+            const fd = fs.openSync(qf, fs.constants.O_RDWR | fs.constants.O_NONBLOCK);
+            spawn('sh', [ '-c', `${xargs} < "$0"; echo $? > "$1"`, qf, sf ], { stdio: [ 'ignore', 'inherit', 'inherit' ] });
+            const pending = [];
+            const pump = () => {
+              while (pending.length > 0) {
+                try {
+                  fs.writeSync(fd, pending[0]);
+                } catch (e) {
+                  if (e.code === 'EAGAIN') return;
+                  throw e;
+                }
+                pending.shift();
+              }
+            };
+            queue = {
+              push: path => {
+                pending.push(path + '\0');
+                pump();
+              },
+              finish: () => {
+                const wfd = fs.openSync(qf, 'w');
+                for (const x of pending) fs.writeSync(wfd, x);
+                fs.closeSync(wfd);
+                fs.closeSync(fd);
+                const status = fs.readFileSync(sf, 'utf8').trim();
+                for (const x of [ qf, sf ]) fs.rmSync(x, { force: true });
+                if (status !== '0') throw new Error(`compiling units failed (xargs exit ${status})`);
+              }
+            };
           }
         }
-        fs.writeFileSync(stampFile, job);
 
+        for (const x of first) add(x);
+        // headers first (they make units stale), then biggest first
+        const all = typeof files === 'function' ? files(queue ? add : undefined) : files;
+        const rest = all.filter(x => !added.has(x.name));
+        for (const x of rest) if (x.name.endsWith('.h')) add(x);
+        for (const x of rest.filter(x => !x.name.endsWith('.h')).sort((a, b) => b.c.length - a.c.length)) add(x);
+
+        // link in file order, not compile order
+        const objects = [ ...first, ...all ].filter(x => !x.name.endsWith('.h')).map(x => `${buildDir}/${x.name}`.replace(/\.c(pp)?$/, '.o'));
         if (logProgress) progressStart(`compiling ${changed.length}/${objects.length} units (using ${cc.split(' ')[0]})...`);
         const t5 = performance.now();
-        if (changed.length > 0) {
-          // biggest first, so no long unit starts last
-          changed.sort((a, b) => b.size - a.size);
-          execSync('xargs -0 -P ' + (Prefs.j ?? '$(getconf _NPROCESSORS_ONLN)') + " -n 1 sh -c '" + job + "'", { input: changed.map(x => x.path).join('\0'), stdio: [ 'pipe', 'inherit', 'inherit' ] });
-        }
+        if (queue) queue.finish();
+          else if (changed.length > 0) {
+            // biggest first, so no long unit starts last
+            changed.sort((a, b) => b.size - a.size);
+            execSync(xargs, { input: changed.map(x => x.path).join('\0'), stdio: [ 'pipe', 'inherit', 'inherit' ] });
+          }
         if (logProgress) progressDone(`compiled ${changed.length}/${objects.length} units (using ${cc.split(' ')[0]})`, t5);
         // thousands of object paths overflow the linker's arguments
         fs.writeFileSync(`${buildDir}/objects`, objects.map(x => JSON.stringify(x)).join('\n'));
@@ -250,7 +309,12 @@ export default (code, module = Prefs.module, opts = {}) => {
       // the shim is the same for every program, cached per compiler and flags
       const shimObj = uws ? path.join(path.dirname(uws.archive), `porf_uws-${hashId(cxxUnits + '\n' + uws.unit.c)}.o`) : null;
       const shimCached = !!shimObj && fs.existsSync(shimObj);
-      const objects = split ? compileUnits(uws && !shimCached ? [ uws.unit, ...cOut.files ] : cOut.files, ccUnits, cxxUnits) : null;
+      const objects = split ? compileUnits(cOut ? cOut.files : add => renderC(add && (x => {
+        add(x);
+        // only pgo's second build reads it back
+        const file = `${buildDirOf()}/${x.name}`;
+        Object.defineProperty(x, 'c', { get: () => fs.readFileSync(file, 'utf8') });
+      })).files, ccUnits, cxxUnits, uws && !shimCached ? [ uws.unit ] : []) : null;
       if (objects && uws) {
         const buildDir = objects[0].slice(1, objects[0].lastIndexOf('/'));
         if (!shimCached) {
