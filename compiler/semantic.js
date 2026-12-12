@@ -91,6 +91,10 @@ const markWrite = node => {
     if (variable) {
       variable.node._writes = (variable.node._writes ?? 0) + 1;
       if (variable.node.type === 'FunctionDeclaration') variable.node._reassigned = true;
+      // write positions, and whether another function writes it (class fields run in their own)
+      const func = scopes[scopes.lastFuncs.at(-1)];
+      if (variable.func !== func || classFieldInitializerFunc === func || classStaticFunc === func) variable.node._foreignWrite = true;
+      (variable.node._writeAt ??= []).push(node.start);
     }
     return;
   }

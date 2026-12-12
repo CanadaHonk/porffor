@@ -3502,14 +3502,23 @@ const runsNoCode = (scope, node) => {
   return t === 'Literal' || (t === 'Identifier' && !ifIdentifierErrors(scope, node)) || t === 'ThisExpression';
 };
 
+// a binding only its own function writes is unchanged by from..to unless it writes it or suspends
+let dynamicScope, suspendAt;
+const unwrittenIn = (ident, from, to) => {
+  const v = !dynamicScope && ident?.type === 'Identifier' && ident._resolvedVariable;
+  if (!v || v.node._foreignWrite || v.inParams || typeof from !== 'number' || typeof to !== 'number') return false;
+  if (v.kind !== 'let' && (v.kind !== 'var' || v.scope?.type === 'Program')) return false;
+  return !v.node._writeAt?.some(x => x >= from && x < to) && !suspendAt.some(x => x >= from && x < to);
+};
+
 // x @= y reads x before y, which may reassign it (x += (x = 1))
-const readBeforeRight = (scope, cur, right) => runsNoCode(scope, right) ? cur : snapshot(scope, cur);
+const readBeforeRight = (scope, cur, right, target = null) => runsNoCode(scope, right) || unwrittenIn(target, right.start, right.end) ? cur : snapshot(scope, cur);
 
 // copy reads a later argument may change (f(x, x++))
 const generateArgs = (scope, args) => {
   let last = args.length - 1;
   while (last >= 0 && runsNoCode(scope, args[last])) last--;
-  return args.map((a, i) => i < last ? snapshot(scope, generate(scope, a)) : reuse(scope, generate(scope, a)));
+  return args.map((a, i) => i < last && !unwrittenIn(a, args[i + 1].start, args[last].end) ? snapshot(scope, generate(scope, a)) : reuse(scope, generate(scope, a)));
 };
 
 const generateAssign = (scope, decl, valueUnused = false) => {
@@ -3859,7 +3868,7 @@ const generateAssign = (scope, decl, valueUnused = false) => {
   }
 
   // compound assignment: left @= right -> left = left @ right
-  const cur = readBeforeRight(scope, isGlobal ? Global(name, globals[name]?.type ?? T.jsval) : Local(name, scope.locals[name]?.type ?? T.jsval), decl.right);
+  const cur = readBeforeRight(scope, isGlobal ? Global(name, globals[name]?.type ?? T.jsval) : Local(name, scope.locals[name]?.type ?? T.jsval), decl.right, decl.left);
   const appended = op === '+' && decl.left._resolvedVariable?.node._appended;
   const right = generate(scope, decl.right);
   const newVal = appended
@@ -3914,6 +3923,15 @@ const letAssignedClasses = program => {
     }
   };
   rewrite(program);
+};
+
+// with or direct eval anywhere, and where code can suspend
+const scanDynamicScope = node => {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) return node.forEach(scanDynamicScope);
+  if (node.type === 'WithStatement' || node._evalParsed || (node.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === 'eval')) dynamicScope = true;
+  if (node.type === 'YieldExpression' || node.type === 'AwaitExpression' || (node.type === 'ForOfStatement' && node.await)) suspendAt.push(node.start);
+  for (const k in node) if (k[0] !== '_') scanDynamicScope(node[k]);
 };
 
 const globalHash = (scope, name) => {
@@ -7014,6 +7032,8 @@ export default (program, opts = {}) => {
   if (mayHaveBigInt) usedTypes.add(TYPES.bigint);
   definedKeys = collectDefinedKeys(program);
   globalObjectUsed = usesGlobalObject(program, !Prefs.module);
+  dynamicScope = false, suspendAt = [];
+  scanDynamicScope(program);
   if (Prefs.p) {
     // skip statements the linker appends
     const last = getLastNode(program.body.filter(x => !x._linkerAppended));
