@@ -196,14 +196,17 @@ const lookupAndConnect = (socket, options) => {
   }
 
   socket._host = host;
-  const family = options.family === 'IPv4' ? 4 : options.family === 'IPv6' ? 6 : options.family | 0;
+  const family = options.family === 'IPv4' ? 4 : options.family === 'IPv6' ? 6 : options.family;
   const lookup = options.lookup || dnsLookup;
-  lookup(host, { family, hints: options.hints || (family ? 0 : ADDRCONFIG), all: true }, (err, addresses) => {
+  const opts = { family, hints: options.hints || (family ? 0 : ADDRCONFIG) };
+  if (!family && !localAddress && (options.autoSelectFamily ?? autoSelectFamily)) opts.all = true;
+  lookup(host, opts, (err, addresses, resolvedFamily) => {
     if (!socket.connecting) return;
     if (err) {
       socket.emit('lookup', err, undefined, undefined, host);
       return nextTick(() => socket.destroy(err));
     }
+    if (!opts.all) addresses = [ { address: addresses, family: resolvedFamily } ];
     for (const { address, family } of addresses) socket.emit('lookup', null, address, family, host);
     const first = addresses[0];
     if (!isIP(first?.address)) return nextTick(() => socket.destroy(errInvalidIpAddress(first?.address)));
