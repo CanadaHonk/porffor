@@ -511,6 +511,7 @@ export const __Porffor_dirObject = (obj: any, colors: boolean, depth: number, sh
     return;
   }
 
+  if (!__Porffor_printEnter(obj)) return;
   Porffor.printStatic('{ ');
   for (let i: i32 = 0; i < keysLen; i++) {
     const key: any = keys[i];
@@ -527,6 +528,7 @@ export const __Porffor_dirObject = (obj: any, colors: boolean, depth: number, sh
   }
 
   Porffor.printStatic(' }');
+  __Porffor_printLeave();
 };
 
 export const __console_dir = (obj: any, options: any): void => {
@@ -543,6 +545,7 @@ export const __console_dir = (obj: any, options: any): void => {
   }
 
   __Porffor_consoleIndent();
+  if (printStack != 0) (printStack as any[]).length = 0;
   __Porffor_dirObject(obj, colors, depth, showHidden);
   Porffor.printStatic('\n');
 };
