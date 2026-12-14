@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 // 20.4.1.1 Symbol ([ description ])
 // https://tc39.es/ecma262/#sec-symbol-description
 export const Symbol = function (description: any): Symbol {

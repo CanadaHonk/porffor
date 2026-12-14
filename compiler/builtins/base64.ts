@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 export const btoa = (input: bytestring): bytestring => {
   // todo: throw on invalid chars
 

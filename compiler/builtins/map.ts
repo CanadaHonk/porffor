@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 export const __Map_prototype_size$get = function (this: Map) {
   const keys: any[] = Porffor.IR.loadI32(this, 0);
   return keys.length - Porffor.IR.loadI32(this, 16);

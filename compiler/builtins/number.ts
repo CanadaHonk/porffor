@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 // 21.1.1.1 Number (value)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-number-constructor-number-value
 export const Number = function (value: any): number|any {

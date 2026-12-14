@@ -1,5 +1,4 @@
 // @porf --closures
-import type {} from './porffor.d.ts';
 
 const pendingRejections: any[] = [];
 // host event loop step for awaitSync before it deadlocks

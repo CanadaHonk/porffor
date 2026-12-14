@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 let __Porffor_json_bufLimit: i32 = 0;
 // wide chars are buffered as uppercase \uXXXX escapes, widened at the end
 let __Porffor_json_wide: boolean = false;

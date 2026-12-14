@@ -1,5 +1,4 @@
 // @porf --closures
-import type {} from './porffor.d.ts';
 
 export const __Porffor_decorate_check = (value: any): any => {
   if (Porffor.type(value) != Porffor.TYPES.function) throw new TypeError('Decorators must return a function');

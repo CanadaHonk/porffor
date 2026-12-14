@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 export const __Math_hypot = (...args: any[]): number => {
   const len: i32 = args.length;
   let out: number = 0;

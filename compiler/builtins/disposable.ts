@@ -1,5 +1,4 @@
 // @porf --closures
-import type {} from './porffor.d.ts';
 
 // resource lists are flat [ value, method, hint ] triples (hint: 0 sync-dispose, 1 async-dispose)
 

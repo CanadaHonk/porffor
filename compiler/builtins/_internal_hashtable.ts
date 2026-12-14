@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 // shared ordered hash table core (Map/Set/WeakMap/WeakSet)
 // container: { keys array @0, vals array or 0 @4, buckets @8, bucket capacity @12, tombstones @16 }
 // buckets: i32 slots, lazily allocated, 0 = empty, -1 = deleted, else key index + 1

@@ -1,6 +1,6 @@
 import * as PrecompiledBuiltins from './builtins_precompiled.js';
 import { TYPES, TYPE_NAMES, ERROR_NAMES } from './types.js';
-import { Bin, Un, T, K, Const, JvConst, Box, JvType, JvNum, JvPtr, JvIsNum, Select, Convert, Reinterpret, CONVERT_SIGNED, N_KIND, N_TYPE, N_A, N_B, Local, Assign, Call, CallDynamic, If, TypeSwitch, Return, RawC, BlockStmt, Store } from './ir.js';
+import { Bin, Un, T, K, Const, JvConst, Box, JvType, JvNum, JvPtr, JvIsNum, Select, Convert, CONVERT_SIGNED, N_KIND, N_TYPE, N_A, N_B, Local, Assign, Call, CallDynamic, If, TypeSwitch, Return, RawC, BlockStmt, Store } from './ir.js';
 import './prefs.js';
 
 const f64FromBytes = bytes => {
@@ -779,13 +779,6 @@ ${body}` ]
   _.__Porffor_funcLut_coroKind = lutFn(TYPES.number, 'return porf_box_num((f64)(porf_fnflags[idx] & 7u));');
   _.__Porffor_funcLut_name = lutFn(TYPES.bytestring, `return porf_box((f64)porf_fnname[idx], ${TYPES.bytestring});`);
 
-  _.__Porffor_number_getExponent = {
-    params: [ { name: 'x', type: T.f64 } ],
-    retType: T.i32,
-    returnType: TYPES.number,
-    body: [ Return(Bin('-', T.i32, Convert(T.i32, Bin('&', T.u64, Bin('>>', T.u64, Reinterpret(T.u64, Local('x', T.f64)), Const(T.u64, 52)), Const(T.u64, 0x7ff))), Const(T.i32, 1023))) ]
-  };
-
   const x64 = Local('x', T.i64);
   _.__Porffor_bigint_fromU64 = {
     params: [ { name: 'x', type: T.i64 } ],
@@ -833,13 +826,6 @@ if (digits == 0) return 0;
 if (digits == 1) return sign * (i64)(u64)*(u32*)(MEM + ptr + 4);
 if (digits > 2) ptr += (digits - 2) * 4;
 return sign * (i64)((((u64)*(u32*)(MEM + ptr + 4)) << 32) + (u64)*(u32*)(MEM + ptr + 8));` ]
-  };
-
-  _.__Porffor_memorySize = {
-    params: [],
-    retType: T.i32,
-    returnType: TYPES.number,
-    body: [ RawC`return (i32)porf_heap_committed;` ]
   };
 
   _.__Porffor_gc = {

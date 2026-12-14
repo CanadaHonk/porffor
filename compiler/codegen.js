@@ -2,7 +2,7 @@ import {
   K, T, FX, N_KIND, N_TYPE, N_FX, N_A, N_B, N_C,
   Const, JvConst, DataRef, Local, Global, Assign,
   Bin, Un, Select, Convert, CONVERT_SIGNED, StrJoin, CONVERT_RANGE_KNOWN, CONVERT_CHECKED,
-  Reinterpret, Box, JvType, JvNum, JvPtr, JvBits, JvIsNum, Eq, Add, Cmp, JvTruthy, JvFalsy, JvNullish,
+  Box, JvType, JvNum, JvPtr, JvBits, JvIsNum, Eq, Add, Cmp, JvTruthy, JvFalsy, JvNullish,
   Load, Store, MemCopy, MemFill,
   If, Loop, Break, Continue, BlockStmt, TypeSwitch, Return,
   Call, CallDynamic, Try, Throw, ThrowNew, Await, Yield,
@@ -1435,10 +1435,7 @@ const usesAnyType = types => {
 };
 
 const builtinGlobal = (name, type, init) => {
-  if (!(name in globals)) {
-    const idx = globals['#ind']++;
-    globals[name] = { idx, type };
-  }
+  if (!(name in globals)) globals[name] = { type };
   if (init !== undefined && !includedBuiltinGlobalInits.has(name)) {
     includedBuiltinGlobalInits.add(name);
     builtinGlobalInits.push(Assign(Global(name, type), init));
@@ -1470,7 +1467,6 @@ const irBuiltinHelpers = (scope, name, def) => ({
     }
     return dataSeg('builtins', key, bytes);
   },
-  remapAllocSite: id => id,
   global: builtinGlobal,
   // define script globals once, then sync only changed bindings on access
   globalThisUserSync: (objJv, initial, sync) => {
@@ -1837,13 +1833,7 @@ const getNodeType = (scope, node) => {
     if (types.includes(TYPES.string) || !node.quasis.every(x => byteStringable(x.value.cooked))) ret = TYPES.string;
       else if (types.every(t => t === TYPES.number || t === TYPES.boolean || t === TYPES.undefined || t === TYPES.bigint || t === TYPES.bytestring)) ret = TYPES.bytestring;
   }
-  else if (node.type === 'TaggedTemplateExpression') {
-    switch (node.tag.name) {
-      case '__Porffor_bs': ret = TYPES.bytestring; break;
-      case '__Porffor_s': ret = TYPES.string; break;
-      default: ret = getNodeType(scope, { type: 'CallExpression', callee: node.tag, arguments: [] });
-    }
-  }
+  else if (node.type === 'TaggedTemplateExpression') ret = getNodeType(scope, { type: 'CallExpression', callee: node.tag, arguments: [] });
   else if (node.type === 'ThisExpression') {
     if (node._closureThisFunc) return getNodeType(scope, closureEnvNode(scope, '#this', node._closureThisFunc));
     if (scope.overrideThisType) ret = scope.overrideThisType;
@@ -2183,10 +2173,8 @@ const generateIRIntrinsic = (scope, op, args) => {
     const out = Store(ct, ptr, off, value, unaligned);
     return out;
   }
-  if (op === 'bitsToF32') return Reinterpret(T.f64, rawI32(a(0)), 'bitsToF32');
-  if (op === 'f32ToBits') return Reinterpret(T.i32, numValue(a(0)), 'f32ToBits');
-  if (op === 'bitsToF64') return Reinterpret(T.f64, a(0));
-  if (op === 'f64ToBits') return Reinterpret(T.u64, a(0));
+  if (op === 'bitsToF32') return Un(op, T.f64, rawI32(a(0)));
+  if (op === 'f32ToBits') return Un(op, T.i32, numValue(a(0)));
   if (op === 'copy') return MemCopy(rawPtr(a(0)), rawPtr(a(1)), rawI32(a(2)));
   if (op === 'fill') return MemFill(rawPtr(a(0)), rawI32(a(1)), rawI32(a(2)));
   if (op === 'ptr')  return JvPtr(generate(scope, args[0]));
@@ -4890,11 +4878,11 @@ const byteStringable = str => {
 // big regexp unicode tables and v-mode classes are only linked in when some string could name them / be v flags
 const regexTableUses = [ [ /sc=|scx=|Script/, '__Porffor_regex_ucdScUsed' ], [ /Emoji/, '__Porffor_regex_ucdStrsUsed' ], [ /^[dgimsuy]*v[dgimsuyv]*$/, '__Porffor_regex_vUsed' ] ];
 
-const makeString = (scope, str, bytestring = true) => {
+const makeString = (scope, str) => {
   if (!globalThis.precompile) for (const [ re, marker ] of regexTableUses) {
     if (!(marker in funcIndex) && re.test(str)) includeBuiltin(scope, marker);
   }
-  for (let i = 0; i < str.length; i++) if (str.charCodeAt(i) > 0xFF) { bytestring = false; break; }
+  const bytestring = byteStringable(str);
   typeUsed(scope, bytestring ? TYPES.bytestring : TYPES.string);
 
   if (str.length === 0) return valOf(Const(T.u32, 0), bytestring ? TYPES.bytestring : TYPES.string);
@@ -6051,35 +6039,11 @@ const generateTaggedTemplate = (scope, decl) => {
     return valUndefined();
   }
 
-  const intrinsics = {
-    __proto__: null,
-
-    // a native library the program must link
-    __Porffor_link: str => {
-      if (Prefs.safe) throw new Error('Porffor.link is not allowed in --safe');
-      linkLibs.add(str.trim());
-      return valUndefined();
-    },
-
-    __Porffor_bs: str => makeString(scope, str, true),
-    __Porffor_s: str => makeString(scope, str, false)
-  };
-
-  if (decl.tag.name in intrinsics) {
-    let str = quasis[0].value.raw;
-
-    for (let i = 0; i < expressions.length; i++) {
-      const e = expressions[i];
-      if (!e.name) {
-        if (e.type === 'BinaryExpression' && e.operator === '+' && e.left.type === 'Identifier' && e.right.type === 'Literal') {
-          str += lookupName(scope, e.left.name)[0].idx + e.right.value;
-        }
-      } else str += lookupName(scope, e.name)[0].idx;
-
-      str += quasis[i + 1].value.raw;
-    }
-
-    return intrinsics[decl.tag.name](str);
+  if (decl.tag.name === '__Porffor_link') {
+    if (Prefs.safe) throw new Error('Porffor.link is not allowed in --safe');
+    if (expressions.length) throw new Error('Porffor.link expects a literal');
+    linkLibs.add(quasis[0].value.raw.trim());
+    return valUndefined();
   }
 
   const strings = reuseNamed(scope, generate(scope, {
@@ -6988,7 +6952,6 @@ let globals, funcs, funcsByIndex, funcIndex, funcNameCollisions, currentFuncInde
 export default (program, opts = {}) => {
   const entryName = opts.entryName ?? '#main';
   globals = Object.create(null);
-  globals['#ind'] = 0;
   funcs = []; funcsByIndex = [];
   funcIndex = Object.create(null);
   funcNameCollisions = Object.create(null);
@@ -7205,7 +7168,6 @@ export default (program, opts = {}) => {
 
   const renderGlobals = [];
   for (const name in globals) {
-    if (name === '#ind') continue;
     renderGlobals.push({ name, type: globals[name].type ?? T.jsval });
   }
 

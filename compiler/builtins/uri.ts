@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 export const __Porffor_uriHexDigit = (c: i32): i32 => {
   if (c >= 48 && c <= 57) return c - 48;  // 0-9
   if (c >= 65 && c <= 70) return c - 55;  // A-F

@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 // shares the ordered hash table container from map.ts (vals slot @4 = 0)
 
 export const __Set_prototype_size$get = function (this: Set) {

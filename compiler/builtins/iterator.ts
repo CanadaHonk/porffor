@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 // https://tc39.es/ecma262/#sec-iterator-objects
 // iterator records are generator.ts's [ iterator, next, done, kind ] arrays, always kind 1 here
 

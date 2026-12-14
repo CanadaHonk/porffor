@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 export const __Porffor_concatStrings = (a: any, b: any): any => {
   if ((Porffor.type(a) | 0b10000000) != Porffor.TYPES.bytestring) {
     // a is not string or bytestring

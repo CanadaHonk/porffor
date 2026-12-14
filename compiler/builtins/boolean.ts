@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 // 20.3.1.1 Boolean (value)
 // https://tc39.es/ecma262/#sec-boolean-constructor-boolean-value
 export const Boolean = function (value: any): boolean|any {

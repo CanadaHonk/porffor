@@ -1,5 +1,4 @@
 // @porf --closures
-import type {} from './porffor.d.ts';
 
 // regexp engine v2: pattern -> ast -> analyze -> bytecode -> backtracking interpreter
 //

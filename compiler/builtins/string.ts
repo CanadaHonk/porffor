@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 export const __Porffor_strcmp = (a: any, b: any): boolean => {
   // a and b must be string or bytestring
   let eq: i32 = 0;

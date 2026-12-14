@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 export const Array = function (...args: any[]): any[] {
   const argsLen: number = args.length;
   if (argsLen == 0) {

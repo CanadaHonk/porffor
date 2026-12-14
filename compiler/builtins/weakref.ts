@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 export const WeakRef = function (target: any): WeakRef {
   if (!new.target) throw new TypeError("Constructor WeakRef requires 'new'");
 

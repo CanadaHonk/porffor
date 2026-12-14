@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 export const __WeakSet_prototype_has = function (this: WeakSet, value: any) {
   return Porffor.callThis(__Set_prototype_has, this as Set, value);
 };

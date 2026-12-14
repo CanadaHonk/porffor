@@ -48,13 +48,9 @@ export const K = {
 
   // arithmetic / compare / bits - op strings are C operators
   Bin: k++,      // a: op string, b: left, c: right  (type = operand type; cmp result i32)
-  Un: k++,       // a: op string ('neg','!','~','abs','floor','ceil','trunc','round','nearest','sqrt','clz','ctz','popcnt','touint32'), b: value
+  Un: k++,       // a: op string, b: value
   Select: k++,   // a: cond, b: then, c: else
-
-  // conversions
   Convert: k++,  // type = to; a: from type, b: value, c: signed|rangeKnown flags
-  Reinterpret: k++, // type = to (f64|u64|i32); a: value, b: mode|null
-  Canon: k++,    // a: f64 value - NaN canonicalization
 
   // jsval
   Box: k++,      // a: value expr, b: type expr (Const i32 typeId when static)
@@ -62,7 +58,6 @@ export const K = {
   JvNum: k++,    // a: jsval
   JvPtr: k++,    // a: jsval
   JvBits: k++,   // a: jsval -> u64
-  JvFromBits: k++, // a: u64 -> jsval
   JvIsNum: k++,  // a: jsval -> i32
   Eq: k++,       // a: strict bool, b, c: jsvals -> i32 (JS == / ===)
   Add: k++,      // a, b: jsvals -> jsval (JS +: string concat or numeric)
@@ -81,10 +76,8 @@ export const K = {
   Break: k++,    // a: label|null
   Continue: k++, // a: label|null
   Block: k++,    // a: stmts[], b: label|null
-  Switch: k++,   // a: subject (i32), b: cases [[values[], stmts[]]...], c: default stmts[]|null
   TypeSwitch: k++, // a: subject (jsval expr | i32 type expr), b: cases [[typeIds[], stmts[]]...], c: default stmts[]|null
   Return: k++,   // a: value expr|null
-  Unreachable: k++, // a: msg string|null
 
   // calls
   Call: k++,     // type = return type; a: func ref (index|name), b: args[]
@@ -100,7 +93,7 @@ export const K = {
   Yield: k++,    // a: jsval -> jsval, b: 1 = yield* (throw/return arrive as values)
 
   // alloc / gc
-  Alloc: k++,    // a: bytes expr, b: typeId, c: [siteId, raw]
+  Alloc: k++,    // a: bytes expr, b: typeId
   GcBarrier: k++,// a: ptr expr, b: type expr, c: 1 if the container was allocated with its type (card only)
 
   // JS structure
@@ -112,7 +105,6 @@ export const K = {
 
   // escape hatches
   RawC: k++,     // a: template strings, b: interpolations
-  Reserved: k++,
   JvFalsy: k++,  // a: jsval -> i32
   JvNullish: k++,// a: jsval -> i32
   FuncIdx: k++,  // a: func ref -> u32 link index
@@ -252,9 +244,6 @@ export const Convert = (to, value, flags = CONVERT_SIGNED) => {
   return [K.Convert, to, fxOf(value), from, value, flags];
 };
 
-export const Reinterpret = (to, value, mode = 0) => [K.Reinterpret, to, fxOf(value), value, mode, 0];
-export const Canon = value => [K.Canon, T.f64, fxOf(value), value, 0, 0];
-
 // jsval ops
 export const Box = (value, typeExpr) => {
   // const payload of const type folds: f64 number -> raw number jsval, int payload -> JvConst,
@@ -283,7 +272,6 @@ export const JvPtr = jv => {
   return [K.JvPtr, T.ptr, fxOf(jv), jv, 0, 0];
 };
 export const JvBits = jv => [K.JvBits, T.u64, fxOf(jv), jv, 0, 0];
-export const JvFromBits = bits => [K.JvFromBits, T.jsval, fxOf(bits), bits, 0, 0];
 export const JvIsNum = jv => {
   if (jv[N_KIND] === K.Const && jv[N_TYPE] === T.jsval) return Const(T.i32, 1);
   if (jv[N_KIND] === K.JvConst) return Const(T.i32, 0);
@@ -343,10 +331,8 @@ export const Loop = (cond, update, stmts, label = null) => [K.Loop, T.none, FX.n
 export const Break = (label = null) => [K.Break, T.none, FX.none, label, 0, 0];
 export const Continue = (label = null) => [K.Continue, T.none, FX.none, label, 0, 0];
 export const BlockStmt = (stmts, label = null) => [K.Block, T.none, FX.none, stmts, label, 0];
-export const Switch = (subject, cases, def = null) => [K.Switch, T.none, fxOf(subject), subject, cases, def];
 export const TypeSwitch = (subject, cases, def = null) => [K.TypeSwitch, T.none, fxOf(subject), subject, cases, def];
 export const Return = (value = null) => [K.Return, T.none, value ? fxOf(value) : 0, value, 0, 0];
-export const Unreachable = (msg = null) => [K.Unreachable, T.none, FX.none, msg, 0, 0];
 
 // calls
 export const Call = (func, args, retType = T.jsval) => {

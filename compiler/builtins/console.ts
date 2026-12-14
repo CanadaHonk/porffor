@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 export const __Porffor_printString = (arg: bytestring|string): void => {
   const ptr: i32 = Porffor.IR.ptr(arg);
   const len: i32 = arg.length;

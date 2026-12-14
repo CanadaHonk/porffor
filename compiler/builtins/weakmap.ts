@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 // map container with keys restricted to objects/symbols (identity hash), the gc
 // sweep tombstones dead keys via a C mirror of __Porffor_hashIdentity - keep in sync
 

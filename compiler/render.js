@@ -400,7 +400,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     if (isNode(node)) {
       const k = node[N_KIND];
       if (k === K.Break) return !node[N_A];
-      if (k === K.Loop || k === K.Switch || k === K.TypeSwitch) return false;
+      if (k === K.Loop || k === K.TypeSwitch) return false;
       return hasNakedBreak(node[N_A]) || hasNakedBreak(node[N_B]) || hasNakedBreak(node[N_C]);
     }
     return node.some(hasNakedBreak);
@@ -484,7 +484,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
   };
 
   // code after these in a list is unreachable
-  const TERMINATOR_KINDS = new Set([ K.Return, K.Throw, K.ThrowNew, K.Unreachable, K.Break, K.Continue ]);
+  const TERMINATOR_KINDS = new Set([ K.Return, K.Throw, K.ThrowNew, K.Break, K.Continue ]);
 
   const renderExpr = node => {
     switch (node[N_KIND]) {
@@ -520,14 +520,10 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
       case K.Bin: {
         const op = node[N_A], t = node[N_B][N_TYPE] === T.none ? node[N_TYPE] : node[N_B][N_TYPE];
         // special spellings
-        if (op === 'rotl' || op === 'rotr') {
-          const fn = (t === T.i64 || t === T.u64) ? `porf_${op}64` : `porf_${op}32`;
-          return [`${fn}(${rx(node[N_B], P_COMMA)}, ${rx(node[N_C], P_COMMA)})`, P_POSTFIX];
-        }
-        if (op === 'min' || op === 'max' || op === 'copysign') {
+        if (op === 'rotl') return [`porf_rotl64(${rx(node[N_B], P_COMMA)}, ${rx(node[N_C], P_COMMA)})`, P_POSTFIX];
+        if (op === 'min' || op === 'max') {
           usesMath = true;
-          const fn = op === 'copysign' ? 'copysign' : `porf_f64_${op}`;
-          return [`${fn}(${rx(node[N_B], P_COMMA)}, ${rx(node[N_C], P_COMMA)})`, P_POSTFIX];
+          return [`porf_f64_${op}(${rx(node[N_B], P_COMMA)}, ${rx(node[N_C], P_COMMA)})`, P_POSTFIX];
         }
         if (op === '%' && t === T.f64) {
           usesMath = true;
@@ -562,6 +558,8 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
           case 'clz': return [`porf_clz32(${rx(v, P_COMMA)})`, P_POSTFIX];
           case 'ctz': return [`porf_ctz32(${rx(v, P_COMMA)})`, P_POSTFIX];
           case 'popcnt': return [`__builtin_popcount(${rx(v, P_COMMA)})`, P_POSTFIX];
+          case 'bitsToF32': return [`porf_bits_to_f32(${rx(v, P_COMMA)})`, P_POSTFIX];
+          case 'f32ToBits': return [`porf_f32_to_bits(${rx(v, P_COMMA)})`, P_POSTFIX];
           case 'touint32': usesMath = true; return [`porf_to_uint32(${rx(v, P_COMMA)})`, P_POSTFIX];
         }
         throw new Error(`render: unknown unary op ${op}`);
@@ -589,16 +587,6 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
         return [`(${CT[to]})${rx(v, P_CAST)}`, P_CAST];
       }
 
-      case K.Reinterpret:
-        if (node[N_B] === 'bitsToF32') return [`porf_bits_to_f32(${rx(node[N_A], P_COMMA)})`, P_POSTFIX];
-        if (node[N_B] === 'f32ToBits') return [`porf_f32_to_bits(${rx(node[N_A], P_COMMA)})`, P_POSTFIX];
-        return [node[N_TYPE] === T.f64
-          ? `porf_bits_to_f64(${rx(node[N_A], P_COMMA)})`
-          : `porf_f64_to_bits(${rx(node[N_A], P_COMMA)})`, P_POSTFIX];
-
-      case K.Canon:
-        return [`porf_canon(${rx(node[N_A], P_COMMA)})`, P_POSTFIX];
-
       case K.Box: {
         const v = node[N_A], tExpr = node[N_B];
         const payload = v[N_TYPE] === T.jsval ? `(${rx(v, P_POSTFIX)}.val)` : rx(v, P_COMMA);
@@ -613,7 +601,6 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
       case K.JvNum: return [`(${rx(node[N_A], P_POSTFIX)}.val)`, P_POSTFIX];
       case K.JvPtr: return [`(u32)${rx(node[N_A], P_POSTFIX)}.val`, P_CAST];
       case K.JvBits: return [`porf_pack(${rx(node[N_A], P_COMMA)})`, P_POSTFIX];
-      case K.JvFromBits: return [`porf_unpack(${rx(node[N_A], P_COMMA)})`, P_POSTFIX];
       case K.JvIsNum: return [`porf_jv_is_num(${rx(node[N_A], P_COMMA)})`, P_POSTFIX];
       case K.Eq: return [`${node[N_A] === 2 ? 'porf_loose_eq_raw' : node[N_A] ? 'porf_strict_eq' : 'porf_loose_eq'}(${jsArg(node[N_B])}, ${jsArg(node[N_C])})`, P_POSTFIX];
       case K.Add: return [`porf_add(${jsArg(node[N_A])}, ${jsArg(node[N_B])})`, P_POSTFIX];
@@ -837,13 +824,11 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
         return;
       }
 
-      case K.Switch:
       case K.TypeSwitch: {
-        const isType = node[N_KIND] === K.TypeSwitch;
         const subj = node[N_A];
         const kept = [];
         for (const [values, stmts, fallthrough] of node[N_B]) {
-          const vals = isType && usedTypes ? values.filter(v => usedTypes.has(v)) : values;
+          const vals = usedTypes ? values.filter(v => usedTypes.has(v)) : values;
           if (vals.length !== 0) kept.push([ vals, stmts, fallthrough ]);
         }
         const def = node[N_C] && node[N_C].length ? node[N_C] : null;
@@ -862,7 +847,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
             return;
           }
           const [ vals, stmts, fallthrough ] = kept[0];
-          const subjS = () => isType && subj[N_TYPE] === T.jsval ? `porf_jv_type(${rx(subj, P_COMMA)})` : rx(subj, P_EQ + 1);
+          const subjS = () => subj[N_TYPE] === T.jsval ? `porf_jv_type(${rx(subj, P_COMMA)})` : rx(subj, P_EQ + 1);
           emit(`${ind()}if (${vals.map(v => `${subjS()} == ${v}`).join(' || ')}) {\n`);
           depth++; renderStmts(stmts); depth--;
           if (def && !fallthrough) {
@@ -874,7 +859,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
           return;
         }
 
-        const subjCode = isType && subj[N_TYPE] === T.jsval ? `porf_jv_type(${rx(subj, P_COMMA)})` : rx(subj, P_COMMA);
+        const subjCode = subj[N_TYPE] === T.jsval ? `porf_jv_type(${rx(subj, P_COMMA)})` : rx(subj, P_COMMA);
         emit(`${ind()}switch (${subjCode}) {\n`);
         breakStack.push(null);
         depth++;
@@ -910,10 +895,6 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
         }
         if (activeTryDepth !== 0) emit(`${ind()}porf_try_depth -= ${activeTryDepth};\n`);
         emit(node[N_A] ? `${ind()}return ${rx(node[N_A], P_COMMA)};\n` : `${ind()}return;\n`);
-        return;
-
-      case K.Unreachable:
-        emit(`${ind()}porf_unreachable(${node[N_A] ? JSON.stringify(String(node[N_A])) : '0'});\n`);
         return;
 
       case K.Try: {
@@ -1036,7 +1017,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     }
     const k = node[N_KIND];
     if ((node[N_FX] & FX.call) === 0 && k !== K.If && k !== K.Loop && k !== K.Block &&
-      k !== K.Switch && k !== K.TypeSwitch && k !== K.Try) return false;
+      k !== K.TypeSwitch && k !== K.Try) return false;
     let r = suspendMemo.get(node);
     if (r === undefined) {
       r = k === K.Await || k === K.Yield || hasSuspend(node[N_A]) || hasSuspend(node[N_B]) || hasSuspend(node[N_C]);
@@ -1142,7 +1123,6 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
       case K.Try:
         out.push([K.Try, T.none, s[N_FX], lowerStmts(s[N_A]), s[N_B], lowerStmts(s[N_C])]);
         return;
-      case K.Switch:
       case K.TypeSwitch: {
         const subj = lowerExpr(s[N_A], out);
         const cases = s[N_B].map(c => {
@@ -1199,7 +1179,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     if (isNode(node)) {
       const k = node[N_KIND];
       if (k === K.Try) coroLocals[node[N_B]] ??= T.jsval;
-      if (k === K.If || k === K.Loop || k === K.Block || k === K.Switch || k === K.TypeSwitch || k === K.Try) {
+      if (k === K.If || k === K.Loop || k === K.Block || k === K.TypeSwitch || k === K.Try) {
         collectCatchNames(node[N_A]); collectCatchNames(node[N_B]); collectCatchNames(node[N_C]);
       }
       return;
@@ -1277,7 +1257,6 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
             head = next;
           }
         }
-        case K.Switch:
         case K.TypeSwitch: {
           const inner = { ...ctx, innerBrk: out };
           const def = s[N_C] && s[N_C].length ? s[N_C] : null;
@@ -1321,8 +1300,6 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
           reads(s[N_B], live);
           return live;
         }
-        case K.Unreachable:
-          return new Set();
         default: {
           const live = new Set(out);
           reads(s, live);
@@ -1840,17 +1817,8 @@ ${st}jsval porf_async_call_sync(u32 idx, jsval callee, u32 env, jsval thisv, jsv
 `);
     }
 
-	    if (usesCoro) {
-	      emit(`
-	static u32 porf_arr_new_typed(i32 len, i32 cap, i32 type) {
-	  if (cap < len) cap = len;
-	  if (cap < 4) cap = 4;
-	  const u32 a = porf_alloc(16 + ((u32)cap << 3), type);
-	  PORF_ARR_LEN(a) = len; PORF_ARR_ENT(a) = a + 16; PORF_ARR_CAP(a) = cap; PORF_ARR_UNDERLYING(a) = 0;
-	  memset(MEM + PORF_ARR_ENT(a), 0, (size_t)cap << 3);
-	  return a;
-	}
-
+    if (usesCoro) {
+      emit(`
 static void porf_promise_run_coro_reaction_coro(u32 reaction) {
   porf_coro_call* call = (porf_coro_call*)(MEM + (u32)*(u64*)(MEM + reaction + PORF_REACTION_HANDLER));
   const jsval out_promise = porf_unpack(*(jsbits*)(MEM + reaction + PORF_REACTION_OUT_PROMISE));
@@ -1989,7 +1957,7 @@ ${st}jsval porf_coro_start(u8 flags, u32 idx, jsval callee, u32 env, jsval thisv
   return out_promise;
 }
 
-	`);
+`);
     }
     emit(`${st}jsval porf_call_dynamic(jsval fn, jsval thisv, jsval newtv, i32 argc, jsbits* argv) {
   if (porf_jv_type(fn) != ${TYPES.function}) {
@@ -2397,8 +2365,6 @@ static void porf_gc_scan_object_values_range(i32 values, u32 from, u32 to);
 static u32 porf_gc_values_slots(u32 bytes);
 static u32 porf_gc_span_alloc(u32 bytes, u32 typeId);
 
-static inline u32 porf_gc_align(u32 size) { return (size + 7u) & ~7u; }
-
 static inline u8 porf_gc_kind_for_type(u32 typeId) {
   if (typeId == 0u) return (u8)PORF_GC_KIND_LEAF;
   return typeId <= 195u ? (u8)typeId : 0u;
@@ -2484,9 +2450,6 @@ static void porf_arena_init(void) {
   porf_gc_pages = (struct porf_gc_page*)side;
 }
 
-static inline int porf_gc_in_heap(i32 body) {
-  return body > 0 && (u32)body >= porf_heap_base && (u32)body < porf_heap_top;
-}
 static inline int porf_gc_in_static(i32 body) {
   return body > 0 && (u32)body < porf_heap_base;
 }
@@ -2497,9 +2460,6 @@ static inline int porf_gc_static_range(i32 ptr, u64 bytes) {
 // allocation bits are only set on object bases
 static inline int porf_gc_is_block_start(i32 body) {
   return body > 0 && porf_gc_bit(PORF_GC_B_ALLOC, porf_gc_gran(body)) != 0u;
-}
-static inline int porf_gc_is_young(i32 body) {
-  return porf_gc_bit(PORF_GC_B_YOUNG, porf_gc_gran(body)) != 0u;
 }
 static inline u32 porf_gc_block_size(i32 body) {
   const u32 pg = (u32)body >> PORF_GC_SPAGE_SHIFT;
@@ -4309,8 +4269,7 @@ ${st}void porf_gc_collect(int minor) {
 };
 
 // jsval encoding: f64 numbers are themselves, else 0xFFF8 (sign + quiet-NaN) << 48 |
-// type:8 << 43 | payload:32. hardware qNaN is 0x7FF8 (sign clear) so never collides,
-// sign-set NaNs from raw bytes are canonicalized at Float64Array/DataView reads (porf_canon)
+// type:8 << 43 | payload:32
 const RUNTIME_HEAD = (prefs, toStr = null, iterClose = null, bigints = true, fatal = null) => {
   const st = 'static ';
   const sti = 'static inline ';
@@ -4431,12 +4390,10 @@ extern const u32 porf_static_end;
 
 #define PORF_GC_KIND_PROMISE_REACTION 248u
 
-static inline f64 porf_bits_to_f64_bits(u64 b) { f64 d; memcpy(&d, &b, 8); return d; }
+static inline f64 porf_bits_to_f64(u64 b) { f64 d; memcpy(&d, &b, 8); return d; }
 static inline u64 porf_f64_to_bits(f64 d) { u64 b; memcpy(&b, &d, 8); return b; }
 static inline f64 porf_bits_to_f32(u32 b) { f32 f; memcpy(&f, &b, 4); return (f64)f; }
 static inline u32 porf_f32_to_bits(f64 d) { f32 f = (f32)d; u32 b; memcpy(&b, &f, 4); return b; }
-static inline f64 porf_jsval_to_f64(jsval v) { return v.val; }
-#define porf_bits_to_f64(x) _Generic((x), jsval: porf_jsval_to_f64, default: porf_bits_to_f64_bits)(x)
 
 static inline int porf_jv_is_num(jsval v) { return v.type == ${TYPES.number}; }
 static inline i32 porf_jv_type(jsval v) { return v.type; }
@@ -4469,7 +4426,6 @@ static inline jsval porf_unpack(jsbits b) {
   if (b & (1ull << 42)) return porf_unpack_bigint(b);
   return (jsval){(f64)(u32)b, (i32)((b >> 43) & 0xFF)};
 }
-static inline f64 porf_canon(f64 d) { return d == d ? d : porf_bits_to_f64(0x7FF8000000000000ull); }
 
 static u32* porf_promise_job_queue = NULL;
 // async context (AsyncLocalStorage) a promise job runs with, captured when its reaction is made
@@ -4610,10 +4566,7 @@ static inline u32 porf_to_uint32(f64 d) {
 
 static inline i32 porf_clz32(u32 x) { return x ? __builtin_clz(x) : 32; }
 static inline i32 porf_ctz32(u32 x) { return x ? __builtin_ctz(x) : 32; }
-static inline u32 porf_rotl32(u32 x, u32 k) { k &= 31u; return (x << k) | (x >> ((0u - k) & 31u)); }
-static inline u32 porf_rotr32(u32 x, u32 k) { k &= 31u; return (x >> k) | (x << ((0u - k) & 31u)); }
 static inline u64 porf_rotl64(u64 x, u64 k) { k &= 63ull; return (x << k) | (x >> ((0ull - k) & 63ull)); }
-static inline u64 porf_rotr64(u64 x, u64 k) { k &= 63ull; return (x >> k) | (x << ((0ull - k) & 63ull)); }
 static inline f64 porf_round(f64 d) { f64 r = floor(d); if (d - r >= 0.5) r += 1.0; return copysign(r, d); }
 static inline f64 porf_nearest(f64 d) { f64 r = round(d); if (fabs(d - trunc(d)) == 0.5 && ((i64)r & 1)) r -= d < 0 ? -1.0 : 1.0; return r; }
 static inline f64 porf_f64_min(f64 a, f64 b) { return a != a ? a : b != b ? b : a < b ? a : b; }
@@ -5898,21 +5851,6 @@ ${sti}jsval porf_add(jsval a, jsval b) {
     return porf_str_concat(sa, sb);
   }
   return porf_box_num(porf_to_num(a) + porf_to_num(b));
-}
-
-// numeric -, *, / on two unknown-typed operands: a single combined both-number fast-path (one
-// hoistable/unswitchable condition) rather than two independent porf_to_num branches.
-${sti}jsval porf_sub(jsval a, jsval b) {
-  if (porf_jv_is_num(a) && porf_jv_is_num(b)) return porf_box_num(a.val - b.val);
-  return porf_box_num(porf_to_num(a) - porf_to_num(b));
-}
-${sti}jsval porf_mul(jsval a, jsval b) {
-  if (porf_jv_is_num(a) && porf_jv_is_num(b)) return porf_box_num(a.val * b.val);
-  return porf_box_num(porf_to_num(a) * porf_to_num(b));
-}
-${sti}jsval porf_div(jsval a, jsval b) {
-  if (porf_jv_is_num(a) && porf_jv_is_num(b)) return porf_box_num(a.val / b.val);
-  return porf_box_num(porf_to_num(a) / porf_to_num(b));
 }
 
 // JS abstract relational comparison: -1/0/1, 2 = unordered (NaN involved).

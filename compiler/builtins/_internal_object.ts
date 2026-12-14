@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 // __memory layout__
 // per object (16):
 //  size (u16, 2)

@@ -1,5 +1,4 @@
 // @porf --closures
-import type {} from './porffor.d.ts';
 
 // generators are stackless coroutines (runtime in render.js): yield/await suspend, the
 // generator value is the coroutine handle. C owns only the mechanism (Porffor.coroutine.*),

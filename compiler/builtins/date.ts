@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 export const __ecma262_Modulo = (x: number, y: number): number => x - Math.floor(x / y) * y;
 
 // 21.4.1.3 Day (t)

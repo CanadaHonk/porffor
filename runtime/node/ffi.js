@@ -60,7 +60,7 @@ static inline __attribute__((always_inline)) jsval porf_ffi_value(u64 r, u32 t) 
     case PORF_FFI_U32: return porf_box_num((u32)r);
     case PORF_FFI_I64: return porf_ffi_bigint((i64)r < 0 ? -r : r, (i64)r < 0);
     case PORF_FFI_F32: return porf_box_num(porf_bits_to_f32((u32)r));
-    case PORF_FFI_F64: return porf_box_num(porf_bits_to_f64_bits(r));
+    case PORF_FFI_F64: return porf_box_num(porf_bits_to_f64(r));
     case PORF_FFI_CHAR: return porf_box_num((char)r);
   }
   return porf_ffi_bigint(r, 0);
@@ -127,8 +127,8 @@ static PORF_NOINLINE jsval porf_ffi_call(u64 fn, u64 sig, const jsval *args) {
 
   const u32 rt = sig & 15;
   #define PORF_FFI_ARGS ints[0], ints[1], ints[2], ints[3], ints[4], ints[5], ints[6], ints[7], \
-    porf_bits_to_f64_bits(floats[0]), porf_bits_to_f64_bits(floats[1]), porf_bits_to_f64_bits(floats[2]), porf_bits_to_f64_bits(floats[3]), \
-    porf_bits_to_f64_bits(floats[4]), porf_bits_to_f64_bits(floats[5]), porf_bits_to_f64_bits(floats[6]), porf_bits_to_f64_bits(floats[7])
+    porf_bits_to_f64(floats[0]), porf_bits_to_f64(floats[1]), porf_bits_to_f64(floats[2]), porf_bits_to_f64(floats[3]), \
+    porf_bits_to_f64(floats[4]), porf_bits_to_f64(floats[5]), porf_bits_to_f64(floats[6]), porf_bits_to_f64(floats[7])
   if (out.type != PORF_FFI_BAD) out = porf_ffi_value(PORF_FFI_IS_FLOAT(rt) ? porf_f64_to_bits(((porf_ffi_ffn)fn)(PORF_FFI_ARGS)) : ((porf_ffi_ifn)fn)(PORF_FFI_ARGS), rt);
   #undef PORF_FFI_ARGS
 
@@ -165,8 +165,8 @@ static inline __attribute__((always_inline)) int porf_ffi_direct(u64 fn, u64 sig
 
   const u32 rt = sig & 15;
   #define PORF_FFI_ARGS x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7], \
-    porf_bits_to_f64_bits(d[0]), porf_bits_to_f64_bits(d[1]), porf_bits_to_f64_bits(d[2]), porf_bits_to_f64_bits(d[3]), \
-    porf_bits_to_f64_bits(d[4]), porf_bits_to_f64_bits(d[5]), porf_bits_to_f64_bits(d[6]), porf_bits_to_f64_bits(d[7])
+    porf_bits_to_f64(d[0]), porf_bits_to_f64(d[1]), porf_bits_to_f64(d[2]), porf_bits_to_f64(d[3]), \
+    porf_bits_to_f64(d[4]), porf_bits_to_f64(d[5]), porf_bits_to_f64(d[6]), porf_bits_to_f64(d[7])
   if (!(sig & PORF_FFI_FLOATS)) *out = porf_ffi_value(((porf_ffi_xfn)fn)(x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]), rt);
     else if (PORF_FFI_IS_FLOAT(rt)) *out = porf_ffi_value(porf_f64_to_bits(((porf_ffi_ffn)fn)(PORF_FFI_ARGS)), rt);
     else *out = porf_ffi_value(((porf_ffi_ifn)fn)(PORF_FFI_ARGS), rt);
@@ -208,7 +208,7 @@ static u64 porf_ffi_cb_run(u32 slot, const u64 *ints, const f64 *floats) {
   static f64 porf_ffi_cbf##n(PORF_FFI_CB_PARAMS) { \
     const u64 ints[8] = { a0, a1, a2, a3, a4, a5, a6, a7 }; \
     const f64 floats[8] = { d0, d1, d2, d3, d4, d5, d6, d7 }; \
-    return porf_bits_to_f64_bits(porf_ffi_cb_run(0##n, ints, floats)); \
+    return porf_bits_to_f64(porf_ffi_cb_run(0##n, ints, floats)); \
   }
 #define PORF_FFI_CB8(b) PORF_FFI_CB(b##0) PORF_FFI_CB(b##1) PORF_FFI_CB(b##2) PORF_FFI_CB(b##3) PORF_FFI_CB(b##4) PORF_FFI_CB(b##5) PORF_FFI_CB(b##6) PORF_FFI_CB(b##7)
 PORF_FFI_CB8(0) PORF_FFI_CB8(1) PORF_FFI_CB8(2) PORF_FFI_CB8(3) PORF_FFI_CB8(4) PORF_FFI_CB8(5) PORF_FFI_CB8(6) PORF_FFI_CB8(7)

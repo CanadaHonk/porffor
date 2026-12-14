@@ -1,5 +1,4 @@
 // @porf --closures
-import type {} from './porffor.d.ts';
 
 // proxies are [ target, handler ] arrays retagged as proxy, revoked = null handler
 export const __Porffor_proxy_target = (proxy: any): any => {

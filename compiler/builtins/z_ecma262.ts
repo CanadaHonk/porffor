@@ -1,5 +1,4 @@
 // general widely used ecma262/spec functions
-import type {} from './porffor.d.ts';
 
 // https://tc39.es/ecma262/#sec-samevaluezero: === but NaN equals NaN
 export const __ecma262_SameValueZero = (x: any, y: any): boolean => {

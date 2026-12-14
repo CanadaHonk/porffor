@@ -1,5 +1,4 @@
 // @porf --closures
-import type {} from './porffor.d.ts';
 
 // non-extensible mirror of the exports so proxy invariants hold
 export const __Porffor_module_namespace = (names: any[], getters: object, evaluate: any): any => {

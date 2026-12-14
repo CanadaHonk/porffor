@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 // typed so the gc marks it through the global
 const __Porffor_dataview_reinterpretTemp: any = Porffor.malloc(8) as bytestring;
 

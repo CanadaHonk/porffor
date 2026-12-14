@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 export const __Reflect_get = (target: any, prop: any, receiver: any = target) => {
   if (!Porffor.object.isObject(target)) throw new TypeError('Target is a non-object');
   if (Porffor.comptime.flag`hasFunc.Proxy`) {

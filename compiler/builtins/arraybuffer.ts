@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 // arraybuffer layout: byteLength (i32, -1 if detached), flags (i32), data
 // flags: maxByteLength in the low 31 bits (0x7fffffff if fixed length, 0x7ffffffe if immutable), shared in the top bit
 // resizable buffers allocate maxByteLength upfront so views never move

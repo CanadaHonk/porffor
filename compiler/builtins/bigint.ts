@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 // digits is an array of u32s as digits in base 2^32
 export const __Porffor_bigint_fromDigits = (negative: boolean, digits: i32[]): bigint => {
   const len: i32 = digits.length;

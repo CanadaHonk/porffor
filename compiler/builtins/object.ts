@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 export const Object = function (value: any): any {
   if (value == null) {
     // if nullish, return new empty object

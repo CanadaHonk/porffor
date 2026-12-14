@@ -1,5 +1,4 @@
 // @porf --closures
-import type {} from './porffor.d.ts';
 
 // `eval` is invalid syntax so work around
 export const _eval = () => {

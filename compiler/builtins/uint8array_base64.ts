@@ -1,5 +1,3 @@
-import type {} from './porffor.d.ts';
-
 export const __Porffor_uint8array_validate = (ta: any): void => {
   if (Porffor.type(ta) != Porffor.TYPES.uint8array) {
     throw new TypeError('Method called on incompatible receiver');
