@@ -1823,7 +1823,7 @@ export const __ecma262_ToDateString = (tv: number) => {
   const t: number = __ecma262_LocalTime(tv);
 
   // 3. Return the string-concatenation of DateString(t), the code unit 0x0020 (SPACE), TimeString(t), and TimeZoneString(tv).
-  const out: bytestring = Porffor.malloc(64);
+  const out: bytestring = Porffor.malloc(80);
   Porffor.IR.storeI32(out, 0, 0);
   __Porffor_bytestring_appendStr(out, __ecma262_DateString(t));
   __Porffor_bytestring_appendChar(out, 32);
