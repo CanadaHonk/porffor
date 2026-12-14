@@ -47,7 +47,6 @@ export class TextDecoderStream {
       flush: controller => {
         const text = this.#decoder.decode();
         if (text !== '') controller.enqueue(text);
-        controller.terminate();
       }
     });
   }
