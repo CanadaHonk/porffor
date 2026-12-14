@@ -3881,14 +3881,13 @@ const generateAssign = (scope, decl, valueUnused = false) => {
   // compound assignment: left @= right -> left = left @ right
   const cur = readBeforeRight(scope, isGlobal ? Global(name, globals[name]?.type ?? T.jsval) : Local(name, scope.locals[name]?.type ?? T.jsval), decl.right, decl.left);
   const appended = op === '+' && decl.left._resolvedVariable?.node._appended;
-  const right = generate(scope, decl.right);
+  const leftType = getType(scope, name), resultType = getNodeType(scope, decl);
+  const right = generate(scope, decl.right), rightType = getNodeType(scope, decl.right);
   const newVal = appended
-    ? appendOp(scope, cur, right, getType(scope, name), getNodeType(scope, decl.right))
-    : performOp(scope, op, cur, right, getType(scope, name), getNodeType(scope, decl.right));
-  setInferred(scope, name, knownType(scope, getNodeType(scope, decl)), isGlobal);
-
-  if (valueUnused) { setLocalWithType(scope, name, isGlobal, newVal, false, getNodeType(scope, decl)); return valUndefined(); }
-  const value = setLocalWithType(scope, name, isGlobal, newVal, true, getNodeType(scope, decl));
+    ? appendOp(scope, cur, right, leftType, rightType)
+    : performOp(scope, op, cur, right, leftType, rightType);
+  const value = setLocalWithType(scope, name, isGlobal, newVal, !valueUnused, resultType);
+  if (valueUnused) return valUndefined();
   return appended ? sealAppended(decl.left, value) : value;
 };
 
