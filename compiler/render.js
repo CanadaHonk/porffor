@@ -33,85 +33,6 @@ const BIN_PREC = {
   '&&': P_LAND, '||': P_LOR
 };
 
-const cReservedNames = new Set([
-  'auto', 'break', 'case', 'char', 'const', 'continue', 'default', 'do', 'double',
-  'else', 'enum', 'extern', 'float', 'for', 'goto', 'if', 'inline', 'int', 'long',
-  'register', 'restrict', 'return', 'short', 'signed', 'sizeof', 'static', 'struct',
-  'switch', 'typedef', 'union', 'unsigned', 'void', 'volatile', 'while',
-  '_Alignas', '_Alignof', '_Atomic', '_BitInt', '_Bool', '_Complex', '_Generic', '_Imaginary', '_Noreturn', '_Static_assert', '_Thread_local',
-  'alignas', 'alignof', 'constexpr', 'nullptr', 'static_assert', 'thread_local', 'typeof_unqual',
-  '__alignof', '__alignof__', '__nullptr', '__typeof_unqual', '__typeof_unqual__',
-  'asm', 'typeof', 'main', '_return', 'porf_fr', 'porf_frs',
-  'i8', 'u8', 'i16', 'u16', 'i32', 'u32', 'i64', 'u64', 'f32', 'f64', 'jsval',
-  'NULL', 'NAN', 'INFINITY',
-  'stdin', 'stdout', 'stderr', 'FILE', 'EOF',
-  'printf', 'fprintf', 'putchar', 'exit', 'abort', 'atexit', 'getenv',
-  'calloc', 'malloc', 'realloc', 'free', 'memcpy', 'memmove', 'memset', 'strlen',
-  'log', 'read', 'write', 'close', 'signal', 'time',
-  // unistd / posix
-  'fork', 'sleep', 'usleep', 'sync', '_exit', 'pipe', 'dup', 'dup2', 'pause',
-  'alarm', 'getpid', 'getppid', 'open', 'link', 'unlink', 'access', 'kill', 'raise',
-  // stdlib
-  'random', 'srandom', 'rand', 'srand', 'system', 'abs', 'labs', 'div', 'ldiv',
-  'qsort', 'bsearch', 'atoi', 'atol', 'atof', 'gets', 'remove', 'rename',
-  // math (libm)
-  'log2', 'log10', 'log1p', 'pow', 'sqrt', 'cbrt', 'exp', 'exp2', 'expm1',
-  'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2', 'sinh', 'cosh', 'tanh',
-  'fabs', 'floor', 'ceil', 'round', 'trunc', 'fmod', 'hypot', 'remainder',
-  'clock', 'times', 'gmtime', 'localtime',
-  'HUGE', 'HUGE_VAL', 'HUGE_VALF', 'HUGE_VALL', 'MAXFLOAT', 'FP_NAN', 'FP_INFINITE', 'FP_ZERO', 'FP_NORMAL', 'FP_SUBNORMAL',
-  'M_E', 'M_LOG2E', 'M_LOG10E', 'M_LN2', 'M_LN10', 'M_PI', 'M_PI_2', 'M_PI_4', 'M_1_PI', 'M_2_PI', 'M_2_SQRTPI', 'M_SQRT2', 'M_SQRT1_2', 'errno',
-  // string.h / strings.h (index is the big one: legacy strchr alias)
-  'index', 'rindex', 'bcopy', 'bzero', 'bcmp', 'ffs', 'ffsl', 'ffsll', 'fls', 'flsl', 'flsll',
-  'strcasecmp', 'strncasecmp', 'strcpy', 'strncpy', 'strcat', 'strncat', 'strcmp', 'strncmp',
-  'strchr', 'strrchr', 'strstr', 'strtok', 'strdup', 'strndup', 'strerror', 'strspn', 'strcspn',
-  'strpbrk', 'strcoll', 'strxfrm', 'strsep', 'stpcpy', 'stpncpy', 'strnlen', 'strlcpy', 'strlcat',
-  'memchr', 'memcmp', 'memccpy', 'swab',
-  // stdio
-  'puts', 'fputs', 'fgets', 'fgetc', 'fputc', 'getc', 'putc', 'getchar', 'scanf', 'sscanf',
-  'fscanf', 'snprintf', 'sprintf', 'vsnprintf', 'vsprintf', 'vprintf', 'vfprintf', 'fopen',
-  'freopen', 'fclose', 'fread', 'fwrite', 'fseek', 'fseeko', 'ftell', 'ftello', 'rewind',
-  'perror', 'tmpfile', 'tmpnam', 'setbuf', 'setvbuf', 'fflush', 'ungetc', 'feof', 'ferror',
-  'clearerr', 'fileno', 'fdopen', 'popen', 'pclose',
-  // setjmp / errno / predefined macros
-  'setjmp', 'longjmp', '_setjmp', '_longjmp', 'sigsetjmp', 'siglongjmp', 'errno',
-  'bool', 'true', 'false', 'unix', 'linux',
-  // stdlib
-  'strtol', 'strtoul', 'strtoll', 'strtoull', 'strtod', 'strtof', 'strtold', 'mblen', 'mbtowc',
-  'wctomb', 'mbstowcs', 'wcstombs', 'realpath', 'mkstemp', 'mkdtemp', 'mktemp', 'setenv',
-  'unsetenv', 'putenv', 'posix_memalign', 'aligned_alloc', 'arc4random', 'valloc', 'alloca',
-  // math (libm) continued
-  'acosh', 'asinh', 'atanh', 'erf', 'erfc', 'tgamma', 'lgamma', 'fmax', 'fmin', 'fma', 'fdim',
-  'copysign', 'nearbyint', 'rint', 'lrint', 'llrint', 'lround', 'llround', 'frexp', 'ldexp',
-  'modf', 'scalbn', 'scalbln', 'ilogb', 'logb', 'nan', 'nanf', 'nextafter', 'nexttoward',
-  'remquo', 'j0', 'j1', 'jn', 'y0', 'y1', 'yn', 'gamma', 'drem', 'finite', 'significand',
-  // signal
-  'sigaction', 'sigaddset', 'sigdelset', 'sigemptyset', 'sigfillset', 'sigismember',
-  'sigprocmask', 'sigsuspend', 'sigpending', 'sigwait', 'killpg', 'psignal',
-  // unistd / posix continued
-  'lseek', 'chdir', 'fchdir', 'getcwd', 'isatty', 'ttyname', 'execv', 'execve', 'execvp',
-  'execl', 'execlp', 'execle', 'getuid', 'geteuid', 'getgid', 'getegid', 'setuid', 'setgid',
-  'seteuid', 'setegid', 'getpgrp', 'setpgid', 'setsid', 'getsid', 'truncate', 'ftruncate',
-  'rmdir', 'chown', 'fchown', 'lchown', 'readlink', 'symlink', 'nice', 'crypt', 'encrypt',
-  'brk', 'sbrk', 'gethostname', 'sethostname', 'getlogin', 'fsync', 'fdatasync', 'pread',
-  'pwrite', 'environ', 'getopt', 'optarg', 'optind', 'opterr', 'optopt', 'confstr', 'pathconf',
-  'fpathconf', 'sysconf', 'chroot', 'vfork', 'daemon', 'setgroups', 'getgroups',
-  'select', 'pselect', 'fd_set', 'size_t', 'off_t', 'pid_t', 'uid_t', 'gid_t', 'mode_t', 'dev_t', 'time_t', 'sigset_t',
-  // dirent
-  'opendir', 'readdir', 'closedir', 'rewinddir', 'seekdir', 'telldir', 'scandir', 'alphasort',
-  'dirfd', 'fdopendir',
-  // sys/mman, sys/stat, sys/wait
-  'mmap', 'munmap', 'mprotect', 'madvise', 'msync', 'mlock', 'munlock', 'mlockall',
-  'munlockall', 'mincore', 'shm_open', 'shm_unlink',
-  'stat', 'fstat', 'lstat', 'fstatat', 'chmod', 'fchmod', 'fchmodat', 'mkdir', 'mkdirat',
-  'mkfifo', 'mknod', 'umask', 'futimens', 'utimensat',
-  'wait', 'waitpid', 'wait3', 'wait4',
-  // time.h continued
-  'mktime', 'ctime', 'asctime', 'strftime', 'strptime', 'difftime', 'timegm', 'timelocal',
-  'tzset', 'daylight', 'timezone', 'tzname', 'nanosleep', 'clock_gettime', 'clock_settime',
-  'clock_getres', 'ctime_r', 'asctime_r', 'gmtime_r', 'localtime_r', 'gettimeofday'
-]);
-
 // inlining these has little perf benefit and significantly increases binary size
 const NEVER_INLINE = new Set([
   '__Porffor_object_get_icMiss', '__Porffor_object_set_icMiss', '__Porffor_object_get_withHash', '__Porffor_array_holeGet', '__Porffor_array_undefinedGet',
@@ -125,7 +46,6 @@ const ALWAYS_INLINE = new Set([
   '__Porffor_object_slotFlags', '__Porffor_object_slotValue', '__Porffor_object_slotWrite', '__Porffor_object_slotRead', '__Porffor_object_entryIs', '__Porffor_strcmp'
 ]);
 
-const sanitizeMemo = new Map();
 // ryu power of 5 tables: 5^i scaled to 125 bits, and 2^(bits + 124) / 5^i rounded up
 const RYU_SPLIT_N = 64, RYU_INV_N = 32;
 const ryuRow = v => `{ ${v & 0xffffffffffffffffn}ull, ${v >> 64n}ull }`;
@@ -139,26 +59,11 @@ const ryuInv = Array.from({ length: RYU_INV_N }, (_, i) => {
   return ryuRow((1n << BigInt(ryuBits(p) - 1 + 125)) / p + 1n);
 }).join(', ');
 
-const sanitizeUsed = new Set();
-export const sanitize = str => {
-  const memod = sanitizeMemo.get(str);
-  if (memod != null) return memod;
-
-  let out = '';
-  for (let i = 0; i < str.length; i++) {
-    const code = str.charCodeAt(i);
-    const ok = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) ||
-      (code >= 97 && code <= 122) || code === 95;
-    if (ok) out += String.fromCharCode(code);
-      else out += '_' + code.toString(16);
-  }
-  if (out.length === 0) out = 'anon';
-  if (out[0] >= '0' && out[0] <= '9') out = '_' + out;
-  // header macros (FALSE, ENOENT) and implementation names (_LP64, __inline), a '_' prefix can collide again (_exit)
-  while (cReservedNames.has(out) || /^[A-Z][A-Z0-9_]*$/.test(out) || /^_[A-Z]|^__[A-Za-z0-9]*$|^__\w*__$/.test(out) || sanitizeUsed.has(out)) out = 'js_' + out;
-  sanitizeUsed.add(out);
-  sanitizeMemo.set(str, out);
-  return out;
+const uniqueName = (name, used) => {
+  name = name.replace(/\W/g, '_');
+  while (used.has(name)) name += '_';
+  used.add(name);
+  return name;
 };
 
 // jsval encoding constants (must match runtime header below)
@@ -317,6 +222,13 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
   const split = !!prefs.split;
   const st = split ? '' : 'static ';
 
+  const syms = [], symsUsed = new Set();
+  const globalNames = Object.create(null), globalTypes = Object.create(null);
+  for (const g of globals) {
+    globalNames[g.name] = uniqueName('g_' + g.name, symsUsed);
+    globalTypes[g.name] = g.type;
+  }
+
   const funcByName = new Map();
   for (const f of funcs) if (f) funcByName.set(f.name, f);
   const proxyCall = funcByName.get('__Porffor_proxy_call');
@@ -346,16 +258,8 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     }
   }
 
-  const syms = [], symsUsed = Object.create(null);
-  const fnSym = f => {
-    let sym = syms[f.index];
-    if (sym) return sym;
-    sym = `p_${sanitize(unitOf(f))}_${sanitize(String(f.name))}`;
-    while (symsUsed[sym]) sym += '_';
-    symsUsed[sym] = true;
-    syms[f.index] = sym;
-    return sym;
-  };
+  const fnSym = f => syms[f.index] ??= uniqueName(`p_${unitOf(f)}_${f.name}`, symsUsed);
+
   // flags are derived here (only consumer), no stored func.flags. coroFlags = FN_* kind, fnFlags byte:
   // bits 0-2 coroutine kind, 3 callable (has return type), 4 constructor, 5 generator init suspension, 6 sloppy ordinary function
   const FN_CORO_INIT = 1 << 5;
@@ -470,7 +374,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     if (!split) return `${linkIdx[f.index]}u`;
     const u = unitOf(f);
     cur.fnbases[u] = true;
-    return `(porf_fnbase_${sanitize(u)} + ${linkIdx[f.index] - fnBase[u]}u)`;
+    return `(porf_fnbase_${u} + ${linkIdx[f.index] - fnBase[u]}u)`;
   };
 
   let depth = 1;
@@ -611,7 +515,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
       case K.Global:
         return [globalRef(node[N_A]), P_PRIM];
       case K.Local:
-        return [sanitize(node[N_A]), P_PRIM];
+        return [local(node[N_A]), P_PRIM];
 
       case K.Bin: {
         const op = node[N_A], t = node[N_B][N_TYPE] === T.none ? node[N_TYPE] : node[N_B][N_TYPE];
@@ -759,7 +663,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
             ? `porf_coro_start(${coroFlags(f)}u, ${fnIdxExpr(f)}, ${callee}, ${env}, ${thisv}, ${newtv}, ${argv.length}, ${argvArr})`
             : `porf_async_call_sync(${fnIdxExpr(f)}, ${callee}, ${env}, ${thisv}, ${newtv}, ${argv.length}, ${argvArr})`, P_POSTFIX];
         }
-        const name = f ? fnSym(f) + (guardOf(f) ? '_g' : '') : sanitize(String(node[N_A]));
+        const name = f ? (guardOf(f) ? 'guard_' : '') + fnSym(f) : String(node[N_A]);
         const args = node[N_B].map(a => rx(a, P_COMMA)).join(', ');
         return [`${name}(${args})`, P_POSTFIX];
       }
@@ -810,16 +714,14 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     }
   };
 
-  // globals shadowed by a local of the same name go through a pointer
-  let curNames = null;
-  const grefs = new Set();
   const globalRef = name => {
     cur.globals[name] = true;
-    if (!curNames?.has(name)) return sanitize(name);
-    grefs.add(name);
-    return `(*porf_gref_${sanitize(name)})`;
+    return globalNames[name];
   };
-  const lvalue = node => node[N_KIND] === K.Global ? globalRef(node[N_A]) : sanitize(node[N_A]);
+
+  let localNames, usedLocals;
+  const local = name => localNames[name] ??= uniqueName(name[0] === '#' ? 't' + name.slice(1) : 'v_' + name, usedLocals);
+  const lvalue = node => node[N_KIND] === K.Global ? globalRef(node[N_A]) : local(node[N_A]);
 
   const renderStmt = node => {
     if (node == null) return;
@@ -887,12 +789,12 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
         depth++;
         renderStmts(stmts);
         if (region) coro.path.pop();
-        if (label && usedLabels.has(label + '_c')) emit(`${ind()}${sanitize(label)}_c:;\n`);
+        if (label && usedLabels.has(label + '_c')) emit(`${ind()}${label}_c:;\n`);
         depth--;
         breakStack.pop();
         loopStack.pop();
         emit(`${ind()}}\n`);
-        if (label && usedLabels.has(label + '_b')) emit(`${ind()}${sanitize(label)}_b:;\n`);
+        if (label && usedLabels.has(label + '_b')) emit(`${ind()}${label}_b:;\n`);
         return;
       }
 
@@ -901,7 +803,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
         if (activeTryDepth > target) emit(`${ind()}porf_try_depth -= ${activeTryDepth - target};\n`);
         if (node[N_A] && node[N_A] !== breakStack[breakStack.length - 1]) {
           usedLabels.add(node[N_A] + '_b');
-          emit(`${ind()}goto ${sanitize(node[N_A])}_b;\n`);
+          emit(`${ind()}goto ${node[N_A]}_b;\n`);
         } else emit(`${ind()}break;\n`);
         return;
       }
@@ -911,7 +813,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
         if (activeTryDepth > target) emit(`${ind()}porf_try_depth -= ${activeTryDepth - target};\n`);
         if (node[N_A] && node[N_A] !== loopStack[loopStack.length - 1]) {
           usedLabels.add(node[N_A] + '_c');
-          emit(`${ind()}goto ${sanitize(node[N_A])}_c;\n`);
+          emit(`${ind()}goto ${node[N_A]}_c;\n`);
         } else emit(`${ind()}continue;\n`);
         return;
       }
@@ -927,11 +829,11 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
         for (let i = chain.length - 1; i >= 0; i--) {
           const block = chain[i];
           renderStmts(i === chain.length - 1 ? block[N_A] : block[N_A].slice(1));
-          if (i > 0 && block[N_B] && usedLabels.has(block[N_B] + '_b')) emit(`${ind()}${sanitize(block[N_B])}_b:;\n`);
+          if (i > 0 && block[N_B] && usedLabels.has(block[N_B] + '_b')) emit(`${ind()}${block[N_B]}_b:;\n`);
         }
         depth--;
         emit(`${ind()}}\n`);
-        if (node[N_B] && usedLabels.has(node[N_B] + '_b')) emit(`${ind()}${sanitize(node[N_B])}_b:;\n`);
+        if (node[N_B] && usedLabels.has(node[N_B] + '_b')) emit(`${ind()}${node[N_B]}_b:;\n`);
         return;
       }
 
@@ -1039,7 +941,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
         emit(`${ind()}} else {\n`);
         depth++;
         emit(`${ind()}porf_try_depth--;\n`);
-        emit(`${ind()}${coro ? '' : 'jsval '}${sanitize(node[N_B])} = porf_exception;\n`);
+        emit(`${ind()}${coro ? '' : 'jsval '}${local(node[N_B])} = porf_exception;\n`);
         renderStmts(node[N_C]);
         depth--;
         emit(`${ind()}}\n`);
@@ -1452,7 +1354,6 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
 
   const renderCoroFunc = f => {
     const sym = fnSym(f);
-    curNames = new Set([ ...f.params.map(p => p.name), ...Object.keys(f.locals) ]);
     suspendMemo = new Map();
     coroTmps = Object.create(null);
     coroTmpN = 0;
@@ -1468,8 +1369,9 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     const add = (name, t) => {
       if (seen.has(name) || t === T.none) return;
       seen.add(name);
-      locals.push([ sanitize(name), t ]);
-      if (live == null || live.has(name)) frame.push([ sanitize(name), t ]);
+      const entry = [ local(name), t ];
+      locals.push(entry);
+      if (live == null || live.has(name)) frame.push(entry);
     };
     for (const p of f.params) add(p.name, p.type);
     for (const name in f.locals) add(name, f.locals[name].type);
@@ -1492,14 +1394,14 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     activeTryDepth = 0;
     loopStack.length = 0;
     usedLabels = new Set();
-    const volatiles = hasTry(f.body) ? new Set([ ...tryVolatiles(f.body) ].map(sanitize)) : null;
+    const volatiles = hasTry(f.body) ? new Set([ ...tryVolatiles(f.body) ].map(local)) : null;
     for (const [n, t] of locals) emit(`  ${volatiles?.has(n) ? 'volatile ' : ''}${CT[t]} ${n}${t === T.jsval ? ' = JV_UNDEFINED' : ' = 0'};\n`);
 
     const { pre, args } = invokeArgs(f, { env: 'porf_fr->env', thisv: 'porf_fr->thisv', newtv: 'porf_fr->newtv', callee: 'porf_fr->callee', argc: 'porf_fr->argc', argv: 'porf_coro_argv(porf_fr)',
       arg: j => `porf_unpack(porf_fr->argc > ${j} ? porf_coro_argv(porf_fr)[${j}] : JV_UNDEFINED_BITS)` });
     emit(`  if (porf_fr->resume == 0) {\n`);
     for (const x of pre) emit(`    ${x}\n`);
-    f.params.forEach((p, i) => emit(`    ${sanitize(p.name)} = ${args[i]};\n`));
+    f.params.forEach((p, i) => emit(`    ${local(p.name)} = ${args[i]};\n`));
     emit(`  } else {\n`);
     emit(`    const ${frameT}* porf_frs = (const ${frameT}*)porf_coro_frame(porf_fr);\n`);
     for (const [n] of frame) emit(`    ${n} = porf_frs->${n};\n`);
@@ -1525,12 +1427,13 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
 
   const renderFunc = f => {
     cur = partsOf(unitOf(f));
+    localNames = Object.create(null);
+    usedLocals = new Set();
     if (needsCoro(f)) return renderCoroFunc(f);
-    curNames = new Set([ ...f.params.map(p => p.name), ...Object.keys(f.locals) ]);
     const ret = CT[f.retType];
     const volatiles = hasTry(f.body) ? tryVolatiles(f.body) : null;
     const qual = name => volatiles?.has(name) ? 'volatile ' : '';
-    const params = f.params.map(p => `${qual(p.name)}${CT[p.type]} ${sanitize(p.name)}`).join(', ');
+    const params = f.params.map(p => `${qual(p.name)}${CT[p.type]} ${local(p.name)}`).join(', ');
     emit(`${f.ast?._module ? 'PORF_ONCE ' : NEVER_INLINE.has(f.name) ? 'PORF_NOINLINE ' : ALWAYS_INLINE.has(f.name) ? '__attribute__((always_inline)) ' : ''}PORF_CC ${ret} ${fnSym(f)}(${params || 'void'}) {\n`);
     depth = 1;
     activeTryDepth = 0;
@@ -1540,14 +1443,13 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     for (const name in f.locals) {
       if (paramNames.has(name)) continue;
       const t = f.locals[name].type;
-      emit(`  ${qual(name)}${CT[t]} ${sanitize(name)}${t === T.jsval ? ' = JV_UNDEFINED' : ' = 0'};\n`);
+      emit(`  ${qual(name)}${CT[t]} ${local(name)}${t === T.jsval ? ' = JV_UNDEFINED' : ' = 0'};\n`);
     }
     renderStmts(f.body);
     emit(`}\n\n`);
   };
 
   for (const f of linkFuncs) renderFunc(f);
-  curNames = null;
 
   // runtime prelude: porf.h + porf_runtime.c in split mode
   const runtimeRefs = [];
@@ -1702,14 +1604,16 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
   const proto = f => `${needsCoro(f) ? '' : 'PORF_CC '}${CT[f.retType]} ${fnSym(f)}(${needsCoro(f) ? 'porf_coro_call*' : f.params.map(p => CT[p.type]).join(', ') || 'void'});\n`;
   const guard = f => {
     if (!guardOf(f)) return '';
-    const names = f.params.map(p => sanitize(p.name));
+    localNames = Object.create(null);
+    usedLocals = new Set();
+    const names = f.params.map(p => local(p.name));
     emitBuf = [];
     depth = 1;
     activeTryDepth = 0;
     renderStmt(guardOf(f));
     const test = emitBuf.join('');
     emitBuf = null;
-    return `static inline __attribute__((always_inline)) PORF_CC ${CT[f.retType]} ${fnSym(f)}_g(${f.params.map((p, i) => `${CT[p.type]} ${names[i]}`).join(', ') || 'void'}) {\n${test}  ${f.retType === T.none ? '' : 'return '}${fnSym(f)}(${names.join(', ')});\n}\n`;
+    return `static inline __attribute__((always_inline)) PORF_CC ${CT[f.retType]} guard_${fnSym(f)}(${f.params.map((p, i) => `${CT[p.type]} ${names[i]}`).join(', ') || 'void'}) {\n${test}  ${f.retType === T.none ? '' : 'return '}${fnSym(f)}(${names.join(', ')});\n}\n`;
   };
   const linkProtos = [
     `${st}jsval porf_call_dynamic(jsval fn, jsval thisv, jsval newtv, i32 argc, jsbits* argv);\n`,
@@ -1733,8 +1637,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
   }
 
   // module globals (top-level JS bindings)
-  for (const g of globals) link.push(`${st}${CT[g.type]} ${sanitize(g.name)}${g.type === T.jsval ? ` = {0.0, ${TYPES.undefined}}` : ''};\n`);
-  if (!split) for (const x of grefs) link.push(`static ${CT[globals.find(g => g.name === x).type]}* const porf_gref_${sanitize(x)} = &${sanitize(x)};\n`);
+  for (const g of globals) link.push(`${st}${CT[g.type]} ${globalNames[g.name]}${g.type === T.jsval ? ` = {0.0, ${TYPES.undefined}}` : ''};\n`);
   if (!split) for (const f of linkFuncs) link.push(guard(f));
   link.push('\n');
   if (gcEnabled) {
@@ -1742,16 +1645,16 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     const markGlobalRawLines = [];
     const markUnderlyingLines = [], compactUnderlyingLines = [];
     for (const g of globals) {
-      const name = sanitize(g.name);
+      const name = globalNames[g.name];
       if (g.type === T.jsval) markGlobalRootLines.push(`  porf_gc_mark_js(${name}.val, ${name}.type);`);
       else if (g.type === T.ptr || (g.type === T.i32 && /(?:underlyingStore|underlyingBuckets|shapeTable|shapeHash|icMega|__Porffor_regex_cache)$/.test(g.name))) {
         if (g.name.endsWith('underlyingStore')) {
-          const buckets = sanitize(g.name.replace(/underlyingStore$/, 'underlyingBuckets'));
-          const bucketsCap = sanitize(g.name.replace(/underlyingStore$/, 'underlyingBucketsCap'));
+          const buckets = globalNames[g.name.replace(/underlyingStore$/, 'underlyingBuckets')];
+          const bucketsCap = globalNames[g.name.replace(/underlyingStore$/, 'underlyingBucketsCap')];
           markUnderlyingLines.push(`  changed |= porf_gc_mark_underlying_store((i32)${name});`);
           compactUnderlyingLines.push(`  if (porf_gc_compact_underlying_store((i32)${name})) { ${buckets} = 0; ${bucketsCap} = 0; }`);
         }
-        else if (g.name.endsWith('shapeTable')) markGlobalRawLines.push(`  porf_gc_mark_shapes((i32)${name}, (i32)${sanitize(g.name.replace(/shapeTable$/, 'shapeCount'))});`);
+        else if (g.name.endsWith('shapeTable')) markGlobalRawLines.push(`  porf_gc_mark_shapes((i32)${name}, (i32)${globalNames[g.name.replace(/shapeTable$/, 'shapeCount')]});`);
         else if (g.name.endsWith('__Porffor_regex_cache')) markGlobalRawLines.push(`  porf_gc_mark_regex_cache((i32)${name});`);
         else if (/getptr_/.test(g.name)) {
           const builtinName = g.name.slice(g.name.lastIndexOf('getptr_') + 'getptr_'.length);
@@ -1778,7 +1681,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
   link.push(`${st}const u32 porf_fnname[] = { ${fnNameOff.join(', ') || '0'} };\n`);
   link.push(`const u32 porf_static_end = ${staticEnd}u;\n`);
   if (split) {
-    for (const u of unitOrder) link.push(`const u32 porf_fnbase_${sanitize(u)} = ${fnBase[u]}u;\n`);
+    for (const u of unitOrder) link.push(`const u32 porf_fnbase_${u} = ${fnBase[u]}u;\n`);
   }
   link.push('\n');
 
@@ -2139,8 +2042,6 @@ ${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr) 
   // raw c may call the link prototypes
   const rawHead = prefs.rawHead ? prefs.rawHead + '\n' : '';
 
-  const globalTypes = Object.create(null);
-  for (const g of globals) globalTypes[g.name] = g.type;
   const unitText = (u, parts) => {
     const text = [];
     if (split) {
@@ -2149,8 +2050,8 @@ ${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr) 
       const protos = parts.protos.filter(Boolean).sort((a, b) => linkIdx[a.index] - linkIdx[b.index]);
       cur = parts;
       const tests = protos.map(guard);
-      for (const x of Object.keys(parts.fnbases).sort()) text.push(`extern const u32 porf_fnbase_${sanitize(x)};\n`);
-      for (const x of Object.keys(parts.globals).sort()) text.push(`extern ${CT[globalTypes[x]]} ${sanitize(x)};\n${grefs.has(x) ? `static ${CT[globalTypes[x]]}* const porf_gref_${sanitize(x)} = &${sanitize(x)};\n` : ''}`);
+      for (const x of Object.keys(parts.fnbases).sort()) text.push(`extern const u32 porf_fnbase_${x};\n`);
+      for (const x of Object.keys(parts.globals).sort()) text.push(`extern ${CT[globalTypes[x]]} ${globalNames[x]};\n`);
       for (const f of protos) text.push(proto(f));
       for (const x of tests) text.push(x);
       text.push('\n');
@@ -2172,7 +2073,7 @@ ${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr) 
   const unitName = u => {
     const name = units?.find(x => x.id === u)?.name;
     // file names max out at 255 bytes, the id keeps it unique
-    return name ? name.replace(/^[/]/, '').replace(/[^\w.-]/g, '_').slice(-200) + '.' + u + '.c' : `porf_${sanitize(u)}.c`;
+    return name ? name.replace(/^[/]/, '').replace(/[^\w.-]/g, '_').slice(-200) + '.' + u + '.c' : `porf_${u}.c`;
   };
   const files = [
     { name: 'porf.h', c: header },
