@@ -1485,17 +1485,6 @@ export const __Array_prototype_concat = function (this: any, ...items: any[]) {
   // 3. Let n be 0.
   let n: number = 0;
 
-  // throw for too long results before copying, like node
-  if (fresh) {
-    let total: number = 0;
-    for (let i: i32 = -1; i < items.length; i++) {
-      const E: any = i == -1 ? O : items[i];
-      if (Porffor.type(E) != Porffor.TYPES.array) break;
-      total += __Porffor_array_lengthOf(E);
-      if (total > 4294967295) throw new RangeError('Invalid array length');
-    }
-  }
-
   // 4. Prepend O to items.
   // 5. For each element E of items, do
   const itemsLen: i32 = items.length;
@@ -1518,9 +1507,8 @@ export const __Array_prototype_concat = function (this: any, ...items: any[]) {
         const src: any[] = E;
         const out: any[] = A;
         // past its storage an array is only holes, unless index keys are used
-        let stop: i32 = 0;
-        if (len <= 2147483647) stop = len;
-          else Porffor.c`stop = PORF_ARR_CAP((u32)src.val);`;
+        let stop: i32 = Porffor.IR.loadI32(src, 8);
+        if (Porffor.fastOr(len < stop, __Porffor_object_indexKeysUsed() != 0)) stop = len;
         for (let j: i32 = 0; j < stop; j++) {
           if (__Porffor_array_has(src, j)) out[n] = src[j];
             else if (__Porffor_array_hasProperty(src, j)) out[n] = __Porffor_object_get(src, j);
