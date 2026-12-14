@@ -1071,48 +1071,78 @@ export default (entrySource, entryFile, opts = {}) => {
     return out;
   };
   // named imports of reexports import from their sources instead, so a barrel's unused modules never load
+  const splitting = new Set();
   const splitReexports = (mod, node) => {
     if (node.phase === 'defer' || node.attributes?.length) return null;
     const specs = node.specifiers.filter(x => x.importKind !== 'type');
     if (specs.length === 0 || specs.some(x => x.type !== 'ImportSpecifier')) return null;
     try {
       const file = resolve(node.source.value, mod.file, !mod.esm, runtime);
+      if (modules.has(file) || splitting.has(file)) return null;
       const reexports = reexportsOf(file);
-      if (!reexports || !specs.every(x => reexports.has(exportName(x.imported)))) return null;
-      return specs.map(x => {
+      if (!reexports) return null;
+      const bySource = new Map();
+      for (const x of specs) {
         const r = reexports.get(exportName(x.imported));
-        return { type: 'ImportDeclaration', source: literal(resolve(r.source, file, false, runtime)), attributes: [],
-          specifiers: [ r.name === '*' ? { type: 'ImportNamespaceSpecifier', local: x.local } : { type: 'ImportSpecifier', imported: ident(r.name), local: x.local } ] };
-      });
+        if (!r) return null;
+        if (!bySource.has(r.source)) bySource.set(r.source, []);
+        bySource.get(r.source).push(r.name === '*' ? { type: 'ImportNamespaceSpecifier', local: x.local } : { type: 'ImportSpecifier', imported: ident(r.name), local: x.local });
+      }
+
+      // dependencies run in the barrel's order
+      const out = [];
+      for (const { source } of reexports.values()) {
+        const specifiers = bySource.get(source);
+        if (!specifiers) continue;
+        bySource.delete(source);
+        out.push({ type: 'ImportDeclaration', source: literal(resolve(source, file, false, runtime)), attributes: [], specifiers });
+      }
+      return { file, imports: out };
     } catch {
       return null;
     }
   };
 
+  const collectImport = (mod, node) => {
+    const split = splitReexports(mod, node);
+    if (split) {
+      const start = mod.deps.length;
+      splitting.add(split.file);
+      for (const child of split.imports) collectImport(mod, child);
+      splitting.delete(split.file);
+      // a back edge loaded the barrel, so visit it before its children
+      if (modules.has(split.file)) mod.deps.splice(start, 0, modules.get(split.file));
+      return;
+    }
+    const deferred = node.phase === 'defer';
+    const d = dep(mod, node, false, deferred ? 'deferred' : null);
+    if (node.specifiers.length === 0) (mod.sideDeps ??= []).push(d);
+    for (const spec of node.specifiers) {
+      if (spec.importKind === 'type') continue;
+      const name = spec.type === 'ImportDefaultSpecifier' ? 'default' : spec.type === 'ImportNamespaceSpecifier' ? '*' : exportName(spec.imported);
+      mod.imports.push({ local: spec.local.name, dep: d, name, spec: node.source.value, deferred });
+    }
+  };
+
   // import/export syntax becomes binding records, the rest of the body stays
   const collectModule = mod => {
-    const body = [];
-    const nodes = [ ...mod.body ];
-    for (let i = 0; i < nodes.length; i++) {
-      const node = nodes[i];
-      switch (node.type) {
-        case 'ImportDeclaration': {
-          if (node.importKind === 'type') break;
-          const split = splitReexports(mod, node);
-          if (split) {
-            nodes.splice(i + 1, 0, ...split);
-            break;
-          }
-          const deferred = node.phase === 'defer';
-          const d = dep(mod, node, false, deferred ? 'deferred' : null);
-          if (node.specifiers.length === 0) (mod.sideDeps ??= []).push(d);
-          for (const spec of node.specifiers) {
-            if (spec.importKind === 'type') continue;
-            const name = spec.type === 'ImportDefaultSpecifier' ? 'default' : spec.type === 'ImportNamespaceSpecifier' ? '*' : exportName(spec.imported);
-            mod.imports.push({ local: spec.local.name, dep: d, name, spec: node.source.value, deferred });
-          }
-          break;
+    const body = [], nodes = [], imports = new Map();
+    for (const node of mod.body) {
+      if (node.type === 'ImportDeclaration' && node.importKind !== 'type' && node.phase !== 'defer' && !node.attributes?.length && node.specifiers.length) {
+        const prev = imports.get(node.source.value);
+        if (prev) {
+          prev.specifiers.push(...node.specifiers);
+          continue;
         }
+        imports.set(node.source.value, node);
+      }
+      nodes.push(node);
+    }
+    for (const node of nodes) {
+      switch (node.type) {
+        case 'ImportDeclaration':
+          if (node.importKind !== 'type') collectImport(mod, node);
+          break;
 
         case 'ExportAllDeclaration': {
           const d = dep(mod, node);
