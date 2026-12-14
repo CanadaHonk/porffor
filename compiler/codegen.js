@@ -3426,7 +3426,7 @@ const propertyErrorMessage = (action, target, decl) => {
 const globalThisBindingName = (scope, decl) => {
   if (decl.type !== 'MemberExpression') return;
   const viaThis = decl.object.type === 'ThisExpression' && scope.topLevel && !Prefs.module;
-  if (!viaThis && (decl.object.type !== 'Identifier' || decl.object.name !== 'globalThis')) return;
+  if (!viaThis && (decl.object.type !== 'Identifier' || decl.object.name !== 'globalThis' || decl.object._resolvedBinding)) return;
 
   const name = propertyNameForError(decl);
   // top-level this only reaches declared globals, the rest stay plain properties
