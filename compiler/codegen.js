@@ -3134,10 +3134,8 @@ const generateVarDstr = (scope, kind, pattern, init, defaultValue, global) => {
   if (pattern.type === 'Identifier') {
     const name = pattern.name;
 
-    // decorators may replace the class
-    if (init?.type === 'ClassExpression' && init.decorators.length > 0) setDefaultFuncName(init, name);
-    // a class in a loop is a new class each time
-    else if (init && isFuncType(init.type) && !(init.type === 'ClassExpression' && init._inLoop)) {
+    if (init?.type === 'ClassExpression' && (init.decorators.length > 0 || init._inLoop)) setDefaultFuncName(init, name);
+    else if (init && isFuncType(init.type)) {
       // opt: declare directly from the function expression
       setDefaultFuncName(init, name);
       init._varInit = true;
