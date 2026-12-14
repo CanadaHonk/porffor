@@ -160,7 +160,9 @@ static i32 porf_uv_queue(i32 id, void (*run)(void*), void *arg) {
   w->id = id;
   w->run = run;
   w->arg = arg;
-  return uv_queue_work(porf_uv_loop, &w->req, porf_uv_work_run, porf_uv_work_cb);
+  i32 err = uv_queue_work(porf_uv_loop, &w->req, porf_uv_work_run, porf_uv_work_cb);
+  if (err) free(w);
+  return err;
 }
 
 // stdio modes: -1 a new pipe (pipes[i]), -2 ignored, -3 a new ipc pipe, -4 pipes[i]'s own fd, else that fd inherited, uid/gid -1 keep ours
@@ -328,7 +330,7 @@ const alive = () => {
   return out !== 0;
 };
 
-const queueWork = (run, arg, callback) => {
+export const queueWork = (run, arg, callback) => {
   const id = register((kind, status) => callback(status));
   let err = 0;
   Porffor.c`err = porf_uv_queue((i32)porf_jv_val(id), (void (*)(void*))(u64)porf_jv_val(run), (void*)(u64)porf_jv_val(arg));`;

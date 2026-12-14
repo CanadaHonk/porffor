@@ -5,7 +5,9 @@ import { Transform } from './stream.js';
 import { DOMException } from './internal/domexception.js';
 import { codedError, errInvalidArgType, errInvalidArgValue, errOutOfRange } from './internal/errors.js';
 import { validateString, validateFunction, validateObject, validateInteger, validateInt32, validateUint32, validateOneOf } from './internal/validators.js';
+import { queueWork } from './internal/uv.js';
 import { nextTick } from './internal/loop.js';
+import { setImmediate } from './timers.js';
 import { adoptBytes } from './internal/bytes.js';
 
 Porffor.link`static libcrypto`;
@@ -113,13 +115,73 @@ static inline void porf_crypto_cipher_each(const EVP_CIPHER *c, const char *from
   if (cipher) BIO_printf(arg, "%s\n", from);
   EVP_CIPHER_free(cipher);
 }
+// only native data crosses the threadpool boundary
+typedef struct {
+  EVP_KDF_CTX *kdf;
+  EVP_PKEY_CTX *keygen;
+  BIGNUM *candidate, *add, *rem;
+  i32 bits, safe, prime;
+  void *data;
+  size_t len;
+  unsigned long error;
+} porf_crypto_job;
+
+static inline OSSL_PARAM porf_crypto_octets(const char *name, jsval value) {
+  return OSSL_PARAM_construct_octet_string(name, (void*)porf_crypto_in(value), porf_crypto_len(value));
+}
+
+static porf_crypto_job *porf_crypto_kdf(const char *name, OSSL_PARAM *params, size_t len) {
+  EVP_KDF *kdf = EVP_KDF_fetch(NULL, name, NULL);
+  EVP_KDF_CTX *ctx = EVP_KDF_CTX_new(kdf);
+  EVP_KDF_free(kdf);
+  if (!ctx || EVP_KDF_CTX_set_params(ctx, params) <= 0) {
+    EVP_KDF_CTX_free(ctx);
+    ERR_clear_error();
+    return NULL;
+  }
+  porf_crypto_job *j = calloc(1, sizeof(*j));
+  j->kdf = ctx;
+  j->len = len;
+  return j;
+}
+
+static void porf_crypto_run(void *arg) {
+  porf_crypto_job *j = arg;
+  ERR_clear_error();
+  if (j->keygen) {
+    EVP_PKEY *k = NULL;
+    if (EVP_PKEY_generate(j->keygen, &k) > 0) j->data = porf_crypto_key_der(k, 1, &j->len);
+    EVP_PKEY_free(k);
+  } else if (j->candidate || j->bits) {
+    BN_CTX *c = BN_CTX_new();
+    if (j->candidate) j->prime = BN_check_prime(j->candidate, c, NULL);
+    else {
+      BIGNUM *prime = BN_new();
+      if (BN_generate_prime_ex2(prime, j->bits, j->safe, j->add, j->rem, NULL, c)) {
+        j->len = BN_num_bytes(prime);
+        j->data = malloc(j->len);
+        BN_bn2bin(prime, j->data);
+      }
+      BN_free(prime);
+    }
+    BN_CTX_free(c);
+  } else {
+    j->data = malloc(j->len ? j->len : 1);
+    if (j->len && (j->kdf ? EVP_KDF_derive(j->kdf, j->data, j->len, NULL) : RAND_bytes_ex(NULL, j->data, j->len, 0)) <= 0) {
+      free(j->data);
+      j->data = NULL;
+    }
+  }
+  j->error = ERR_get_error();
+  ERR_clear_error();
+}
 `;
 
 // the first error on openssl's queue with node's code, else a plain one; empties the queue
-const osslError = message => {
+const osslError = (message, code = 0) => {
   let reason, lib = '';
   Porffor.c`{
-  const unsigned long e = ERR_get_error();
+  const unsigned long e = porf_jv_val(code) ? (unsigned long)porf_jv_val(code) : ERR_get_error();
   if (e) {
     char buf[256];
     ERR_error_string_n(e, buf, sizeof(buf));
@@ -162,6 +224,57 @@ const encode = (buf, encoding) => encoding && encoding !== 'buffer' ? buf.toStri
 const take = (p, n) => p ? Object.setPrototypeOf(adoptBytes(p, n), Buffer.prototype) : null;
 
 const toArrayBuffer = buf => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+
+const finishJob = (job, convert) => {
+  let p = 0, n = 0, error = 0, prime = -1;
+  Porffor.c`{
+  porf_crypto_job *j = (porf_crypto_job*)(u64)porf_jv_val(job);
+  p = (f64)(u64)j->data;
+  n = j->len;
+  error = j->error;
+  if (j->candidate) prime = j->prime;
+  EVP_KDF_CTX_free(j->kdf);
+  EVP_PKEY_CTX_free(j->keygen);
+  BN_free(j->candidate);
+  BN_free(j->add);
+  BN_free(j->rem);
+  free(j);
+}`;
+  if (prime !== -1 && !error) return prime === 1;
+  if (!p) throw osslError('Crypto job failed', error);
+  const out = take(p, n);
+  return convert === undefined ? out : convert(out);
+};
+
+const executeJob = job => {
+  Porffor.c`porf_crypto_run((void*)(u64)porf_jv_val(job));`;
+};
+
+// only callback entry points reference the threadpool
+const runJob = (job, callback, queue, convert) => {
+  if (callback === undefined) {
+    executeJob(job);
+    return finishJob(job, convert);
+  }
+
+  let run = 0;
+  Porffor.c`run = (f64)(u64)&porf_crypto_run;`;
+  const done = () => {
+    let value;
+    try {
+      value = finishJob(job, convert);
+    } catch (err) {
+      return callback(err);
+    }
+    callback(null, value);
+  };
+  if (!queue(run, job, done)) {
+    setImmediate(() => {
+      executeJob(job);
+      done();
+    });
+  }
+};
 
 // stream state is only made on first stream use, as most hashes are only updated and digested
 const lazyTransform = () => {
@@ -456,14 +569,18 @@ const fillRandom = view => {
   return view;
 };
 
-export const randomFillSync = (buf, offset = 0, size) => {
+const randomView = (buf, offset = 0, size) => {
   if (!isBufferSource(buf)) throw errInvalidArgType('buf', [ 'ArrayBuffer', 'ArrayBufferView' ], buf);
   const bytes = viewOf(buf), element = buf.BYTES_PER_ELEMENT ?? 1;
   validateUint32(offset, 'offset');
   const start = offset * element, end = size === undefined ? bytes.length : start + size * element;
   if (start > bytes.length) throw errOutOfRange('offset', `>= 0 && <= ${bytes.length}`, start);
   if (end > bytes.length) throw errOutOfRange('size + offset', `<= ${bytes.length}`, end);
-  fillRandom(bytes.subarray(start, end));
+  return bytes.subarray(start, end);
+};
+
+export const randomFillSync = (buf, offset = 0, size) => {
+  fillRandom(randomView(buf, offset, size));
   return buf;
 };
 
@@ -476,16 +593,30 @@ export const randomFill = (buf, offset, size, callback) => {
     size = undefined;
   }
   validateFunction(callback, 'callback');
-  randomFillSync(buf, offset, size);
-  nextTick(callback, null, buf);
+  const view = randomView(buf, offset, size);
+  randomBytes(view.length, (err, bytes) => {
+    if (err) return callback(err);
+    view.set(bytes);
+    callback(null, buf);
+  });
+};
+
+const randomBytesSync = size => {
+  validateUint32(size, 'size');
+  return fillRandom(Buffer.alloc(size));
 };
 
 export const randomBytes = (size, callback) => {
+  if (callback === undefined) return randomBytesSync(size);
   validateUint32(size, 'size');
-  const buf = fillRandom(Buffer.alloc(size));
-  if (callback === undefined) return buf;
   validateFunction(callback, 'callback');
-  nextTick(callback, null, buf);
+  let job = 0;
+  Porffor.c`{
+  porf_crypto_job *j = calloc(1, sizeof(*j));
+  j->len = (size_t)porf_jv_val(size);
+  job = (f64)(u64)j;
+}`;
+  runJob(job, callback, queueWork);
 };
 
 const RAND_MAX = 0xffffffffffff;
@@ -554,74 +685,71 @@ export const timingSafeEqual = (buf1, buf2) => {
   return diff === 0;
 };
 
-export const pbkdf2Sync = (password, salt, iterations, keylen, digest) => {
+const derivePbkdf2 = (password, salt, iterations, keylen, digest, callback, queue) => {
   password = bytesOf(password, 'password');
   salt = bytesOf(salt, 'salt');
   validateInt32(iterations, 'iterations', 1);
   validateInt32(keylen, 'keylen', 0);
   validateString(digest, 'digest');
-  let ok = 0;
-  const out = Buffer.alloc(keylen);
-  Porffor.c`{
-  EVP_MD *md = porf_crypto_md(digest);
-  ok = md && PKCS5_PBKDF2_HMAC((const char*)porf_crypto_in(password), (i32)porf_crypto_len(password), porf_crypto_in(salt), (i32)porf_crypto_len(salt),
-    (i32)porf_jv_val(iterations), md, (i32)porf_jv_val(keylen), (unsigned char*)porf_crypto_in(out));
-  EVP_MD_free(md);
-}`;
-  if (!ok) throw codedError(TypeError, 'ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${digest}`);
-  return out;
-};
-
-export const pbkdf2 = (password, salt, iterations, keylen, digest, callback) => {
-  validateFunction(callback, 'callback');
-  nextTick(callback, null, pbkdf2Sync(password, salt, iterations, keylen, digest));
-};
-
-// 0 invalid digest, -1 invalid length
-const nativeHkdf = (digest, key, salt, info, out) => {
-  let status = 0;
+  let job = 0;
   Porffor.c`{
   EVP_MD *md = porf_crypto_md(digest);
   if (md) {
-    status = porf_crypto_len(out) > 255 * EVP_MD_get_size(md) ? -1 : 1;
-    if (status == 1) {
-      EVP_KDF *kdf = EVP_KDF_fetch(NULL, "HKDF", NULL);
-      EVP_KDF_CTX *c = EVP_KDF_CTX_new(kdf);
-      OSSL_PARAM params[] = {
-        OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, (char*)EVP_MD_get0_name(md), 0),
-        OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_KEY, (void*)porf_crypto_in(key), porf_crypto_len(key)),
-        OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT, (void*)porf_crypto_in(salt), porf_crypto_len(salt)),
-        OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_INFO, (void*)porf_crypto_in(info), porf_crypto_len(info)),
-        OSSL_PARAM_construct_end()
-      };
-      if (porf_crypto_len(out) > 0 && EVP_KDF_derive(c, (unsigned char*)porf_crypto_in(out), porf_crypto_len(out), params) <= 0) status = 0;
-      EVP_KDF_CTX_free(c);
-      EVP_KDF_free(kdf);
-    }
+    u32 iter = (u32)porf_jv_val(iterations);
+    OSSL_PARAM params[] = {
+      OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, (char*)EVP_MD_get0_name(md), 0),
+      porf_crypto_octets(OSSL_KDF_PARAM_PASSWORD, password),
+      porf_crypto_octets(OSSL_KDF_PARAM_SALT, salt),
+      OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_ITER, &iter),
+      OSSL_PARAM_construct_end()
+    };
+    job = (f64)(u64)porf_crypto_kdf("PBKDF2", params, (size_t)porf_jv_val(keylen));
+    EVP_MD_free(md);
   }
-  EVP_MD_free(md);
-  ERR_clear_error();
 }`;
-  return status;
+  if (!job) throw codedError(TypeError, 'ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${digest}`);
+  return runJob(job, callback, queue);
 };
 
-export const hkdfSync = (digest, ikm, salt, info, keylen) => {
+export const pbkdf2Sync = (password, salt, iterations, keylen, digest) => derivePbkdf2(password, salt, iterations, keylen, digest);
+
+export const pbkdf2 = (password, salt, iterations, keylen, digest, callback) => {
+  validateFunction(callback, 'callback');
+  derivePbkdf2(password, salt, iterations, keylen, digest, callback, queueWork);
+};
+
+const deriveHkdf = (digest, ikm, salt, info, keylen, callback, queue) => {
   validateString(digest, 'digest');
   ikm = keyObjects.has(ikm) ? secretBytes(ikm) : bytesOf(ikm, 'ikm');
   salt = bytesOf(salt, 'salt');
   info = bytesOf(info, 'info');
   validateInteger(keylen, 'length', 0);
   if (info.byteLength > 1024) throw errOutOfRange('info', 'must not contain more than 1024 bytes', info.byteLength);
-  const out = new Uint8Array(keylen);
-  const status = nativeHkdf(digest, ikm, salt, info, out);
-  if (status === 0) throw codedError(TypeError, 'ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${digest}`);
-  if (status === -1) throw codedError(RangeError, 'ERR_CRYPTO_INVALID_KEYLEN', 'Invalid key length');
-  return out.buffer;
+  let job = 0;
+  Porffor.c`{
+  EVP_MD *md = porf_crypto_md(digest);
+  if (md) {
+    OSSL_PARAM params[] = {
+      OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, (char*)EVP_MD_get0_name(md), 0),
+      porf_crypto_octets(OSSL_KDF_PARAM_KEY, ikm),
+      porf_crypto_octets(OSSL_KDF_PARAM_SALT, salt),
+      porf_crypto_octets(OSSL_KDF_PARAM_INFO, info),
+      OSSL_PARAM_construct_end()
+    };
+    job = porf_jv_val(keylen) > 255 * EVP_MD_get_size(md) ? -1 : (f64)(u64)porf_crypto_kdf("HKDF", params, (size_t)porf_jv_val(keylen));
+    EVP_MD_free(md);
+  }
+}`;
+  if (!job) throw codedError(TypeError, 'ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${digest}`);
+  if (job === -1) throw codedError(RangeError, 'ERR_CRYPTO_INVALID_KEYLEN', 'Invalid key length');
+  return runJob(job, callback, queue, out => out.buffer);
 };
+
+export const hkdfSync = (digest, ikm, salt, info, keylen) => deriveHkdf(digest, ikm, salt, info, keylen);
 
 export const hkdf = (digest, ikm, salt, info, keylen, callback) => {
   validateFunction(callback, 'callback');
-  nextTick(callback, null, hkdfSync(digest, ikm, salt, info, keylen));
+  deriveHkdf(digest, ikm, salt, info, keylen, callback, queueWork);
 };
 
 const scryptParam = (options, name, alias, fallback) => {
@@ -631,7 +759,7 @@ const scryptParam = (options, name, alias, fallback) => {
   return value;
 };
 
-export const scryptSync = (password, salt, keylen, options) => {
+const deriveScrypt = (password, salt, keylen, options, callback, queue) => {
   password = bytesOf(password, 'password');
   salt = bytesOf(salt, 'salt');
   validateInt32(keylen, 'keylen', 0);
@@ -639,25 +767,37 @@ export const scryptSync = (password, salt, keylen, options) => {
   const parallelization = scryptParam(options, 'p', 'parallelization', 1);
   const maxmem = options?.maxmem ?? 32 << 20;
   validateInteger(maxmem, 'maxmem', 0);
-  const out = Buffer.alloc(keylen);
-  let ok = 0, reason = '';
+  let job = 0, reason = '';
   Porffor.c`{
-  const u64 n = (u64)porf_jv_val(cost), r = (u64)porf_jv_val(blockSize), p = (u64)porf_jv_val(parallelization), mem = (u64)porf_jv_val(maxmem);
-  ok = EVP_PBE_scrypt(NULL, 0, NULL, 0, n, r, p, mem, NULL, 0) == 1;
-  if (!ok) {
+  u64 n = (u64)porf_jv_val(cost), mem = (u64)porf_jv_val(maxmem);
+  u32 r = (u32)porf_jv_val(blockSize), p = (u32)porf_jv_val(parallelization);
+  if (!mem) mem = 32 << 20;
+  if (EVP_PBE_scrypt(NULL, 0, NULL, 0, n, r, p, mem, NULL, 0) == 1) {
+    OSSL_PARAM params[] = {
+      porf_crypto_octets(OSSL_KDF_PARAM_PASSWORD, password),
+      porf_crypto_octets(OSSL_KDF_PARAM_SALT, salt),
+      OSSL_PARAM_construct_uint64(OSSL_KDF_PARAM_SCRYPT_N, &n),
+      OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_SCRYPT_R, &r),
+      OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_SCRYPT_P, &p),
+      OSSL_PARAM_construct_uint64(OSSL_KDF_PARAM_SCRYPT_MAXMEM, &mem),
+      OSSL_PARAM_construct_end()
+    };
+    job = (f64)(u64)porf_crypto_kdf("SCRYPT", params, (size_t)porf_jv_val(keylen));
+  } else {
     const unsigned long e = ERR_get_error();
     if (e) {
       char buf[256];
       ERR_error_string_n(e, buf, sizeof(buf));
       reason = porf_bstr_of(buf, strlen(buf));
     }
-  } else ok = EVP_PBE_scrypt((const char*)porf_crypto_in(password), porf_crypto_len(password), porf_crypto_in(salt), porf_crypto_len(salt), n, r, p, mem,
-    (unsigned char*)porf_crypto_in(out), porf_crypto_len(out)) == 1;
-  ERR_clear_error();
+    ERR_clear_error();
+  }
 }`;
-  if (!ok) throw codedError(RangeError, 'ERR_CRYPTO_INVALID_SCRYPT_PARAMS', `Invalid scrypt params${reason ? `: ${reason}` : ''}`);
-  return out;
+  if (!job) throw codedError(RangeError, 'ERR_CRYPTO_INVALID_SCRYPT_PARAMS', `Invalid scrypt params${reason ? `: ${reason}` : ''}`);
+  return runJob(job, callback, queue);
 };
+
+export const scryptSync = (password, salt, keylen, options) => deriveScrypt(password, salt, keylen, options);
 
 export const scrypt = (password, salt, keylen, options, callback) => {
   if (typeof options === 'function') {
@@ -665,7 +805,7 @@ export const scrypt = (password, salt, keylen, options, callback) => {
     options = undefined;
   }
   validateFunction(callback, 'callback');
-  nextTick(callback, null, scryptSync(password, salt, keylen, options));
+  deriveScrypt(password, salt, keylen, options, callback, queueWork);
 };
 
 // big-endian bytes
@@ -679,20 +819,20 @@ const bigBytes = (value, name) => {
   return Buffer.from(hex.length % 2 ? '0' + hex : hex, 'hex');
 };
 
-export const checkPrimeSync = (candidate, options) => {
+const testPrime = (candidate, options, callback, queue) => {
   candidate = bigBytes(candidate, 'candidate');
   if (options !== undefined) validateObject(options, 'options');
-  let prime = 0;
+  let job = 0;
   Porffor.c`{
-  BIGNUM *bn = BN_bin2bn(porf_crypto_in(candidate), (i32)porf_crypto_len(candidate), NULL);
-  BN_CTX *c = BN_CTX_new();
-  prime = BN_check_prime(bn, c, NULL) == 1;
-  BN_CTX_free(c);
-  BN_free(bn);
-  ERR_clear_error();
+  porf_crypto_job *j = calloc(1, sizeof(*j));
+  j->prime = -1;
+  j->candidate = BN_bin2bn(porf_crypto_in(candidate), (i32)porf_crypto_len(candidate), NULL);
+  job = (f64)(u64)j;
 }`;
-  return prime === 1;
+  return runJob(job, callback, queue);
 };
+
+export const checkPrimeSync = (candidate, options) => testPrime(candidate, options);
 
 export const checkPrime = (candidate, options, callback) => {
   if (typeof options === 'function') {
@@ -700,45 +840,42 @@ export const checkPrime = (candidate, options, callback) => {
     options = undefined;
   }
   validateFunction(callback, 'callback');
-  nextTick(callback, undefined, checkPrimeSync(candidate, options));
+  testPrime(candidate, options, (err, prime) => callback(err ?? undefined, prime), queueWork);
 };
 
-export const generatePrimeSync = (size, options = {}) => {
+const makePrime = (size, options = {}, callback, queue) => {
   validateInt32(size, 'size', 1);
   validateObject(options, 'options');
   const { safe = false, bigint = false } = options;
   if (typeof safe !== 'boolean') throw errInvalidArgType('options.safe', 'boolean', safe);
   if (typeof bigint !== 'boolean') throw errInvalidArgType('options.bigint', 'boolean', bigint);
   const add = options.add === undefined ? undefined : bigBytes(options.add, 'options.add'), rem = options.rem === undefined ? undefined : bigBytes(options.rem, 'options.rem');
-  // 1 ok, -1 bad add, -2 bad rem
-  let p = 0, n = 0, status = 0;
+  let job = 0;
   Porffor.c`{
   BIGNUM *a = porf_jv_type(add) == 0 ? NULL : BN_bin2bn(porf_crypto_in(add), (i32)porf_crypto_len(add), NULL);
   BIGNUM *r = porf_jv_type(rem) == 0 ? NULL : BN_bin2bn(porf_crypto_in(rem), (i32)porf_crypto_len(rem), NULL);
   const i32 bits = (i32)porf_jv_val(size);
-  if (a && BN_num_bits(a) > bits) status = -1;
-    else if (a && r && BN_cmp(a, r) != 1) status = -2;
+  if (a && BN_num_bits(a) > bits) job = -1;
+    else if (a && r && BN_cmp(a, r) != 1) job = -2;
     else {
-      BIGNUM *prime = BN_new();
-      BN_CTX *c = BN_CTX_new();
-      if (BN_generate_prime_ex2(prime, bits, porf_jv_val(safe) != 0, a, r, NULL, c)) {
-        n = BN_num_bytes(prime);
-        p = (f64)(u64)malloc(n);
-        BN_bn2bin(prime, (unsigned char*)(u64)p);
-        status = 1;
-      }
-      BN_CTX_free(c);
-      BN_free(prime);
+      porf_crypto_job *j = calloc(1, sizeof(*j));
+      j->bits = bits;
+      j->safe = porf_jv_val(safe) != 0;
+      j->add = a;
+      j->rem = r;
+      job = (f64)(u64)j;
     }
-  BN_free(a);
-  BN_free(r);
+  if (job < 0) {
+    BN_free(a);
+    BN_free(r);
+  }
 }`;
-  if (status === -1) throw codedError(RangeError, 'ERR_OUT_OF_RANGE', 'invalid options.add');
-  if (status === -2) throw codedError(RangeError, 'ERR_OUT_OF_RANGE', 'invalid options.rem');
-  if (status === 0) throw osslError('Prime generation failed');
-  const prime = take(p, n);
-  return bigint ? BigInt('0x' + prime.toString('hex')) : toArrayBuffer(prime);
+  if (job === -1) throw codedError(RangeError, 'ERR_OUT_OF_RANGE', 'invalid options.add');
+  if (job === -2) throw codedError(RangeError, 'ERR_OUT_OF_RANGE', 'invalid options.rem');
+  return runJob(job, callback, queue, prime => bigint ? BigInt('0x' + prime.toString('hex')) : prime.buffer);
 };
+
+export const generatePrimeSync = (size, options = {}) => makePrime(size, options);
 
 export const generatePrime = (size, options, callback) => {
   if (typeof options === 'function') {
@@ -746,13 +883,7 @@ export const generatePrime = (size, options, callback) => {
     options = undefined;
   }
   validateFunction(callback, 'callback');
-  let prime;
-  try {
-    prime = generatePrimeSync(size, options);
-  } catch (err) {
-    return nextTick(callback, err);
-  }
-  nextTick(callback, undefined, prime);
+  makePrime(size, options, (err, prime) => callback(err ?? undefined, prime), queueWork);
 };
 
 // [ der, private ] of a pem/der key or pem certificate, 0 when invalid, -1 when it needs a passphrase
@@ -1117,54 +1248,66 @@ export const createPublicKey = key => {
 export const createPrivateKey = key => keyObject('private', privateHandle(key).data);
 
 const nativeKeygen = (type, bits, exponent, curve) => {
-  let p = 0, n = 0;
+  let job = 0;
   Porffor.c`{
   char *t = porf_node_bytes(type, NULL), *group = porf_jv_type(curve) == 0 ? NULL : porf_node_bytes(curve, NULL);
   size_t size = (size_t)porf_jv_val(bits);
   u64 e = (u64)porf_jv_val(exponent);
   OSSL_PARAM params[4];
   i32 i = 0;
-  if (size > 0) {
+  if (strcmp(t, "RSA") == 0) {
     params[i++] = OSSL_PARAM_construct_size_t(OSSL_PKEY_PARAM_RSA_BITS, &size);
     params[i++] = OSSL_PARAM_construct_uint64(OSSL_PKEY_PARAM_RSA_E, &e);
   }
   if (group) params[i++] = OSSL_PARAM_construct_utf8_string(OSSL_PKEY_PARAM_GROUP_NAME, group, 0);
   params[i] = OSSL_PARAM_construct_end();
+  ERR_clear_error();
   EVP_PKEY_CTX *c = EVP_PKEY_CTX_new_from_name(NULL, t, NULL);
-  EVP_PKEY *k = NULL;
-  if (c && EVP_PKEY_keygen_init(c) > 0 && EVP_PKEY_CTX_set_params(c, params) > 0 && EVP_PKEY_generate(c, &k) > 0) {
-    size_t len = 0;
-    p = (f64)(u64)porf_crypto_key_der(k, 1, &len);
-    n = len;
+  EC_GROUP *ec = group ? EC_GROUP_new_from_params(params, NULL, NULL) : NULL;
+  if ((!group || ec) && c && EVP_PKEY_keygen_init(c) > 0 && EVP_PKEY_CTX_set_params(c, params) > 0) {
+    porf_crypto_job *j = calloc(1, sizeof(*j));
+    j->keygen = c;
+    job = (f64)(u64)j;
+  } else {
+    EVP_PKEY_CTX_free(c);
+    if (group) ERR_clear_error();
   }
-  EVP_PKEY_free(k);
-  EVP_PKEY_CTX_free(c);
+  EC_GROUP_free(ec);
   free(t);
   free(group);
 }`;
-  return take(p, n);
+  return job;
 };
 
-export const generateKeyPairSync = (type, options = {}) => {
+const makeKeyPair = (type, options = {}, callback, queue) => {
   validateString(type, 'type');
   validateObject(options, 'options');
-  let der;
+  const { publicKeyEncoding, privateKeyEncoding } = options;
+  let job;
   if (type === 'rsa') {
     validateUint32(options.modulusLength, 'options.modulusLength');
-    der = nativeKeygen('RSA', options.modulusLength, options.publicExponent ?? 0x10001);
+    job = nativeKeygen('RSA', options.modulusLength, options.publicExponent ?? 0x10001);
   } else if (type === 'ec') {
     validateString(options.namedCurve, 'options.namedCurve');
-    der = nativeKeygen('EC', 0, 0, options.namedCurve);
-    if (!der) throw codedError(TypeError, 'ERR_CRYPTO_INVALID_CURVE', 'Invalid EC curve name');
-  } else if (okpCurves[type]) der = nativeKeygen(type.toUpperCase(), 0, 0);
+    job = nativeKeygen('EC', 0, 0, options.namedCurve);
+    if (!job) throw codedError(TypeError, 'ERR_CRYPTO_INVALID_CURVE', 'Invalid EC curve name');
+  } else if (okpCurves[type]) job = nativeKeygen(type.toUpperCase(), 0, 0);
     else throw errInvalidArgValue('type', type, 'must be a supported key type');
-  if (!der) throw osslError('Key generation job failed');
-  const publicKey = keyObject('public', nativePublicDer(der)), privateKey = keyObject('private', der);
-  return {
-    publicKey: options.publicKeyEncoding ? publicKey.export(options.publicKeyEncoding) : publicKey,
-    privateKey: options.privateKeyEncoding ? privateKey.export(options.privateKeyEncoding) : privateKey
-  };
+  if (!job) {
+    const err = osslError('Key generation job failed');
+    if (callback === undefined) throw err;
+    return nextTick(callback, err);
+  }
+  return runJob(job, callback, queue, der => {
+    const publicKey = keyObject('public', nativePublicDer(der)), privateKey = keyObject('private', der);
+    return {
+      publicKey: publicKeyEncoding ? publicKey.export(publicKeyEncoding) : publicKey,
+      privateKey: privateKeyEncoding ? privateKey.export(privateKeyEncoding) : privateKey
+    };
+  });
 };
+
+export const generateKeyPairSync = (type, options = {}) => makeKeyPair(type, options);
 
 export const generateKeyPair = (type, options, callback) => {
   if (typeof options === 'function') {
@@ -1172,24 +1315,32 @@ export const generateKeyPair = (type, options, callback) => {
     options = undefined;
   }
   validateFunction(callback, 'callback');
-  const { publicKey, privateKey } = generateKeyPairSync(type, options);
-  nextTick(callback, null, publicKey, privateKey);
+  makeKeyPair(type, options, (err, keys) => {
+    if (err) return callback(err);
+    callback(null, keys.publicKey, keys.privateKey);
+  }, queueWork);
 };
-Object.defineProperty(generateKeyPair, Symbol.for('nodejs.util.promisify.customArgs'), { value: [ 'publicKey', 'privateKey' ] });
+const customArgs = Symbol.for('nodejs.util.promisify.customArgs');
+Object.defineProperty(generateKeyPair, customArgs, { value: [ 'publicKey', 'privateKey' ] });
 
-export const generateKeySync = (type, options) => {
+const keySize = (type, options) => {
   validateString(type, 'type');
   validateObject(options, 'options');
   const { length } = options;
   if (type === 'hmac') validateInteger(length, 'options.length', 8, 2 ** 31 - 1);
     else if (type === 'aes') validateOneOf(length, 'options.length', [ 128, 192, 256 ]);
     else throw errInvalidArgValue('type', type, 'must be a supported key type');
-  return createSecretKey(randomBytes(Math.floor(length / 8)));
+  return Math.floor(length / 8);
 };
+
+export const generateKeySync = (type, options) => keyObject('secret', randomBytes(keySize(type, options)));
 
 export const generateKey = (type, options, callback) => {
   validateFunction(callback, 'callback');
-  nextTick(callback, null, generateKeySync(type, options));
+  randomBytes(keySize(type, options), (err, bytes) => {
+    if (err) return callback(err);
+    callback(null, keyObject('secret', bytes));
+  });
 };
 
 const isDigest = name => {

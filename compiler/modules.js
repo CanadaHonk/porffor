@@ -2046,6 +2046,8 @@ export default (entrySource, entryFile, opts = {}) => {
 
   const runtimeUnits = new Set(order.filter(mod => mod.file.startsWith(RUNTIME_ROOT)).map(mod => mod.id));
   const GLOBAL_OBJECTS = new Set([ 'globalThis', 'self', 'global', 'window' ]);
+  const cryptoMod = modules.get(RUNTIME_ROOT + '/node/crypto.js');
+  const randomBytes = cryptoMod && globalName(cryptoMod, 'randomBytes');
   const globalsUnit = order.find(mod => mod.file === RUNTIME_ROOT + '/node/internal/globals.js')?.id;
   for (let dropped = true; dropped;) {
     dropped = shakeExports();
@@ -2172,6 +2174,8 @@ export default (entrySource, entryFile, opts = {}) => {
         if (node.computed) scan(node.key, unit);
         return scan(node.value, unit);
       case 'CallExpression':
+        // randomBytes(size) doesn't need the threadpool
+        if (randomBytes && node.callee.name === randomBytes && node.arguments.length === 1 && node.arguments[0].type !== 'SpreadElement') node.callee.name = globalName(cryptoMod, 'randomBytesSync');
         if (!setup(node) || !protoOf(node.arguments[0])) break;
         liveName('prototype');
         classUse(node.arguments[0].object, unit);
