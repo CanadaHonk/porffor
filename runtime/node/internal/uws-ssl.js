@@ -11,7 +11,7 @@ Porffor.c`void *porf_uws_ssl_ctx(int app);`;
 export const createApp = (server, options) => {
   const app = uws.createApp(false, server, true);
   let ctx = 0;
-  Porffor.c`ctx = (f64)(u64)porf_uws_ssl_ctx((int)porf_jv_val(app));`;
+  Porffor.c`${ctx} = (f64)(u64)porf_uws_ssl_ctx((int)porf_jv_val(${app}));`;
   _configureContext(ctx, options, true);
   return app;
 };

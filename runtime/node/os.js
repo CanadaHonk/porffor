@@ -13,8 +13,8 @@ Porffor.c`
 const checkError = (err, syscall) => {
   if (err === 0) return;
   let code, message;
-  Porffor.c`code = porf_node_cstr(uv_err_name((i32)porf_jv_val(err)));
-message = porf_node_cstr(uv_strerror((i32)porf_jv_val(err)));`;
+  Porffor.c`${code} = porf_node_cstr(uv_err_name((i32)porf_jv_val(${err})));
+${message} = porf_node_cstr(uv_strerror((i32)porf_jv_val(${err})));`;
   throw systemError('ERR_SYSTEM_ERROR', 'A system error occurred', { errno: err, code, message, syscall });
 };
 
@@ -25,7 +25,7 @@ const uname = field => {
   uv_utsname_t u;
   uv_os_uname(&u);
   const char *fields[] = { u.sysname, u.release, u.version, u.machine };
-  out = porf_node_cstr(fields[(i32)porf_jv_val(field)]);
+  ${out} = porf_node_cstr(fields[(i32)porf_jv_val(${field})]);
 }`;
   return out;
 };
@@ -36,9 +36,9 @@ const nativePath = which => {
   Porffor.c`{
   char buf[4096];
   size_t size = sizeof(buf);
-  if ((i32)porf_jv_val(which) == 0) uv_os_gethostname(buf, &size);
+  if ((i32)porf_jv_val(${which}) == 0) uv_os_gethostname(buf, &size);
     else uv_os_homedir(buf, &size);
-  out = porf_node_str(buf, size);
+  ${out} = porf_node_str(buf, size);
 }`;
   return out;
 };
@@ -55,19 +55,19 @@ export const endianness = () => 'LE';
 
 export const availableParallelism = () => {
   let out = 0;
-  Porffor.c`out = uv_available_parallelism();`;
+  Porffor.c`${out} = uv_available_parallelism();`;
   return out;
 };
 
 export const totalmem = () => {
   let out = 0;
-  Porffor.c`out = (f64)uv_get_total_memory();`;
+  Porffor.c`${out} = (f64)uv_get_total_memory();`;
   return out;
 };
 
 export const freemem = () => {
   let out = 0;
-  Porffor.c`out = (f64)uv_get_free_memory();`;
+  Porffor.c`${out} = (f64)uv_get_free_memory();`;
   return out;
 };
 
@@ -76,16 +76,16 @@ export const loadavg = () => {
   Porffor.c`{
   f64 avg[3];
   uv_loadavg(avg);
-  one = avg[0];
-  five = avg[1];
-  fifteen = avg[2];
+  ${one} = avg[0];
+  ${five} = avg[1];
+  ${fifteen} = avg[2];
 }`;
   return [ one, five, fifteen ];
 };
 
 export const uptime = () => {
   let out = 0;
-  Porffor.c`uv_uptime(&out);`;
+  Porffor.c`uv_uptime(&${out});`;
   return out;
 };
 
@@ -94,8 +94,8 @@ export const getPriority = (pid = 0) => {
   let priority = 0, err = 0;
   Porffor.c`{
   int p = 0;
-  err = uv_os_getpriority((uv_pid_t)porf_jv_val(pid), &p);
-  priority = p;
+  ${err} = uv_os_getpriority((uv_pid_t)porf_jv_val(${pid}), &p);
+  ${priority} = p;
 }`;
   checkError(err, 'uv_os_getpriority');
   return priority;
@@ -109,7 +109,7 @@ export const setPriority = (pid, priority) => {
   validateInt32(pid, 'pid');
   validateInt32(priority, 'priority', -20, 19);
   let err = 0;
-  Porffor.c`err = uv_os_setpriority((uv_pid_t)porf_jv_val(pid), (int)porf_jv_val(priority));`;
+  Porffor.c`${err} = uv_os_setpriority((uv_pid_t)porf_jv_val(${pid}), (int)porf_jv_val(${priority}));`;
   checkError(err, 'uv_os_setpriority');
 };
 
@@ -121,14 +121,14 @@ export const tmpdir = () => {
 const cpuAt = (infos, i) => {
   let model, speed = 0, user = 0, niceTime = 0, sys = 0, idle = 0, irq = 0;
   Porffor.c`{
-  const uv_cpu_info_t *c = (const uv_cpu_info_t*)(u64)porf_jv_val(infos) + (i32)porf_jv_val(i);
-  model = porf_node_cstr(c->model);
-  speed = c->speed;
-  user = c->cpu_times.user;
-  niceTime = c->cpu_times.nice;
-  sys = c->cpu_times.sys;
-  idle = c->cpu_times.idle;
-  irq = c->cpu_times.irq;
+  const uv_cpu_info_t *c = (const uv_cpu_info_t*)(u64)porf_jv_val(${infos}) + (i32)porf_jv_val(${i});
+  ${model} = porf_node_cstr(c->model);
+  ${speed} = c->speed;
+  ${user} = c->cpu_times.user;
+  ${niceTime} = c->cpu_times.nice;
+  ${sys} = c->cpu_times.sys;
+  ${idle} = c->cpu_times.idle;
+  ${irq} = c->cpu_times.irq;
 }`;
   return { model, speed, times: { user, nice: niceTime, sys, idle, irq } };
 };
@@ -139,13 +139,13 @@ export const cpus = () => {
   uv_cpu_info_t *c;
   int n;
   if (uv_cpu_info(&c, &n) == 0) {
-    infos = (f64)(u64)c;
-    count = n;
+    ${infos} = (f64)(u64)c;
+    ${count} = n;
   }
 }`;
   const out = [];
   for (let i = 0; i < count; i++) out.push(cpuAt(infos, i));
-  Porffor.c`if (infos) uv_free_cpu_info((uv_cpu_info_t*)(u64)infos, (int)count);`;
+  Porffor.c`if (${infos}) uv_free_cpu_info((uv_cpu_info_t*)(u64)${infos}, (int)${count});`;
   return out;
 };
 
@@ -153,19 +153,19 @@ export const cpus = () => {
 const interfaceAt = (addrs, i) => {
   let name, address, netmask, mac, internal = 0, v6 = 0, scopeid = 0;
   Porffor.c`{
-  const uv_interface_address_t *a = (const uv_interface_address_t*)(u64)porf_jv_val(addrs) + (i32)porf_jv_val(i);
+  const uv_interface_address_t *a = (const uv_interface_address_t*)(u64)porf_jv_val(${addrs}) + (i32)porf_jv_val(${i});
   const unsigned char *m = (const unsigned char*)a->phys_addr;
   char buf[INET6_ADDRSTRLEN];
-  v6 = a->address.address4.sin_family == AF_INET6;
-  name = porf_node_cstr(a->name);
-  if (v6) uv_ip6_name(&a->address.address6, buf, sizeof(buf)); else uv_ip4_name(&a->address.address4, buf, sizeof(buf));
-  address = porf_node_cstr(buf);
-  if (v6) uv_ip6_name(&a->netmask.netmask6, buf, sizeof(buf)); else uv_ip4_name(&a->netmask.netmask4, buf, sizeof(buf));
-  netmask = porf_node_cstr(buf);
+  ${v6} = a->address.address4.sin_family == AF_INET6;
+  ${name} = porf_node_cstr(a->name);
+  if (${v6}) uv_ip6_name(&a->address.address6, buf, sizeof(buf)); else uv_ip4_name(&a->address.address4, buf, sizeof(buf));
+  ${address} = porf_node_cstr(buf);
+  if (${v6}) uv_ip6_name(&a->netmask.netmask6, buf, sizeof(buf)); else uv_ip4_name(&a->netmask.netmask4, buf, sizeof(buf));
+  ${netmask} = porf_node_cstr(buf);
   snprintf(buf, sizeof(buf), "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
-  mac = porf_node_cstr(buf);
-  internal = a->is_internal;
-  if (v6) scopeid = a->address.address6.sin6_scope_id;
+  ${mac} = porf_node_cstr(buf);
+  ${internal} = a->is_internal;
+  if (${v6}) ${scopeid} = a->address.address6.sin6_scope_id;
 }`;
   // the netmask's one bits
   let bits = 0;
@@ -180,10 +180,10 @@ export const networkInterfaces = () => {
   Porffor.c`{
   uv_interface_address_t *a;
   int n;
-  err = uv_interface_addresses(&a, &n);
-  if (err == 0) {
-    addrs = (f64)(u64)a;
-    count = n;
+  ${err} = uv_interface_addresses(&a, &n);
+  if (${err} == 0) {
+    ${addrs} = (f64)(u64)a;
+    ${count} = n;
   }
 }`;
   checkError(err, 'uv_interface_addresses');
@@ -192,7 +192,7 @@ export const networkInterfaces = () => {
     const [ name, entry ] = interfaceAt(addrs, i);
     (out[name] ??= []).push(entry);
   }
-  Porffor.c`if (addrs) uv_free_interface_addresses((uv_interface_address_t*)(u64)addrs, (int)count);`;
+  Porffor.c`if (${addrs}) uv_free_interface_addresses((uv_interface_address_t*)(u64)${addrs}, (int)${count});`;
   return out;
 };
 
@@ -200,13 +200,13 @@ export const userInfo = options => {
   let err = 0, uid = 0, gid = 0, username, homedir, shell = null;
   Porffor.c`{
   uv_passwd_t pwd;
-  err = uv_os_get_passwd(&pwd);
-  if (err == 0) {
-    uid = (f64)pwd.uid;
-    gid = (f64)pwd.gid;
-    username = porf_node_cstr(pwd.username);
-    homedir = porf_node_cstr(pwd.homedir);
-    if (pwd.shell) shell = porf_node_cstr(pwd.shell);
+  ${err} = uv_os_get_passwd(&pwd);
+  if (${err} == 0) {
+    ${uid} = (f64)pwd.uid;
+    ${gid} = (f64)pwd.gid;
+    ${username} = porf_node_cstr(pwd.username);
+    ${homedir} = porf_node_cstr(pwd.homedir);
+    if (pwd.shell) ${shell} = porf_node_cstr(pwd.shell);
     uv_os_free_passwd(&pwd);
   }
 }`;

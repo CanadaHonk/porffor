@@ -449,7 +449,7 @@ export const __JSON_stringify = (value: any, replacer: any, space: any) => {
     const small: bytestring = Porffor.malloc(6 + len);
     const src: i32 = buffer as i32;
     const dst: i32 = small as i32;
-    Porffor.c`memcpy(MEM + (u32)dst + 4, MEM + (u32)src + 4, (u32)len);`;
+    Porffor.c`memcpy(MEM + (u32)${dst} + 4, MEM + (u32)${src} + 4, (u32)${len});`;
     small.length = len;
     return small;
   }

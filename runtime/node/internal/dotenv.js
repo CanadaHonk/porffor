@@ -63,15 +63,15 @@ export const parseEnv = content => {
 export const readEnvFile = path => {
   let data, err = 0;
   Porffor.c`{
-  char *p = porf_node_bytes(path, NULL);
+  char *p = porf_node_bytes(${path}, NULL);
   FILE *f = fopen(p, "rb");
   if (f) {
     size_t len;
     char *s = porf_node_slurp(f, &len);
-    data = porf_node_str(s, len);
+    ${data} = porf_node_str(s, len);
     free(s);
     fclose(f);
-  } else err = errno;
+  } else ${err} = errno;
   free(p);
 }`;
   if (err) throw errnoError(err, 'open', path);

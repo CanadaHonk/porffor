@@ -111,7 +111,7 @@ export const K = {
   LenSet: k++,   // a: ptr, b: i32
 
   // escape hatches
-  RawC: k++,     // a: code string, b: semi bool
+  RawC: k++,     // a: template strings, b: interpolations
   Reserved: k++,
   JvFalsy: k++,  // a: jsval -> i32
   JvNullish: k++,// a: jsval -> i32
@@ -385,7 +385,7 @@ export const LenGet = ptr => [K.LenGet, T.i32, fxOf(ptr) | FX.readMem, ptr, 0, 0
 export const LenSet = (ptr, len) => [K.LenSet, T.none, fxOf(ptr) | fxOf(len) | FX.writeMem, ptr, len, 0];
 
 // escape hatches
-export const RawC = (code, semi = true) => [K.RawC, T.none, FX.call, code, semi, 0];
+export const RawC = (strings, ...values) => [K.RawC, T.none, FX.call, strings, values, 0];
 export const FuncIdx = func => [K.FuncIdx, T.u32, FX.none, func, 0, 0];
 export const FuncRec = func => [K.FuncRec, T.ptr, FX.none, func, 0, 0];
 

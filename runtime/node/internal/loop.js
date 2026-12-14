@@ -304,7 +304,7 @@ const runImmediates = () => {
 };
 
 const sleep = ms => {
-  Porffor.c`porf_idle_sleep(porf_jv_val(ms));`;
+  Porffor.c`porf_idle_sleep(porf_jv_val(${ms}));`;
 };
 
 export const activeResources = () => [ ...heap.filter(live).map(() => 'Timeout'), ...immediates.filter(x => !x._destroyed).map(() => 'Immediate') ];

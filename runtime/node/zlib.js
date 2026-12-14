@@ -218,11 +218,11 @@ const toBuffer = data => typeof data === 'string' ? Buffer.from(data) : ArrayBuf
 const setParam = (ctx, key, value) => {
   let ok = 0;
   Porffor.c`{
-  porf_z *s = (porf_z*)(u64)porf_jv_val(ctx);
-  if (s->mode == PORF_Z_ZSTD_COMPRESS) ok = !ZSTD_isError(ZSTD_CCtx_setParameter(s->cctx, (ZSTD_cParameter)porf_jv_val(key), (i32)porf_jv_val(value)));
-    else if (s->mode == PORF_Z_ZSTD_DECOMPRESS) ok = !ZSTD_isError(ZSTD_DCtx_setParameter(s->dctx, (ZSTD_dParameter)porf_jv_val(key), (i32)porf_jv_val(value)));
-    else if (s->mode == PORF_Z_BROTLI_ENCODE) ok = BrotliEncoderSetParameter(s->benc, (BrotliEncoderParameter)porf_jv_val(key), porf_jv_ptr(value));
-    else ok = BrotliDecoderSetParameter(s->bdec, (BrotliDecoderParameter)porf_jv_val(key), porf_jv_ptr(value));
+  porf_z *s = (porf_z*)(u64)porf_jv_val(${ctx});
+  if (s->mode == PORF_Z_ZSTD_COMPRESS) ${ok} = !ZSTD_isError(ZSTD_CCtx_setParameter(s->cctx, (ZSTD_cParameter)porf_jv_val(${key}), (i32)porf_jv_val(${value})));
+    else if (s->mode == PORF_Z_ZSTD_DECOMPRESS) ${ok} = !ZSTD_isError(ZSTD_DCtx_setParameter(s->dctx, (ZSTD_dParameter)porf_jv_val(${key}), (i32)porf_jv_val(${value})));
+    else if (s->mode == PORF_Z_BROTLI_ENCODE) ${ok} = BrotliEncoderSetParameter(s->benc, (BrotliEncoderParameter)porf_jv_val(${key}), porf_jv_ptr(${value}));
+    else ${ok} = BrotliDecoderSetParameter(s->bdec, (BrotliDecoderParameter)porf_jv_val(${key}), porf_jv_ptr(${value}));
 }`;
   return ok === 1;
 };
@@ -245,30 +245,30 @@ const newContext = (mode, opts) => {
   let ctx = 0;
   Porffor.c`{
   porf_z *s = calloc(1, sizeof(porf_z));
-  s->mode = (i32)porf_jv_val(mode);
-  s->dict_len = (size_t)porf_jv_val(length);
+  s->mode = (i32)porf_jv_val(${mode});
+  s->dict_len = (size_t)porf_jv_val(${length});
   s->dict = malloc(s->dict_len + 1);
-  memcpy(s->dict, porf_node_u8(dictionary), s->dict_len);
+  memcpy(s->dict, porf_node_u8(${dictionary}), s->dict_len);
   if (s->mode == PORF_Z_ZSTD_COMPRESS) {
     s->cctx = ZSTD_createCCtx();
-    if (porf_jv_val(pledgedSrcSize) >= 0) ZSTD_CCtx_setPledgedSrcSize(s->cctx, (unsigned long long)porf_jv_val(pledgedSrcSize));
+    if (porf_jv_val(${pledgedSrcSize}) >= 0) ZSTD_CCtx_setPledgedSrcSize(s->cctx, (unsigned long long)porf_jv_val(${pledgedSrcSize}));
   } else if (s->mode == PORF_Z_ZSTD_DECOMPRESS) {
     s->dctx = ZSTD_createDCtx();
   } else if (s->mode >= PORF_Z_BROTLI_DECODE) {
     porf_z_brotli_init(s);
   } else {
-    i32 bits = (i32)porf_jv_val(windowBits);
+    i32 bits = (i32)porf_jv_val(${windowBits});
     if (s->mode == PORF_Z_GZIP || s->mode == PORF_Z_GUNZIP) bits += 16;
     if (s->mode == PORF_Z_UNZIP) bits += 32;
     if (s->mode == PORF_Z_DEFLATERAW || s->mode == PORF_Z_INFLATERAW) bits = -bits;
-    s->err = porf_z_deflating(s) ? deflateInit2(&s->z, (i32)porf_jv_val(level), Z_DEFLATED, bits, (i32)porf_jv_val(memLevel), (i32)porf_jv_val(strategy)) : inflateInit2(&s->z, bits);
+    s->err = porf_z_deflating(s) ? deflateInit2(&s->z, (i32)porf_jv_val(${level}), Z_DEFLATED, bits, (i32)porf_jv_val(${memLevel}), (i32)porf_jv_val(${strategy})) : inflateInit2(&s->z, bits);
     if (s->err == Z_OK) s->err = porf_z_dict(s);
     if (s->err != Z_OK) {
       porf_z_close(s);
       s = NULL;
     }
   }
-  ctx = (f64)(u64)s;
+  ${ctx} = (f64)(u64)s;
 }`;
   if (!ctx) throw errZlibInitializationFailed();
   applyParams(ctx, opts?.params ?? {});
@@ -277,30 +277,30 @@ const newContext = (mode, opts) => {
 
 const setBuffers = (ctx, flush, input, inOff, inLen, output, outOff, outLen) => {
   Porffor.c`{
-  porf_z *s = (porf_z*)(u64)porf_jv_val(ctx);
-  s->flush = (i32)porf_jv_val(flush);
-  s->in = (const u8*)porf_node_u8(input) + (size_t)porf_jv_val(inOff);
-  s->in_len = (size_t)porf_jv_val(inLen);
-  s->out = (u8*)porf_node_u8(output) + (size_t)porf_jv_val(outOff);
-  s->out_len = (size_t)porf_jv_val(outLen);
+  porf_z *s = (porf_z*)(u64)porf_jv_val(${ctx});
+  s->flush = (i32)porf_jv_val(${flush});
+  s->in = (const u8*)porf_node_u8(${input}) + (size_t)porf_jv_val(${inOff});
+  s->in_len = (size_t)porf_jv_val(${inLen});
+  s->out = (u8*)porf_node_u8(${output}) + (size_t)porf_jv_val(${outOff});
+  s->out_len = (size_t)porf_jv_val(${outLen});
 }`;
 };
 
 const runContext = ctx => {
-  Porffor.c`porf_z_run((porf_z*)(u64)porf_jv_val(ctx));`;
+  Porffor.c`porf_z_run((porf_z*)(u64)porf_jv_val(${ctx}));`;
 };
 
 const resetContext = ctx => {
-  Porffor.c`porf_z_reset((porf_z*)(u64)porf_jv_val(ctx));`;
+  Porffor.c`porf_z_reset((porf_z*)(u64)porf_jv_val(${ctx}));`;
 };
 
 const closeContext = ctx => {
-  Porffor.c`porf_z_close((porf_z*)(u64)porf_jv_val(ctx));`;
+  Porffor.c`porf_z_close((porf_z*)(u64)porf_jv_val(${ctx}));`;
 };
 
 const getRunPointer = () => {
   let p = 0;
-  Porffor.c`p = (f64)(u64)&porf_z_run;`;
+  Porffor.c`${p} = (f64)(u64)&porf_z_run;`;
   return p;
 };
 const runPointer = getRunPointer();
@@ -310,14 +310,14 @@ const readResult = self => {
   const ctx = self._handle.ctx;
   let errnum = 0, message, code, availIn = 0, availOut = 0;
   Porffor.c`{
-  porf_z *s = (porf_z*)(u64)porf_jv_val(ctx);
-  errnum = porf_z_error(s);
-  if (errnum) {
-    message = porf_bstr_of(s->msg, strlen(s->msg));
-    code = porf_bstr_of(s->code, strlen(s->code));
+  porf_z *s = (porf_z*)(u64)porf_jv_val(${ctx});
+  ${errnum} = porf_z_error(s);
+  if (${errnum}) {
+    ${message} = porf_bstr_of(s->msg, strlen(s->msg));
+    ${code} = porf_bstr_of(s->code, strlen(s->code));
   }
-  availIn = (f64)s->in_len;
-  availOut = (f64)s->out_len;
+  ${availIn} = (f64)s->in_len;
+  ${availOut} = (f64)s->out_len;
 }`;
   self._availIn = availIn;
   self._availOut = availOut;
@@ -576,7 +576,7 @@ const zlibSync = (ctor, buffer, opts) => {
 export const crc32 = (data, value = 0) => {
   const bytes = toBuffer(data), length = bytes.byteLength;
   let out = 0;
-  Porffor.c`out = (f64)crc32((uLong)porf_jv_val(value), (const Bytef*)porf_node_u8(bytes), (uInt)porf_jv_val(length));`;
+  Porffor.c`${out} = (f64)crc32((uLong)porf_jv_val(${value}), (const Bytef*)porf_node_u8(${bytes}), (uInt)porf_jv_val(${length}));`;
   return out;
 };
 

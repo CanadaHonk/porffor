@@ -9,13 +9,13 @@ const openFlags = () => {
   let oRdonly = 0, oWronly = 0, oRdwr = 0, oCreat = 0, oExcl = 0, oNoctty = 0, oTrunc = 0, oAppend = 0, oDirectory = 0, oNofollow = 0, oSync = 0,
     oDsync = 0, oNonblock = 0, oSymlink = -1, oNoatime = -1;
   Porffor.c`
-  oRdonly = O_RDONLY; oWronly = O_WRONLY; oRdwr = O_RDWR; oCreat = O_CREAT; oExcl = O_EXCL; oNoctty = O_NOCTTY; oTrunc = O_TRUNC; oAppend = O_APPEND;
-  oDirectory = O_DIRECTORY; oNofollow = O_NOFOLLOW; oSync = O_SYNC; oDsync = O_DSYNC; oNonblock = O_NONBLOCK;
+  ${oRdonly} = O_RDONLY; ${oWronly} = O_WRONLY; ${oRdwr} = O_RDWR; ${oCreat} = O_CREAT; ${oExcl} = O_EXCL; ${oNoctty} = O_NOCTTY; ${oTrunc} = O_TRUNC; ${oAppend} = O_APPEND;
+  ${oDirectory} = O_DIRECTORY; ${oNofollow} = O_NOFOLLOW; ${oSync} = O_SYNC; ${oDsync} = O_DSYNC; ${oNonblock} = O_NONBLOCK;
 #ifdef O_SYMLINK
-  oSymlink = O_SYMLINK;
+  ${oSymlink} = O_SYMLINK;
 #endif
 #ifdef O_NOATIME
-  oNoatime = O_NOATIME;
+  ${oNoatime} = O_NOATIME;
 #endif
 `;
   const out = {

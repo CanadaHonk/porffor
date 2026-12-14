@@ -465,14 +465,14 @@ export const __Porffor_object_slotValue = (obj: any, i: i32): any => {
 export const __Porffor_rope_flat = (value: any): any => {
   if (Porffor.type(value) != Porffor.TYPES.__porffor_rope) return value;
   let out: any = value;
-  Porffor.c`out = porf_rope_flat(value);`;
+  Porffor.c`${out} = porf_rope_flat(${value});`;
   return out;
 };
 
 // string a + b, may extend a in place: strseal before it escapes
 export const __Porffor_strappend = (a: any, b: any): any => {
   let out: any = a;
-  Porffor.c`out = porf_str_append(a, b);`;
+  Porffor.c`${out} = porf_str_append(${a}, ${b});`;
   return out;
 };
 
@@ -483,7 +483,7 @@ export const __Porffor_numappend = (a: any, b: any): any => {
 };
 
 export const __Porffor_strseal = (a: any): any => {
-  Porffor.c`porf_str_seal(a);`;
+  Porffor.c`porf_str_seal(${a});`;
   return a;
 };
 
@@ -491,7 +491,7 @@ export const __Porffor_strseal = (a: any): any => {
 export const __Porffor_rope_add = (a: any, b: any): any => {
   if ((Porffor.type(b) | 0b10000000) == Porffor.TYPES.bytestring) {
     let out: any = a;
-    Porffor.c`out = porf_rope_add(a, b);`;
+    Porffor.c`${out} = porf_rope_add(${a}, ${b});`;
     return out;
   }
   return __Porffor_add(__Porffor_rope_flat(a), b);
@@ -1192,7 +1192,7 @@ export const __Porffor_object_checkAllFlags = (obj: any, dataAnd: i32, accessorA
 
 // keys that can intercept or block assignments up a prototype chain: accessors and non-writable data
 export const __Porffor_object_markSetKey = (hash: i32): void => {
-  Porffor.c`porf_accessor_keys[((u32)hash >> 5) & 63] |= 1u << ((u32)hash & 31);`;
+  Porffor.c`porf_accessor_keys[((u32)${hash} >> 5) & 63] |= 1u << ((u32)${hash} & 31);`;
 };
 
 export const __Porffor_object_markAllSetKeys = (obj: any): void => {
@@ -1215,7 +1215,7 @@ export const __Porffor_object_slotWriteAccessor = (obj: any, i: i32, get: i32, s
 export const __Porffor_object_mayHaveSetter = (hash: i32): boolean => {
   if (Porffor.comptime.flag`hasFunc.Proxy`) return true;
   let bit: i32 = 0;
-  Porffor.c`bit = (porf_accessor_keys[((u32)hash >> 5) & 63] >> ((u32)hash & 31)) & 1;`;
+  Porffor.c`${bit} = (porf_accessor_keys[((u32)${hash} >> 5) & 63] >> ((u32)${hash} & 31)) & 1;`;
   return bit != 0;
 };
 

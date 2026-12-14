@@ -56,8 +56,8 @@ export class TextEncoder {
     const cap = dest.length;
     Porffor.c`{
   u32 used;
-  bytes = porf_node_utf8_into(src, (u8*)porf_node_u8(dest), (size_t)porf_jv_val(cap), &used);
-  units = used;
+  ${bytes} = porf_node_utf8_into(${src}, (u8*)porf_node_u8(${dest}), (size_t)porf_jv_val(${cap}), &used);
+  ${units} = used;
 }`;
     return { read: units, written: bytes };
   }

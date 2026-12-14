@@ -86,16 +86,16 @@ const stdioModes = (stdio = 'pipe', sync) => {
 const nativeSpawn = (path, argv, envp, cwd, input, inputBytes, inputLen, inMode, outMode, errMode, timeout, maxBuffer, killSignal) => {
   let status = 0, termSignal = 0, pid = 0, spawnError = 0, outP = 0, outN = -1, errP = 0, errN = -1, killError = 0;
   Porffor.c`{
-  char **av = (char**)(u64)porf_jv_val(argv), **ev = (char**)(u64)porf_jv_val(envp);
-  char *file = porf_node_bytes(path, NULL), *dir = porf_node_bytes(cwd, NULL);
-  size_t inLen = (size_t)porf_jv_val(inputLen);
-  char *in = porf_jv_val(inputBytes) ? NULL : porf_node_bytes(input, &inLen);
-  const char *inData = in ? in : porf_node_u8(input);
+  char **av = (char**)(u64)porf_jv_val(${argv}), **ev = (char**)(u64)porf_jv_val(${envp});
+  char *file = porf_node_bytes(${path}, NULL), *dir = porf_node_bytes(${cwd}, NULL);
+  size_t inLen = (size_t)porf_jv_val(${inputLen});
+  char *in = porf_jv_val(${inputBytes}) ? NULL : porf_node_bytes(${input}, &inLen);
+  const char *inData = in ? in : porf_node_u8(${input});
 
   // temp files, not pipes: a chatty child can't deadlock our stdin writes
-  const int wantOut = porf_jv_val(outMode) < 0 && porf_jv_val(outMode) != -2, wantErr = porf_jv_val(errMode) < 0 && porf_jv_val(errMode) != -2;
+  const int wantOut = porf_jv_val(${outMode}) < 0 && porf_jv_val(${outMode}) != -2, wantErr = porf_jv_val(${errMode}) < 0 && porf_jv_val(${errMode}) != -2;
   FILE *out = wantOut ? tmpfile() : NULL, *err = wantErr ? tmpfile() : NULL;
-  if ((wantOut && !out) || (wantErr && !err)) spawnError = errno;
+  if ((wantOut && !out) || (wantErr && !err)) ${spawnError} = errno;
   if (out) fcntl(fileno(out), F_SETFD, FD_CLOEXEC);
   if (err) fcntl(fileno(err), F_SETFD, FD_CLOEXEC);
   int fds[2], errPipe[2];
@@ -107,21 +107,21 @@ const nativeSpawn = (path, argv, envp, cwd, input, inputBytes, inputLen, inMode,
   // pending output goes first, and isn't copied into the child
   fflush(stdout);
   fflush(stderr);
-  const pid_t child = spawnError ? -1 : fork();
+  const pid_t child = ${spawnError} ? -1 : fork();
   if (child == 0) {
     signal(SIGPIPE, SIG_DFL);
     close(errPipe[0]);
-    if (porf_jv_val(inMode) == -2) freopen("/dev/null", "r", stdin);
-      else if (porf_jv_val(inMode) < 0) dup2(fds[0], 0);
-      else if (porf_jv_val(inMode) != 0) dup2((i32)porf_jv_val(inMode), 0);
+    if (porf_jv_val(${inMode}) == -2) freopen("/dev/null", "r", stdin);
+      else if (porf_jv_val(${inMode}) < 0) dup2(fds[0], 0);
+      else if (porf_jv_val(${inMode}) != 0) dup2((i32)porf_jv_val(${inMode}), 0);
     close(fds[0]);
     close(fds[1]);
     if (out) dup2(fileno(out), 1);
-      else if (porf_jv_val(outMode) == -2) freopen("/dev/null", "w", stdout);
-      else if (porf_jv_val(outMode) != 1) dup2((i32)porf_jv_val(outMode), 1);
+      else if (porf_jv_val(${outMode}) == -2) freopen("/dev/null", "w", stdout);
+      else if (porf_jv_val(${outMode}) != 1) dup2((i32)porf_jv_val(${outMode}), 1);
     if (err) dup2(fileno(err), 2);
-      else if (porf_jv_val(errMode) == -2) freopen("/dev/null", "w", stderr);
-      else if (porf_jv_val(errMode) != 2) dup2((i32)porf_jv_val(errMode), 2);
+      else if (porf_jv_val(${errMode}) == -2) freopen("/dev/null", "w", stderr);
+      else if (porf_jv_val(${errMode}) != 2) dup2((i32)porf_jv_val(${errMode}), 2);
     environ = ev;
     if (!*dir || chdir(dir) == 0) execvp(file, av);
     const int e = errno;
@@ -134,14 +134,14 @@ const nativeSpawn = (path, argv, envp, cwd, input, inputBytes, inputLen, inMode,
   // a loop's SIGCHLD handler (libuv) can interrupt the blocking calls
   int e = 0;
   ssize_t got;
-  if (child < 0 && !spawnError) spawnError = errno;
+  if (child < 0 && !${spawnError}) ${spawnError} = errno;
   else if (child > 0) {
     while ((got = read(errPipe[0], &e, sizeof(e))) < 0 && errno == EINTR);
-    if (got == sizeof(e)) spawnError = e;
+    if (got == sizeof(e)) ${spawnError} = e;
   }
   close(errPipe[0]);
 
-  for (size_t off = 0; !spawnError && off < inLen;) {
+  for (size_t off = 0; !${spawnError} && off < inLen;) {
     const ssize_t w = write(fds[1], inData + off, inLen - off);
     if (w < 0 && errno == EINTR) continue;
     if (w <= 0) break;
@@ -151,14 +151,14 @@ const nativeSpawn = (path, argv, envp, cwd, input, inputBytes, inputLen, inMode,
 
   int ws = 0;
   pid_t waited = -1;
-  if (child > 0 && porf_jv_val(timeout) > 0) {
+  if (child > 0 && porf_jv_val(${timeout}) > 0) {
     struct timespec start, now, nap = { 0, 1000000 };
     clock_gettime(CLOCK_MONOTONIC, &start);
     while ((waited = waitpid(child, &ws, WNOHANG)) == 0) {
       clock_gettime(CLOCK_MONOTONIC, &now);
-      if ((now.tv_sec - start.tv_sec) * 1e3 + (now.tv_nsec - start.tv_nsec) / 1e6 >= porf_jv_val(timeout)) {
-        kill(child, (i32)porf_jv_val(killSignal));
-        killError = ETIMEDOUT;
+      if ((now.tv_sec - start.tv_sec) * 1e3 + (now.tv_nsec - start.tv_nsec) / 1e6 >= porf_jv_val(${timeout})) {
+        kill(child, (i32)porf_jv_val(${killSignal}));
+        ${killError} = ETIMEDOUT;
         waited = -1;
         break;
       }
@@ -167,26 +167,26 @@ const nativeSpawn = (path, argv, envp, cwd, input, inputBytes, inputLen, inMode,
   }
   if (child > 0 && waited != child) while ((waited = waitpid(child, &ws, 0)) < 0 && errno == EINTR);
   if (child > 0 && waited == child) {
-    pid = child;
-    if (WIFEXITED(ws)) status = WEXITSTATUS(ws);
-      else termSignal = WTERMSIG(ws);
+    ${pid} = child;
+    if (WIFEXITED(ws)) ${status} = WEXITSTATUS(ws);
+      else ${termSignal} = WTERMSIG(ws);
   }
   if (out) {
     size_t len;
     rewind(out);
-    outP = (f64)(u64)porf_node_slurp(out, &len);
-    outN = len;
+    ${outP} = (f64)(u64)porf_node_slurp(out, &len);
+    ${outN} = len;
     fclose(out);
   }
   if (err) {
     size_t len;
     rewind(err);
-    errP = (f64)(u64)porf_node_slurp(err, &len);
-    errN = len;
+    ${errP} = (f64)(u64)porf_node_slurp(err, &len);
+    ${errN} = len;
     fclose(err);
   }
   // unlike node, a child past maxBuffer runs to the end: killing it early would mean polling
-  if (!killError && (outN > porf_jv_val(maxBuffer) || errN > porf_jv_val(maxBuffer))) killError = ENOBUFS;
+  if (!${killError} && (${outN} > porf_jv_val(${maxBuffer}) || ${errN} > porf_jv_val(${maxBuffer}))) ${killError} = ENOBUFS;
 
   free(file);
   free(dir);

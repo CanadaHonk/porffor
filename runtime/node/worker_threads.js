@@ -270,18 +270,18 @@ const readLine = fd => {
   char *buf = malloc(cap);
   ssize_t n = 0, end = -1;
   const struct timespec nap = { 0, 1000000 };
-  fcntl((i32)porf_jv_val(fd), F_SETFL, fcntl((i32)porf_jv_val(fd), F_GETFL) & ~O_NONBLOCK);
+  fcntl((i32)porf_jv_val(${fd}), F_SETFL, fcntl((i32)porf_jv_val(${fd}), F_GETFL) & ~O_NONBLOCK);
   while (end < 0) {
-    n = recv((i32)porf_jv_val(fd), buf, cap, MSG_PEEK);
+    n = recv((i32)porf_jv_val(${fd}), buf, cap, MSG_PEEK);
     if (n <= 0) break;
     for (ssize_t i = 0; i < n; i++) if (buf[i] == '\n') { end = i; break; }
     if (end < 0 && (size_t)n == cap) buf = realloc(buf, cap *= 2);
       else if (end < 0) nanosleep(&nap, NULL);
   }
   if (end >= 0) {
-    recv((i32)porf_jv_val(fd), buf, end + 1, 0);
-    line = porf_node_str(buf, end);
-  } else line = porf_node_str("{}", 2);
+    recv((i32)porf_jv_val(${fd}), buf, end + 1, 0);
+    ${line} = porf_node_str(buf, end);
+  } else ${line} = porf_node_str("{}", 2);
   free(buf);
 }`;
   return line;

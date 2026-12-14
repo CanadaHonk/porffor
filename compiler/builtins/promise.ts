@@ -36,19 +36,19 @@ export const __Porffor_promise_newReaction = (handler: any, promise: any, kind: 
   Porffor.IR.storeI32(out, 28, 0);
   Porffor.IR.storeU8(out, 32, kind);
   Porffor.IR.storeU8(out, 33, 0);
-  Porffor.c`*(jsbits*)(MEM + (u32)out + PORF_REACTION_CONTEXT) = porf_async_context;
-porf_gc_barrier((u32)out, PORF_GC_KIND_PROMISE_REACTION);`;
+  Porffor.c`*(jsbits*)(MEM + (u32)${out} + PORF_REACTION_CONTEXT) = porf_async_context;
+porf_gc_barrier((u32)${out}, PORF_GC_KIND_PROMISE_REACTION);`;
   return out;
 };
 
 export const __Porffor_promise_getContext = (): any => {
   let out: any;
-  Porffor.c`out = porf_unpack(porf_async_context);`;
+  Porffor.c`${out} = porf_unpack(porf_async_context);`;
   return out;
 };
 
 export const __Porffor_promise_setContext = (context: any): void => {
-  Porffor.c`porf_async_context = porf_pack(context);`;
+  Porffor.c`porf_async_context = porf_pack(${context});`;
 };
 
 export const __Porffor_promise_reactionSetPayload = (reaction: i32, payload: i32): void => {
@@ -77,13 +77,13 @@ export const __Porffor_promise_reactionValue = (reaction: i32): any => {
 
 export const __Porffor_promise_enqueueReaction = (reaction: i32, argument: any): void => {
   Porffor.IR.storeJv(reaction, 16, argument);
-  Porffor.c`porf_gc_barrier((u32)reaction, PORF_GC_KIND_PROMISE_REACTION);
-porf_promise_enqueue_job((u32)reaction);`;
+  Porffor.c`porf_gc_barrier((u32)${reaction}, PORF_GC_KIND_PROMISE_REACTION);
+porf_promise_enqueue_job((u32)${reaction});`;
 };
 
 export const __Porffor_promise_dequeueReaction = (): i32 => {
   let reaction: i32 = 0;
-  Porffor.c`reaction = (i32)porf_promise_dequeue_job();`;
+  Porffor.c`${reaction} = (i32)porf_promise_dequeue_job();`;
   return reaction;
 };
 
@@ -93,7 +93,7 @@ export const __Porffor_promise_appendFulfillReaction = (promise: any, reaction: 
     Porffor.IR.storeI32(promise, 8, reaction);
   } else {
     Porffor.IR.storeI32(tail, 24, reaction);
-    Porffor.c`porf_gc_barrier((u32)tail, PORF_GC_KIND_PROMISE_REACTION);`;
+    Porffor.c`porf_gc_barrier((u32)${tail}, PORF_GC_KIND_PROMISE_REACTION);`;
   }
 
   Porffor.IR.storeI32(promise, 12, reaction);
@@ -106,7 +106,7 @@ export const __Porffor_promise_appendRejectReaction = (promise: any, reaction: i
     Porffor.IR.storeI32(promise, 16, reaction);
   } else {
     Porffor.IR.storeI32(tail, 24, reaction);
-    Porffor.c`porf_gc_barrier((u32)tail, PORF_GC_KIND_PROMISE_REACTION);`;
+    Porffor.c`porf_gc_barrier((u32)${tail}, PORF_GC_KIND_PROMISE_REACTION);`;
   }
 
   Porffor.IR.storeI32(promise, 20, reaction);
@@ -233,7 +233,7 @@ export const __Porffor_promise_create = (): Promise => {
 // jobs run in the async context their reaction captured
 export const __Porffor_promise_runOne = (reaction: i32): void => {
   const outer: any = __Porffor_promise_getContext();
-  Porffor.c`porf_async_context = *(jsbits*)(MEM + (u32)reaction + PORF_REACTION_CONTEXT);`;
+  Porffor.c`porf_async_context = *(jsbits*)(MEM + (u32)${reaction} + PORF_REACTION_CONTEXT);`;
   __Porffor_promise_runReaction(reaction);
   __Porffor_promise_setContext(outer);
 };
@@ -242,7 +242,7 @@ export const __Porffor_promise_runReaction = (reaction: i32): void => {
   const kind: i32 = __Porffor_promise_reactionKind(reaction);
 
   if (kind == 11) {
-    Porffor.c`porf_promise_run_coro_reaction((u32)reaction);`;
+    Porffor.c`porf_promise_run_coro_reaction((u32)${reaction});`;
     return;
   }
 
@@ -308,8 +308,8 @@ export const __Porffor_promise_runReactions = (): void => {
     if (Porffor.IR.loadU8(reaction, 32) == 11) {
       Porffor.c`{
   const jsbits outer = porf_async_context;
-  porf_async_context = *(jsbits*)(MEM + (u32)reaction + PORF_REACTION_CONTEXT);
-  porf_promise_run_coro_reaction((u32)reaction);
+  porf_async_context = *(jsbits*)(MEM + (u32)${reaction} + PORF_REACTION_CONTEXT);
+  porf_promise_run_coro_reaction((u32)${reaction});
   porf_async_context = outer;
 }`;
       continue;

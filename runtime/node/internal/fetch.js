@@ -210,7 +210,7 @@ const escapeFormName = s => s.replace(/\r\n|\r|\n/g, '\r\n').replace(/\n/g, '%0A
 // multipart/form-data, as undici writes it, with an unguessable boundary
 const serializeFormData = form => {
   let hi = 0, lo = 0, failed = 0;
-  Porffor.c`{ u32 r[2]; failed = getentropy(r, sizeof r); hi = r[0]; lo = r[1]; }`;
+  Porffor.c`{ u32 r[2]; ${failed} = getentropy(r, sizeof r); ${hi} = r[0]; ${lo} = r[1]; }`;
   if (failed) throw new Error('getentropy failed');
   const boundary = `----formdata-porffor-${hi.toString(16).padStart(8, '0')}${lo.toString(16).padStart(8, '0')}`;
   const parts = [];

@@ -1918,7 +1918,7 @@ export default (entrySource, entryFile, opts = {}) => {
   // file scope C and its links go first in dependency order, lazy modules' C can need eager ones'
   const native = (x, name) => x.type === 'ExpressionStatement' && x.expression.type === 'TaggedTemplateExpression' &&
     x.expression.tag.type === 'MemberExpression' && x.expression.tag.object.name === 'Porffor' && x.expression.tag.property.name === name;
-  const isFileC = x => native(x, 'c') || native(x, 'link');
+  const isFileC = x => (native(x, 'c') && !x.expression.quasi.expressions.length) || native(x, 'link');
   for (const mod of order) {
     for (const x of mod.body) if (isFileC(x)) {
       x._nativeUnit = mod.id;

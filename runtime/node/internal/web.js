@@ -9,7 +9,7 @@ const nav = navigator;
 
 const cpuCount = () => {
   let out = 0;
-  Porffor.c`out = sysconf(_SC_NPROCESSORS_ONLN);`;
+  Porffor.c`${out} = sysconf(_SC_NPROCESSORS_ONLN);`;
   return out;
 };
 

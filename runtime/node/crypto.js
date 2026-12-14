@@ -181,13 +181,13 @@ static void porf_crypto_run(void *arg) {
 const osslError = (message, code = 0) => {
   let reason, lib = '';
   Porffor.c`{
-  const unsigned long e = porf_jv_val(code) ? (unsigned long)porf_jv_val(code) : ERR_get_error();
+  const unsigned long e = porf_jv_val(${code}) ? (unsigned long)porf_jv_val(${code}) : ERR_get_error();
   if (e) {
     char buf[256];
     ERR_error_string_n(e, buf, sizeof(buf));
-    message = porf_bstr_of(buf, strlen(buf));
+    ${message} = porf_bstr_of(buf, strlen(buf));
     const char *r = ERR_reason_error_string(e);
-    if (r) reason = porf_bstr_of(r, strlen(r));
+    if (r) ${reason} = porf_bstr_of(r, strlen(r));
     const char *l = "";
     switch (ERR_GET_LIB(e)) {
       case ERR_LIB_BN: l = "BN_"; break;
@@ -198,7 +198,7 @@ const osslError = (message, code = 0) => {
       case ERR_LIB_ASN1: l = "ASN1_"; break;
       case ERR_LIB_EC: l = "EC_"; break;
     }
-    lib = porf_bstr_of(l, strlen(l));
+    ${lib} = porf_bstr_of(l, strlen(l));
   }
   ERR_clear_error();
 }`;
@@ -228,11 +228,11 @@ const toArrayBuffer = buf => buf.buffer.slice(buf.byteOffset, buf.byteOffset + b
 const finishJob = (job, convert) => {
   let p = 0, n = 0, error = 0, prime = -1;
   Porffor.c`{
-  porf_crypto_job *j = (porf_crypto_job*)(u64)porf_jv_val(job);
-  p = (f64)(u64)j->data;
-  n = j->len;
-  error = j->error;
-  if (j->candidate) prime = j->prime;
+  porf_crypto_job *j = (porf_crypto_job*)(u64)porf_jv_val(${job});
+  ${p} = (f64)(u64)j->data;
+  ${n} = j->len;
+  ${error} = j->error;
+  if (j->candidate) ${prime} = j->prime;
   EVP_KDF_CTX_free(j->kdf);
   EVP_PKEY_CTX_free(j->keygen);
   BN_free(j->candidate);
@@ -247,7 +247,7 @@ const finishJob = (job, convert) => {
 };
 
 const executeJob = job => {
-  Porffor.c`porf_crypto_run((void*)(u64)porf_jv_val(job));`;
+  Porffor.c`porf_crypto_run((void*)(u64)porf_jv_val(${job}));`;
 };
 
 // only callback entry points reference the threadpool
@@ -258,7 +258,7 @@ const runJob = (job, callback, queue, convert) => {
   }
 
   let run = 0;
-  Porffor.c`run = (f64)(u64)&porf_crypto_run;`;
+  Porffor.c`${run} = (f64)(u64)&porf_crypto_run;`;
   const done = () => {
     let value;
     try {
@@ -310,10 +310,10 @@ const tagged = (C, tag) => {
 const hashNew = name => {
   let ctx = 0;
   Porffor.c`{
-  EVP_MD *md = porf_crypto_md(name);
+  EVP_MD *md = porf_crypto_md(${name});
   if (md) {
     EVP_MD_CTX *c = EVP_MD_CTX_new();
-    if (EVP_DigestInit_ex2(c, md, NULL)) ctx = (f64)(u64)c;
+    if (EVP_DigestInit_ex2(c, md, NULL)) ${ctx} = (f64)(u64)c;
       else EVP_MD_CTX_free(c);
     EVP_MD_free(md);
   }
@@ -322,12 +322,12 @@ const hashNew = name => {
 };
 
 const hashUpdate = (ctx, data) => {
-  Porffor.c`EVP_DigestUpdate((EVP_MD_CTX*)(u64)porf_jv_val(ctx), porf_crypto_in(data), porf_crypto_len(data));`;
+  Porffor.c`EVP_DigestUpdate((EVP_MD_CTX*)(u64)porf_jv_val(${ctx}), porf_crypto_in(${data}), porf_crypto_len(${data}));`;
 };
 
 const hashCopy = ctx => {
   let out = 0;
-  Porffor.c`out = (f64)(u64)EVP_MD_CTX_dup((EVP_MD_CTX*)(u64)porf_jv_val(ctx));`;
+  Porffor.c`${out} = (f64)(u64)EVP_MD_CTX_dup((EVP_MD_CTX*)(u64)porf_jv_val(${ctx}));`;
   return out;
 };
 
@@ -335,15 +335,15 @@ const hashCopy = ctx => {
 const hashFinal = (ctx, length) => {
   let p = 0, n = 0;
   Porffor.c`{
-  EVP_MD_CTX *c = (EVP_MD_CTX*)(u64)porf_jv_val(ctx);
+  EVP_MD_CTX *c = (EVP_MD_CTX*)(u64)porf_jv_val(${ctx});
   const EVP_MD *md = EVP_MD_CTX_get0_md(c);
   const i32 xof = (EVP_MD_get_flags(md) & EVP_MD_FLAG_XOF) != 0;
-  unsigned int len = !xof ? EVP_MD_get_size(md) : porf_jv_type(length) != 0 ? (u32)porf_jv_val(length) : EVP_MD_is_a(md, "SHAKE-128") ? 16 : 32;
+  unsigned int len = !xof ? EVP_MD_get_size(md) : porf_jv_type(${length}) != 0 ? (u32)porf_jv_val(${length}) : EVP_MD_is_a(md, "SHAKE-128") ? 16 : 32;
   unsigned char *out = malloc(len + 1);
   if (xof) EVP_DigestFinalXOF(c, out, len);
     else EVP_DigestFinal_ex(c, out, &len);
-  p = (f64)(u64)out;
-  n = len;
+  ${p} = (f64)(u64)out;
+  ${n} = len;
   EVP_MD_CTX_free(c);
 }`;
   return take(p, n);
@@ -414,12 +414,12 @@ export const hash = (algorithm, data, options = 'hex') => {
 const macNew = (name, key) => {
   let ctx = 0;
   Porffor.c`{
-  EVP_MD *md = porf_crypto_md(name);
+  EVP_MD *md = porf_crypto_md(${name});
   if (md) {
     EVP_MAC *mac = EVP_MAC_fetch(NULL, "HMAC", NULL);
     EVP_MAC_CTX *c = EVP_MAC_CTX_new(mac);
     OSSL_PARAM params[] = { OSSL_PARAM_construct_utf8_string(OSSL_MAC_PARAM_DIGEST, (char*)EVP_MD_get0_name(md), 0), OSSL_PARAM_construct_end() };
-    if (EVP_MAC_init(c, porf_crypto_in(key), porf_crypto_len(key), params)) ctx = (f64)(u64)c;
+    if (EVP_MAC_init(c, porf_crypto_in(${key}), porf_crypto_len(${key}), params)) ${ctx} = (f64)(u64)c;
       else EVP_MAC_CTX_free(c);
     EVP_MAC_free(mac);
     EVP_MD_free(md);
@@ -429,19 +429,19 @@ const macNew = (name, key) => {
 };
 
 const macUpdate = (ctx, data) => {
-  Porffor.c`EVP_MAC_update((EVP_MAC_CTX*)(u64)porf_jv_val(ctx), porf_crypto_in(data), porf_crypto_len(data));`;
+  Porffor.c`EVP_MAC_update((EVP_MAC_CTX*)(u64)porf_jv_val(${ctx}), porf_crypto_in(${data}), porf_crypto_len(${data}));`;
 };
 
 // frees the context
 const macFinal = ctx => {
   let p = 0, n = 0;
   Porffor.c`{
-  EVP_MAC_CTX *c = (EVP_MAC_CTX*)(u64)porf_jv_val(ctx);
+  EVP_MAC_CTX *c = (EVP_MAC_CTX*)(u64)porf_jv_val(${ctx});
   size_t len = 0, size = EVP_MAC_CTX_get_mac_size(c);
   unsigned char *out = malloc(size + 1);
   EVP_MAC_final(c, out, &len, size);
-  p = (f64)(u64)out;
-  n = len;
+  ${p} = (f64)(u64)out;
+  ${n} = len;
   EVP_MAC_CTX_free(c);
 }`;
   return take(p, n);
@@ -493,8 +493,8 @@ const nativeNames = kind => {
   let list;
   Porffor.c`{
   BIO *b = BIO_new(BIO_s_mem());
-  if (porf_jv_val(kind) == 0) EVP_MD_do_all_sorted(porf_crypto_md_each, b);
-    else if (porf_jv_val(kind) == 1) EVP_CIPHER_do_all_sorted(porf_crypto_cipher_each, b);
+  if (porf_jv_val(${kind}) == 0) EVP_MD_do_all_sorted(porf_crypto_md_each, b);
+    else if (porf_jv_val(${kind}) == 1) EVP_CIPHER_do_all_sorted(porf_crypto_cipher_each, b);
     else {
       const size_t n = EC_get_builtin_curves(NULL, 0);
       EC_builtin_curve *curves = malloc(n * sizeof(EC_builtin_curve));
@@ -504,7 +504,7 @@ const nativeNames = kind => {
     }
   size_t len;
   char *s = porf_crypto_bio_take(b, &len);
-  list = porf_bstr_of(s, len);
+  ${list} = porf_bstr_of(s, len);
   free(s);
 }`;
   const names = new Map();
@@ -529,34 +529,34 @@ export const getCipherInfo = (nameOrNid, options) => {
   const byName = typeof nameOrNid === 'string' ? 1 : 0;
   let name, nid = 0, modeId = 0, keyLen = 0, ivLen = 0, blockSize = 0, ok = 0;
   Porffor.c`{
-  char *s = porf_jv_val(byName) ? porf_node_bytes(nameOrNid, NULL) : NULL;
-  const EVP_CIPHER *cipher = s ? EVP_get_cipherbyname(s) : EVP_get_cipherbynid((i32)porf_jv_val(nameOrNid));
+  char *s = porf_jv_val(${byName}) ? porf_node_bytes(${nameOrNid}, NULL) : NULL;
+  const EVP_CIPHER *cipher = s ? EVP_get_cipherbyname(s) : EVP_get_cipherbynid((i32)porf_jv_val(${nameOrNid}));
   free(s);
   if (cipher) {
-    const i32 kl = (i32)porf_jv_val(keyLength), il = (i32)porf_jv_val(ivLength);
-    modeId = EVP_CIPHER_get_mode(cipher);
-    keyLen = EVP_CIPHER_get_key_length(cipher);
-    ivLen = EVP_CIPHER_get_iv_length(cipher);
-    ok = 1;
+    const i32 kl = (i32)porf_jv_val(${keyLength}), il = (i32)porf_jv_val(${ivLength});
+    ${modeId} = EVP_CIPHER_get_mode(cipher);
+    ${keyLen} = EVP_CIPHER_get_key_length(cipher);
+    ${ivLen} = EVP_CIPHER_get_iv_length(cipher);
+    ${ok} = 1;
     if (kl >= 0 || il >= 0) {
       // ccm ivs are 7 to 13 bytes
       EVP_CIPHER_CTX *c = EVP_CIPHER_CTX_new();
-      ok = EVP_CipherInit_ex(c, cipher, NULL, NULL, NULL, 1) > 0;
-      if (ok && kl >= 0) ok = EVP_CIPHER_CTX_set_key_length(c, kl) > 0;
-      if (ok && il >= 0) {
-        if (modeId == EVP_CIPH_CCM_MODE) ok = il >= 7 && il <= 13;
-          else if (modeId == EVP_CIPH_GCM_MODE || modeId == EVP_CIPH_OCB_MODE) ok = EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_AEAD_SET_IVLEN, il, NULL) > 0;
-          else ok = il == ivLen;
+      ${ok} = EVP_CipherInit_ex(c, cipher, NULL, NULL, NULL, 1) > 0;
+      if (${ok} && kl >= 0) ${ok} = EVP_CIPHER_CTX_set_key_length(c, kl) > 0;
+      if (${ok} && il >= 0) {
+        if (${modeId} == EVP_CIPH_CCM_MODE) ${ok} = il >= 7 && il <= 13;
+          else if (${modeId} == EVP_CIPH_GCM_MODE || ${modeId} == EVP_CIPH_OCB_MODE) ${ok} = EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_AEAD_SET_IVLEN, il, NULL) > 0;
+          else ${ok} = il == ${ivLen};
       }
-      if (kl >= 0) keyLen = kl;
-      if (il >= 0) ivLen = il;
+      if (kl >= 0) ${keyLen} = kl;
+      if (il >= 0) ${ivLen} = il;
       EVP_CIPHER_CTX_free(c);
       ERR_clear_error();
     }
     const char *sn = OBJ_nid2sn(EVP_CIPHER_get_nid(cipher));
-    name = porf_bstr_of(sn, strlen(sn));
-    nid = EVP_CIPHER_get_nid(cipher);
-    blockSize = EVP_CIPHER_get_block_size(cipher);
+    ${name} = porf_bstr_of(sn, strlen(sn));
+    ${nid} = EVP_CIPHER_get_nid(cipher);
+    ${blockSize} = EVP_CIPHER_get_block_size(cipher);
   }
 }`;
   if (ok === 0) return undefined;
@@ -565,7 +565,7 @@ export const getCipherInfo = (nameOrNid, options) => {
 };
 
 const fillRandom = view => {
-  Porffor.c`for (u32 at = 0, n = porf_crypto_len(view); at < n; at += 256) if (getentropy((unsigned char*)porf_crypto_in(view) + at, n - at < 256 ? n - at : 256)) abort();`;
+  Porffor.c`for (u32 at = 0, n = porf_crypto_len(${view}); at < n; at += 256) if (getentropy((unsigned char*)porf_crypto_in(${view}) + at, n - at < 256 ? n - at : 256)) abort();`;
   return view;
 };
 
@@ -613,8 +613,8 @@ export const randomBytes = (size, callback) => {
   let job = 0;
   Porffor.c`{
   porf_crypto_job *j = calloc(1, sizeof(*j));
-  j->len = (size_t)porf_jv_val(size);
-  job = (f64)(u64)j;
+  j->len = (size_t)porf_jv_val(${size});
+  ${job} = (f64)(u64)j;
 }`;
   runJob(job, callback, queueWork);
 };
@@ -693,17 +693,17 @@ const derivePbkdf2 = (password, salt, iterations, keylen, digest, callback, queu
   validateString(digest, 'digest');
   let job = 0;
   Porffor.c`{
-  EVP_MD *md = porf_crypto_md(digest);
+  EVP_MD *md = porf_crypto_md(${digest});
   if (md) {
-    u32 iter = (u32)porf_jv_val(iterations);
+    u32 iter = (u32)porf_jv_val(${iterations});
     OSSL_PARAM params[] = {
       OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, (char*)EVP_MD_get0_name(md), 0),
-      porf_crypto_octets(OSSL_KDF_PARAM_PASSWORD, password),
-      porf_crypto_octets(OSSL_KDF_PARAM_SALT, salt),
+      porf_crypto_octets(OSSL_KDF_PARAM_PASSWORD, ${password}),
+      porf_crypto_octets(OSSL_KDF_PARAM_SALT, ${salt}),
       OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_ITER, &iter),
       OSSL_PARAM_construct_end()
     };
-    job = (f64)(u64)porf_crypto_kdf("PBKDF2", params, (size_t)porf_jv_val(keylen));
+    ${job} = (f64)(u64)porf_crypto_kdf("PBKDF2", params, (size_t)porf_jv_val(${keylen}));
     EVP_MD_free(md);
   }
 }`;
@@ -727,16 +727,16 @@ const deriveHkdf = (digest, ikm, salt, info, keylen, callback, queue) => {
   if (info.byteLength > 1024) throw errOutOfRange('info', 'must not contain more than 1024 bytes', info.byteLength);
   let job = 0;
   Porffor.c`{
-  EVP_MD *md = porf_crypto_md(digest);
+  EVP_MD *md = porf_crypto_md(${digest});
   if (md) {
     OSSL_PARAM params[] = {
       OSSL_PARAM_construct_utf8_string(OSSL_KDF_PARAM_DIGEST, (char*)EVP_MD_get0_name(md), 0),
-      porf_crypto_octets(OSSL_KDF_PARAM_KEY, ikm),
-      porf_crypto_octets(OSSL_KDF_PARAM_SALT, salt),
-      porf_crypto_octets(OSSL_KDF_PARAM_INFO, info),
+      porf_crypto_octets(OSSL_KDF_PARAM_KEY, ${ikm}),
+      porf_crypto_octets(OSSL_KDF_PARAM_SALT, ${salt}),
+      porf_crypto_octets(OSSL_KDF_PARAM_INFO, ${info}),
       OSSL_PARAM_construct_end()
     };
-    job = porf_jv_val(keylen) > 255 * EVP_MD_get_size(md) ? -1 : (f64)(u64)porf_crypto_kdf("HKDF", params, (size_t)porf_jv_val(keylen));
+    ${job} = porf_jv_val(${keylen}) > 255 * EVP_MD_get_size(md) ? -1 : (f64)(u64)porf_crypto_kdf("HKDF", params, (size_t)porf_jv_val(${keylen}));
     EVP_MD_free(md);
   }
 }`;
@@ -769,26 +769,26 @@ const deriveScrypt = (password, salt, keylen, options, callback, queue) => {
   validateInteger(maxmem, 'maxmem', 0);
   let job = 0, reason = '';
   Porffor.c`{
-  u64 n = (u64)porf_jv_val(cost), mem = (u64)porf_jv_val(maxmem);
-  u32 r = (u32)porf_jv_val(blockSize), p = (u32)porf_jv_val(parallelization);
+  u64 n = (u64)porf_jv_val(${cost}), mem = (u64)porf_jv_val(${maxmem});
+  u32 r = (u32)porf_jv_val(${blockSize}), p = (u32)porf_jv_val(${parallelization});
   if (!mem) mem = 32 << 20;
   if (EVP_PBE_scrypt(NULL, 0, NULL, 0, n, r, p, mem, NULL, 0) == 1) {
     OSSL_PARAM params[] = {
-      porf_crypto_octets(OSSL_KDF_PARAM_PASSWORD, password),
-      porf_crypto_octets(OSSL_KDF_PARAM_SALT, salt),
+      porf_crypto_octets(OSSL_KDF_PARAM_PASSWORD, ${password}),
+      porf_crypto_octets(OSSL_KDF_PARAM_SALT, ${salt}),
       OSSL_PARAM_construct_uint64(OSSL_KDF_PARAM_SCRYPT_N, &n),
       OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_SCRYPT_R, &r),
       OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_SCRYPT_P, &p),
       OSSL_PARAM_construct_uint64(OSSL_KDF_PARAM_SCRYPT_MAXMEM, &mem),
       OSSL_PARAM_construct_end()
     };
-    job = (f64)(u64)porf_crypto_kdf("SCRYPT", params, (size_t)porf_jv_val(keylen));
+    ${job} = (f64)(u64)porf_crypto_kdf("SCRYPT", params, (size_t)porf_jv_val(${keylen}));
   } else {
     const unsigned long e = ERR_get_error();
     if (e) {
       char buf[256];
       ERR_error_string_n(e, buf, sizeof(buf));
-      reason = porf_bstr_of(buf, strlen(buf));
+      ${reason} = porf_bstr_of(buf, strlen(buf));
     }
     ERR_clear_error();
   }
@@ -826,8 +826,8 @@ const testPrime = (candidate, options, callback, queue) => {
   Porffor.c`{
   porf_crypto_job *j = calloc(1, sizeof(*j));
   j->prime = -1;
-  j->candidate = BN_bin2bn(porf_crypto_in(candidate), (i32)porf_crypto_len(candidate), NULL);
-  job = (f64)(u64)j;
+  j->candidate = BN_bin2bn(porf_crypto_in(${candidate}), (i32)porf_crypto_len(${candidate}), NULL);
+  ${job} = (f64)(u64)j;
 }`;
   return runJob(job, callback, queue);
 };
@@ -852,20 +852,20 @@ const makePrime = (size, options = {}, callback, queue) => {
   const add = options.add === undefined ? undefined : bigBytes(options.add, 'options.add'), rem = options.rem === undefined ? undefined : bigBytes(options.rem, 'options.rem');
   let job = 0;
   Porffor.c`{
-  BIGNUM *a = porf_jv_type(add) == 0 ? NULL : BN_bin2bn(porf_crypto_in(add), (i32)porf_crypto_len(add), NULL);
-  BIGNUM *r = porf_jv_type(rem) == 0 ? NULL : BN_bin2bn(porf_crypto_in(rem), (i32)porf_crypto_len(rem), NULL);
-  const i32 bits = (i32)porf_jv_val(size);
-  if (a && BN_num_bits(a) > bits) job = -1;
-    else if (a && r && BN_cmp(a, r) != 1) job = -2;
+  BIGNUM *a = porf_jv_type(${add}) == 0 ? NULL : BN_bin2bn(porf_crypto_in(${add}), (i32)porf_crypto_len(${add}), NULL);
+  BIGNUM *r = porf_jv_type(${rem}) == 0 ? NULL : BN_bin2bn(porf_crypto_in(${rem}), (i32)porf_crypto_len(${rem}), NULL);
+  const i32 bits = (i32)porf_jv_val(${size});
+  if (a && BN_num_bits(a) > bits) ${job} = -1;
+    else if (a && r && BN_cmp(a, r) != 1) ${job} = -2;
     else {
       porf_crypto_job *j = calloc(1, sizeof(*j));
       j->bits = bits;
-      j->safe = porf_jv_val(safe) != 0;
+      j->safe = porf_jv_val(${safe}) != 0;
       j->add = a;
       j->rem = r;
-      job = (f64)(u64)j;
+      ${job} = (f64)(u64)j;
     }
-  if (job < 0) {
+  if (${job} < 0) {
     BN_free(a);
     BN_free(r);
   }
@@ -892,32 +892,32 @@ const nativeDecode = (data, priv, passphrase) => {
   Porffor.c`{
   EVP_PKEY *k = NULL;
   i32 needed = 0;
-  for (i32 attempt = 0; attempt < (porf_jv_val(priv) ? 1 : 2) && !k && !needed; attempt++) {
-    const unsigned char *in = porf_crypto_in(data);
-    size_t len = porf_crypto_len(data);
+  for (i32 attempt = 0; attempt < (porf_jv_val(${priv}) ? 1 : 2) && !k && !needed; attempt++) {
+    const unsigned char *in = porf_crypto_in(${data});
+    size_t len = porf_crypto_len(${data});
     OSSL_DECODER_CTX *d = OSSL_DECODER_CTX_new_for_pkey(&k, NULL, NULL, NULL, attempt == 0 ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY, NULL, NULL);
-    if (porf_jv_type(passphrase) != 0) OSSL_DECODER_CTX_set_passphrase(d, porf_crypto_in(passphrase), porf_crypto_len(passphrase));
+    if (porf_jv_type(${passphrase}) != 0) OSSL_DECODER_CTX_set_passphrase(d, porf_crypto_in(${passphrase}), porf_crypto_len(${passphrase}));
       else OSSL_DECODER_CTX_set_pem_password_cb(d, porf_crypto_passphrase_cb, &needed);
-    if (OSSL_DECODER_from_data(d, &in, &len) && k) status = attempt == 0 ? 1 : 2;
+    if (OSSL_DECODER_from_data(d, &in, &len) && k) ${status} = attempt == 0 ? 1 : 2;
     OSSL_DECODER_CTX_free(d);
   }
-  if (!k && !needed && !porf_jv_val(priv)) {
-    BIO *b = BIO_new_mem_buf(porf_crypto_in(data), (i32)porf_crypto_len(data));
+  if (!k && !needed && !porf_jv_val(${priv})) {
+    BIO *b = BIO_new_mem_buf(porf_crypto_in(${data}), (i32)porf_crypto_len(${data}));
     X509 *cert = PEM_read_bio_X509(b, NULL, NULL, NULL);
     BIO_free(b);
     if (cert) {
       k = X509_get_pubkey(cert);
-      status = 2;
+      ${status} = 2;
       X509_free(cert);
     }
   }
   if (k) {
     size_t len = 0;
-    p = (f64)(u64)porf_crypto_key_der(k, status == 1, &len);
-    n = len;
+    ${p} = (f64)(u64)porf_crypto_key_der(k, ${status} == 1, &len);
+    ${n} = len;
     EVP_PKEY_free(k);
     ERR_clear_error();
-  } else if (needed) status = -1;
+  } else if (needed) ${status} = -1;
 }`;
   return status > 0 ? [ take(p, n), status === 1 ] : status;
 };
@@ -925,8 +925,8 @@ const nativeDecode = (data, priv, passphrase) => {
 const knownCipher = name => {
   let known = 0;
   Porffor.c`{
-  char *c = porf_node_bytes(name, NULL);
-  known = EVP_get_cipherbyname(c) != NULL;
+  char *c = porf_node_bytes(${name}, NULL);
+  ${known} = EVP_get_cipherbyname(c) != NULL;
   free(c);
 }`;
   return known === 1;
@@ -935,18 +935,18 @@ const knownCipher = name => {
 const nativeEncode = (der, priv, pem, structure, cipher, passphrase) => {
   let p = 0, n = 0;
   Porffor.c`{
-  EVP_PKEY *k = porf_crypto_key(der, (i32)porf_jv_val(priv));
-  char *st = porf_node_bytes(structure, NULL), *c = porf_jv_type(cipher) == 0 ? NULL : porf_node_bytes(cipher, NULL);
-  OSSL_ENCODER_CTX *e = OSSL_ENCODER_CTX_new_for_pkey(k, porf_jv_val(priv) ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY, porf_jv_val(pem) ? "PEM" : "DER", st, NULL);
+  EVP_PKEY *k = porf_crypto_key(${der}, (i32)porf_jv_val(${priv}));
+  char *st = porf_node_bytes(${structure}, NULL), *c = porf_jv_type(${cipher}) == 0 ? NULL : porf_node_bytes(${cipher}, NULL);
+  OSSL_ENCODER_CTX *e = OSSL_ENCODER_CTX_new_for_pkey(k, porf_jv_val(${priv}) ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY, porf_jv_val(${pem}) ? "PEM" : "DER", st, NULL);
   if (c) {
     OSSL_ENCODER_CTX_set_cipher(e, c, NULL);
-    OSSL_ENCODER_CTX_set_passphrase(e, porf_crypto_in(passphrase), porf_crypto_len(passphrase));
+    OSSL_ENCODER_CTX_set_passphrase(e, porf_crypto_in(${passphrase}), porf_crypto_len(${passphrase}));
   }
   unsigned char *data = NULL;
   size_t len = 0;
   if (OSSL_ENCODER_CTX_get_num_encoders(e) > 0 && OSSL_ENCODER_to_data(e, &data, &len)) {
-    p = (f64)(u64)memcpy(malloc(len), data, len);
-    n = len;
+    ${p} = (f64)(u64)memcpy(malloc(len), data, len);
+    ${n} = len;
   }
   OPENSSL_free(data);
   OSSL_ENCODER_CTX_free(e);
@@ -960,10 +960,10 @@ const nativeEncode = (der, priv, pem, structure, cipher, passphrase) => {
 const nativePublicDer = der => {
   let p = 0, n = 0;
   Porffor.c`{
-  EVP_PKEY *k = porf_crypto_key(der, 1);
+  EVP_PKEY *k = porf_crypto_key(${der}, 1);
   size_t len = 0;
-  p = (f64)(u64)porf_crypto_key_der(k, 0, &len);
-  n = len;
+  ${p} = (f64)(u64)porf_crypto_key_der(k, 0, &len);
+  ${n} = len;
   EVP_PKEY_free(k);
 }`;
   return take(p, n);
@@ -972,12 +972,12 @@ const nativePublicDer = der => {
 const nativeKeyInfo = (der, priv) => {
   let type, bits = 0, curve;
   Porffor.c`{
-  EVP_PKEY *k = porf_crypto_key(der, (i32)porf_jv_val(priv));
+  EVP_PKEY *k = porf_crypto_key(${der}, (i32)porf_jv_val(${priv}));
   const char *t = EVP_PKEY_get0_type_name(k);
-  type = porf_bstr_of(t, strlen(t));
-  bits = EVP_PKEY_get_bits(k);
+  ${type} = porf_bstr_of(t, strlen(t));
+  ${bits} = EVP_PKEY_get_bits(k);
   char group[80];
-  if (EVP_PKEY_get_utf8_string_param(k, OSSL_PKEY_PARAM_GROUP_NAME, group, sizeof(group), NULL)) curve = porf_bstr_of(group, strlen(group));
+  if (EVP_PKEY_get_utf8_string_param(k, OSSL_PKEY_PARAM_GROUP_NAME, group, sizeof(group), NULL)) ${curve} = porf_bstr_of(group, strlen(group));
   ERR_clear_error();
   EVP_PKEY_free(k);
 }`;
@@ -991,14 +991,14 @@ const keyBytes = (handle, kind, param = '', pad = 0) => {
   let p = 0, n = 0;
   const der = handle.data, priv = handle.type === 'private' ? 1 : 0;
   Porffor.c`{
-  EVP_PKEY *k = porf_crypto_key(der, (i32)porf_jv_val(priv));
-  char *name = porf_node_bytes(param, NULL);
-  const i32 w = (i32)porf_jv_val(kind);
+  EVP_PKEY *k = porf_crypto_key(${der}, (i32)porf_jv_val(${priv}));
+  char *name = porf_node_bytes(${param}, NULL);
+  const i32 w = (i32)porf_jv_val(${kind});
   BIGNUM *bn = NULL;
   size_t len = 0;
   unsigned char *out = NULL;
   if (w == 0 && EVP_PKEY_get_bn_param(k, name, &bn)) {
-    len = porf_jv_val(pad) > 0 ? (size_t)porf_jv_val(pad) : (size_t)BN_num_bytes(bn);
+    len = porf_jv_val(${pad}) > 0 ? (size_t)porf_jv_val(${pad}) : (size_t)BN_num_bytes(bn);
     out = malloc(len + 1);
     BN_bn2binpad(bn, out, (i32)len);
   } else if (w == 1 ? EVP_PKEY_get_octet_string_param(k, name, NULL, 0, &len) : w == 2 ? EVP_PKEY_get_raw_public_key(k, NULL, &len) : w == 3 && EVP_PKEY_get_raw_private_key(k, NULL, &len)) {
@@ -1007,8 +1007,8 @@ const keyBytes = (handle, kind, param = '', pad = 0) => {
       else if (w == 2) EVP_PKEY_get_raw_public_key(k, out, &len);
       else EVP_PKEY_get_raw_private_key(k, out, &len);
   }
-  p = (f64)(u64)out;
-  n = len;
+  ${p} = (f64)(u64)out;
+  ${n} = len;
   BN_free(bn);
   ERR_clear_error();
   EVP_PKEY_free(k);
@@ -1022,7 +1022,7 @@ const rsaKey = (n, e, d, p, q, dp, dq, qi) => {
   let out = 0, length = 0;
   Porffor.c`{
   const char *names[] = { "n", "e", "d", "rsa-factor1", "rsa-factor2", "rsa-exponent1", "rsa-exponent2", "rsa-coefficient1" };
-  const jsval values[] = { n, e, d, p, q, dp, dq, qi };
+  const jsval values[] = { ${n}, ${e}, ${d}, ${p}, ${q}, ${dp}, ${dq}, ${qi} };
   OSSL_PARAM_BLD *bld = OSSL_PARAM_BLD_new();
   BIGNUM *bns[8] = { 0 };
   for (i32 i = 0; i < 8; i++) if (porf_jv_type(values[i]) != 0) {
@@ -1030,8 +1030,8 @@ const rsaKey = (n, e, d, p, q, dp, dq, qi) => {
     OSSL_PARAM_BLD_push_BN(bld, names[i], bns[i]);
   }
   size_t len = 0;
-  out = (f64)(u64)porf_crypto_fromdata("RSA", porf_jv_type(d) != 0, bld, &len);
-  length = len;
+  ${out} = (f64)(u64)porf_crypto_fromdata("RSA", porf_jv_type(${d}) != 0, bld, &len);
+  ${length} = len;
   for (i32 i = 0; i < 8; i++) BN_free(bns[i]);
 }`;
   return take(out, length);
@@ -1042,14 +1042,14 @@ const ecKey = (curve, point, scalar) => {
   let out = 0, length = 0;
   Porffor.c`{
   OSSL_PARAM_BLD *bld = OSSL_PARAM_BLD_new();
-  char *group = porf_node_bytes(curve, NULL);
-  BIGNUM *priv = porf_jv_type(scalar) != 0 ? BN_bin2bn(porf_crypto_in(scalar), (i32)porf_crypto_len(scalar), NULL) : NULL;
+  char *group = porf_node_bytes(${curve}, NULL);
+  BIGNUM *priv = porf_jv_type(${scalar}) != 0 ? BN_bin2bn(porf_crypto_in(${scalar}), (i32)porf_crypto_len(${scalar}), NULL) : NULL;
   OSSL_PARAM_BLD_push_utf8_string(bld, OSSL_PKEY_PARAM_GROUP_NAME, group, 0);
-  OSSL_PARAM_BLD_push_octet_string(bld, OSSL_PKEY_PARAM_PUB_KEY, porf_crypto_in(point), porf_crypto_len(point));
+  OSSL_PARAM_BLD_push_octet_string(bld, OSSL_PKEY_PARAM_PUB_KEY, porf_crypto_in(${point}), porf_crypto_len(${point}));
   if (priv) OSSL_PARAM_BLD_push_BN(bld, OSSL_PKEY_PARAM_PRIV_KEY, priv);
   size_t len = 0;
-  out = (f64)(u64)porf_crypto_fromdata("EC", priv != NULL, bld, &len);
-  length = len;
+  ${out} = (f64)(u64)porf_crypto_fromdata("EC", priv != NULL, bld, &len);
+  ${length} = len;
   BN_free(priv);
   free(group);
 }`;
@@ -1060,12 +1060,12 @@ const ecKey = (curve, point, scalar) => {
 const rawKey = (type, data, priv) => {
   let p = 0, n = 0;
   Porffor.c`{
-  char *t = porf_node_bytes(type, NULL);
-  EVP_PKEY *k = porf_jv_val(priv) ? EVP_PKEY_new_raw_private_key_ex(NULL, t, NULL, porf_crypto_in(data), porf_crypto_len(data))
-    : EVP_PKEY_new_raw_public_key_ex(NULL, t, NULL, porf_crypto_in(data), porf_crypto_len(data));
+  char *t = porf_node_bytes(${type}, NULL);
+  EVP_PKEY *k = porf_jv_val(${priv}) ? EVP_PKEY_new_raw_private_key_ex(NULL, t, NULL, porf_crypto_in(${data}), porf_crypto_len(${data}))
+    : EVP_PKEY_new_raw_public_key_ex(NULL, t, NULL, porf_crypto_in(${data}), porf_crypto_len(${data}));
   size_t len = 0;
-  p = (f64)(u64)(k ? porf_crypto_key_der(k, (i32)porf_jv_val(priv), &len) : NULL);
-  n = len;
+  ${p} = (f64)(u64)(k ? porf_crypto_key_der(k, (i32)porf_jv_val(${priv}), &len) : NULL);
+  ${n} = len;
   ERR_clear_error();
   EVP_PKEY_free(k);
   free(t);
@@ -1250,9 +1250,9 @@ export const createPrivateKey = key => keyObject('private', privateHandle(key).d
 const nativeKeygen = (type, bits, exponent, curve) => {
   let job = 0;
   Porffor.c`{
-  char *t = porf_node_bytes(type, NULL), *group = porf_jv_type(curve) == 0 ? NULL : porf_node_bytes(curve, NULL);
-  size_t size = (size_t)porf_jv_val(bits);
-  u64 e = (u64)porf_jv_val(exponent);
+  char *t = porf_node_bytes(${type}, NULL), *group = porf_jv_type(${curve}) == 0 ? NULL : porf_node_bytes(${curve}, NULL);
+  size_t size = (size_t)porf_jv_val(${bits});
+  u64 e = (u64)porf_jv_val(${exponent});
   OSSL_PARAM params[4];
   i32 i = 0;
   if (strcmp(t, "RSA") == 0) {
@@ -1267,7 +1267,7 @@ const nativeKeygen = (type, bits, exponent, curve) => {
   if ((!group || ec) && c && EVP_PKEY_keygen_init(c) > 0 && EVP_PKEY_CTX_set_params(c, params) > 0) {
     porf_crypto_job *j = calloc(1, sizeof(*j));
     j->keygen = c;
-    job = (f64)(u64)j;
+    ${job} = (f64)(u64)j;
   } else {
     EVP_PKEY_CTX_free(c);
     if (group) ERR_clear_error();
@@ -1346,8 +1346,8 @@ export const generateKey = (type, options, callback) => {
 const isDigest = name => {
   let ok = 0;
   Porffor.c`{
-  EVP_MD *md = porf_crypto_md(name);
-  ok = md != NULL;
+  EVP_MD *md = porf_crypto_md(${name});
+  ${ok} = md != NULL;
   EVP_MD_free(md);
 }`;
   return ok === 1;
@@ -1364,21 +1364,21 @@ const validateDigest = algorithm => {
 const nativeSignVerify = (der, priv, digest, data, signature, padding, saltLength) => {
   let p = 0, n = 0, result = -1;
   Porffor.c`{
-  EVP_PKEY *k = porf_crypto_key(der, (i32)porf_jv_val(priv));
-  EVP_MD *md = porf_jv_type(digest) == 0 ? NULL : porf_crypto_md(digest);
+  EVP_PKEY *k = porf_crypto_key(${der}, (i32)porf_jv_val(${priv}));
+  EVP_MD *md = porf_jv_type(${digest}) == 0 ? NULL : porf_crypto_md(${digest});
   EVP_MD_CTX *mc = EVP_MD_CTX_new();
   EVP_PKEY_CTX *c = NULL;
-  const i32 sign = porf_jv_type(signature) == 0;
+  const i32 sign = porf_jv_type(${signature}) == 0;
   const char *name = md ? EVP_MD_get0_name(md) : NULL;
-  if ((porf_jv_type(digest) == 0 || md) && (sign ? EVP_DigestSignInit_ex(mc, &c, name, NULL, NULL, k, NULL) : EVP_DigestVerifyInit_ex(mc, &c, name, NULL, NULL, k, NULL)) > 0 &&
-    (porf_jv_type(padding) == 0 || EVP_PKEY_CTX_set_rsa_padding(c, (i32)porf_jv_val(padding)) > 0) && (porf_jv_type(saltLength) == 0 || EVP_PKEY_CTX_set_rsa_pss_saltlen(c, (i32)porf_jv_val(saltLength)) > 0)) {
+  if ((porf_jv_type(${digest}) == 0 || md) && (sign ? EVP_DigestSignInit_ex(mc, &c, name, NULL, NULL, k, NULL) : EVP_DigestVerifyInit_ex(mc, &c, name, NULL, NULL, k, NULL)) > 0 &&
+    (porf_jv_type(${padding}) == 0 || EVP_PKEY_CTX_set_rsa_padding(c, (i32)porf_jv_val(${padding})) > 0) && (porf_jv_type(${saltLength}) == 0 || EVP_PKEY_CTX_set_rsa_pss_saltlen(c, (i32)porf_jv_val(${saltLength})) > 0)) {
     size_t len = 0;
-    if (!sign) result = EVP_DigestVerify(mc, porf_crypto_in(signature), porf_crypto_len(signature), porf_crypto_in(data), porf_crypto_len(data)) == 1;
-      else if (EVP_DigestSign(mc, NULL, &len, porf_crypto_in(data), porf_crypto_len(data)) > 0) {
+    if (!sign) ${result} = EVP_DigestVerify(mc, porf_crypto_in(${signature}), porf_crypto_len(${signature}), porf_crypto_in(${data}), porf_crypto_len(${data})) == 1;
+      else if (EVP_DigestSign(mc, NULL, &len, porf_crypto_in(${data}), porf_crypto_len(${data})) > 0) {
         unsigned char *out = malloc(len);
-        if (EVP_DigestSign(mc, out, &len, porf_crypto_in(data), porf_crypto_len(data)) > 0) {
-          p = (f64)(u64)out;
-          n = len;
+        if (EVP_DigestSign(mc, out, &len, porf_crypto_in(${data}), porf_crypto_len(${data})) > 0) {
+          ${p} = (f64)(u64)out;
+          ${n} = len;
         } else free(out);
       }
   }
@@ -1393,25 +1393,25 @@ const nativeSignVerify = (der, priv, digest, data, signature, padding, saltLengt
 const convertP1363 = (sig, size, toP1363) => {
   let p = 0, n = 0;
   Porffor.c`{
-  const unsigned char *in = porf_crypto_in(sig);
-  const i32 w = (i32)porf_jv_val(size);
-  if (porf_jv_val(toP1363)) {
-    ECDSA_SIG *s = d2i_ECDSA_SIG(NULL, &in, porf_crypto_len(sig));
+  const unsigned char *in = porf_crypto_in(${sig});
+  const i32 w = (i32)porf_jv_val(${size});
+  if (porf_jv_val(${toP1363})) {
+    ECDSA_SIG *s = d2i_ECDSA_SIG(NULL, &in, porf_crypto_len(${sig}));
     if (s) {
       unsigned char *out = malloc(w * 2);
       BN_bn2binpad(ECDSA_SIG_get0_r(s), out, w);
       BN_bn2binpad(ECDSA_SIG_get0_s(s), out + w, w);
-      p = (f64)(u64)out;
-      n = w * 2;
+      ${p} = (f64)(u64)out;
+      ${n} = w * 2;
       ECDSA_SIG_free(s);
     }
-  } else if (porf_crypto_len(sig) == (u32)w * 2) {
+  } else if (porf_crypto_len(${sig}) == (u32)w * 2) {
     ECDSA_SIG *s = ECDSA_SIG_new();
     ECDSA_SIG_set0(s, BN_bin2bn(in, w, NULL), BN_bin2bn(in + w, w, NULL));
     unsigned char *der = NULL;
     const i32 len = i2d_ECDSA_SIG(s, &der);
-    p = (f64)(u64)memcpy(malloc(len), der, len);
-    n = len;
+    ${p} = (f64)(u64)memcpy(malloc(len), der, len);
+    ${n} = len;
     OPENSSL_free(der);
     ECDSA_SIG_free(s);
   }
@@ -1486,18 +1486,18 @@ export const createVerify = algorithm => new Verify(algorithm);
 const x509Parse = data => {
   let p = 0, n = 0;
   Porffor.c`{
-  BIO *b = BIO_new_mem_buf(porf_crypto_in(data), (i32)porf_crypto_len(data));
+  BIO *b = BIO_new_mem_buf(porf_crypto_in(${data}), (i32)porf_crypto_len(${data}));
   X509 *cert = PEM_read_bio_X509(b, NULL, NULL, NULL);
   BIO_free(b);
   if (!cert) {
-    const unsigned char *in = porf_crypto_in(data);
-    cert = d2i_X509(NULL, &in, porf_crypto_len(data));
+    const unsigned char *in = porf_crypto_in(${data});
+    cert = d2i_X509(NULL, &in, porf_crypto_len(${data}));
   }
   if (cert) {
     unsigned char *der = NULL;
     const i32 len = i2d_X509(cert, &der);
-    p = (f64)(u64)memcpy(malloc(len), der, len);
-    n = len;
+    ${p} = (f64)(u64)memcpy(malloc(len), der, len);
+    ${n} = len;
     OPENSSL_free(der);
     X509_free(cert);
   }
@@ -1509,9 +1509,9 @@ const x509Parse = data => {
 const x509Field = (der, which) => {
   let out, p = 0, n = 0;
   Porffor.c`{
-  const unsigned char *in = porf_crypto_in(der);
-  X509 *cert = d2i_X509(NULL, &in, porf_crypto_len(der));
-  const i32 w = (i32)porf_jv_val(which);
+  const unsigned char *in = porf_crypto_in(${der});
+  X509 *cert = d2i_X509(NULL, &in, porf_crypto_len(${der}));
+  const i32 w = (i32)porf_jv_val(${which});
   BIO *b = BIO_new(BIO_s_mem());
   i32 has = 1;
   if (w <= 1) {
@@ -1539,12 +1539,12 @@ const x509Field = (der, which) => {
     BIO_printf(b, "%04d-%02d-%02dT%02d:%02d:%02dZ", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
   } else {
     size_t len = 0;
-    p = (f64)(u64)porf_crypto_key_der(X509_get0_pubkey(cert), 0, &len);
-    n = len;
+    ${p} = (f64)(u64)porf_crypto_key_der(X509_get0_pubkey(cert), 0, &len);
+    ${n} = len;
   }
   size_t len;
   char *s = porf_crypto_bio_take(b, &len);
-  if (has) out = porf_node_str(s, len);
+  if (has) ${out} = porf_node_str(s, len);
   free(s);
   X509_free(cert);
   ERR_clear_error();
@@ -1556,24 +1556,24 @@ const x509Field = (der, which) => {
 const x509Check = (der, which, value, other, otherPriv) => {
   let result = 0, matched;
   Porffor.c`{
-  const unsigned char *in = porf_crypto_in(der);
-  X509 *cert = d2i_X509(NULL, &in, porf_crypto_len(der));
-  const i32 w = (i32)porf_jv_val(which);
-  if (w == 0) result = X509_check_ca(cert) == 1;
+  const unsigned char *in = porf_crypto_in(${der});
+  X509 *cert = d2i_X509(NULL, &in, porf_crypto_len(${der}));
+  const i32 w = (i32)porf_jv_val(${which});
+  if (w == 0) ${result} = X509_check_ca(cert) == 1;
   else if (w <= 3) {
-    char *v = porf_node_bytes(value, NULL), *peer = NULL;
-    result = (w == 1 ? X509_check_host(cert, v, strlen(v), 0, &peer) : w == 2 ? X509_check_email(cert, v, strlen(v), 0) : X509_check_ip_asc(cert, v, 0)) == 1;
-    if (peer) matched = porf_bstr_of(peer, strlen(peer));
+    char *v = porf_node_bytes(${value}, NULL), *peer = NULL;
+    ${result} = (w == 1 ? X509_check_host(cert, v, strlen(v), 0, &peer) : w == 2 ? X509_check_email(cert, v, strlen(v), 0) : X509_check_ip_asc(cert, v, 0)) == 1;
+    if (peer) ${matched} = porf_bstr_of(peer, strlen(peer));
     OPENSSL_free(peer);
     free(v);
   } else if (w == 4) {
-    const unsigned char *o = porf_crypto_in(other);
-    X509 *issuer = d2i_X509(NULL, &o, porf_crypto_len(other));
-    result = X509_check_issued(issuer, cert) == X509_V_OK;
+    const unsigned char *o = porf_crypto_in(${other});
+    X509 *issuer = d2i_X509(NULL, &o, porf_crypto_len(${other}));
+    ${result} = X509_check_issued(issuer, cert) == X509_V_OK;
     X509_free(issuer);
   } else {
-    EVP_PKEY *k = porf_crypto_key(other, (i32)porf_jv_val(otherPriv));
-    result = w == 5 ? X509_check_private_key(cert, k) == 1 : X509_verify(cert, k) > 0;
+    EVP_PKEY *k = porf_crypto_key(${other}, (i32)porf_jv_val(${otherPriv}));
+    ${result} = w == 5 ? X509_check_private_key(cert, k) == 1 : X509_verify(cert, k) > 0;
     EVP_PKEY_free(k);
   }
   X509_free(cert);
@@ -1694,23 +1694,23 @@ const signVerify = (algorithm, key, data, signature) => {
 const aesGcm = (key, iv, data, aad, tagLength, decrypt) => {
   let p = 0, n = 0;
   Porffor.c`{
-  const u32 klen = porf_crypto_len(key), tag = (u32)porf_jv_val(tagLength), dec = porf_jv_val(decrypt) != 0;
-  const u32 len = porf_crypto_len(data) - (dec ? tag : 0);
-  const unsigned char *in = porf_crypto_in(data);
+  const u32 klen = porf_crypto_len(${key}), tag = (u32)porf_jv_val(${tagLength}), dec = porf_jv_val(${decrypt}) != 0;
+  const u32 len = porf_crypto_len(${data}) - (dec ? tag : 0);
+  const unsigned char *in = porf_crypto_in(${data});
   unsigned char *buf = malloc(len + tag + 1);
   EVP_CIPHER *cipher = EVP_CIPHER_fetch(NULL, klen == 16 ? "AES-128-GCM" : klen == 24 ? "AES-192-GCM" : "AES-256-GCM", NULL);
   EVP_CIPHER_CTX *c = EVP_CIPHER_CTX_new();
   int out = 0, fin = 0;
   if (EVP_CipherInit_ex2(c, cipher, NULL, NULL, !dec, NULL)
-    && EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_GCM_SET_IVLEN, porf_crypto_len(iv), NULL)
-    && EVP_CipherInit_ex2(c, NULL, porf_crypto_in(key), porf_crypto_in(iv), !dec, NULL)
-    && (porf_jv_type(aad) == 0 || EVP_CipherUpdate(c, NULL, &out, porf_crypto_in(aad), porf_crypto_len(aad)))
+    && EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_GCM_SET_IVLEN, porf_crypto_len(${iv}), NULL)
+    && EVP_CipherInit_ex2(c, NULL, porf_crypto_in(${key}), porf_crypto_in(${iv}), !dec, NULL)
+    && (porf_jv_type(${aad}) == 0 || EVP_CipherUpdate(c, NULL, &out, porf_crypto_in(${aad}), porf_crypto_len(${aad})))
     && (!dec || EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_GCM_SET_TAG, tag, (void*)(in + len)))
     && EVP_CipherUpdate(c, buf, &out, in, len)
     && EVP_CipherFinal_ex(c, buf + out, &fin)
     && (dec || EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_GCM_GET_TAG, tag, buf + out + fin))) {
-    p = (f64)(u64)buf;
-    n = out + fin + (dec ? 0 : tag);
+    ${p} = (f64)(u64)buf;
+    ${n} = out + fin + (dec ? 0 : tag);
   } else free(buf);
   ERR_clear_error();
   EVP_CIPHER_CTX_free(c);
@@ -1855,7 +1855,7 @@ export const webcrypto = { subtle, getRandomValues, randomUUID };
 
 const opensslVersion = () => {
   let version = 0;
-  Porffor.c`version = (f64)OPENSSL_VERSION_NUMBER;`;
+  Porffor.c`${version} = (f64)OPENSSL_VERSION_NUMBER;`;
   return version;
 };
 

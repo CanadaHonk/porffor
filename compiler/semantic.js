@@ -763,7 +763,7 @@ const annotate = (node, parent = null, key = null) => {
 
     case 'TaggedTemplateExpression':
       // raw c writes locals as f64s
-      if (node.tag.name === '__Porffor_c') for (const quasi of node.quasi.quasis) for (const name of quasi.value.raw.match(/[A-Za-z_$][\w$]*/g) ?? []) {
+      if (node.tag.name === '__Porffor_c') for (const { name } of node.quasi.expressions) {
         const variable = resolveVariable(name);
         if (variable) variable.node._storageInt = false;
       }

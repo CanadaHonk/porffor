@@ -6,7 +6,7 @@ export const __Math_hypot = (...args: any[]): number => {
 
   for (let i: i32 = 0; i < len; i++) {
     const n: number = ecma262.ToNumber(args[i]);
-    Porffor.c`out = hypot(out, n);`;
+    Porffor.c`${out} = hypot(${out}, ${n});`;
   }
 
   return out;

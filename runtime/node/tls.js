@@ -84,8 +84,8 @@ const verifyCodes = {
 // the last openssl error, with node's ERR_SSL_<REASON> code
 const sslError = () => {
   let message, reason;
-  Porffor.c`message = porf_bstr_of(porf_tls_message, strlen(porf_tls_message));
-reason = porf_bstr_of(porf_tls_reason, strlen(porf_tls_reason));`;
+  Porffor.c`${message} = porf_bstr_of(porf_tls_message, strlen(porf_tls_message));
+${reason} = porf_bstr_of(porf_tls_reason, strlen(porf_tls_reason));`;
   const err = new Error(message);
   if (reason) err.code = `ERR_SSL_${reason.toUpperCase().replaceAll(' ', '_')}`;
   return err;
@@ -109,17 +109,17 @@ const ctxNew = () => {
   SSL_CTX_set_mode(c, SSL_MODE_RELEASE_BUFFERS);
   SSL_CTX_set_alpn_select_cb(c, porf_tls_alpn_select, NULL);
   SSL_CTX_set_session_id_context(c, (const unsigned char*)"porffor", 7);
-  ctx = (f64)(u64)c;
+  ${ctx} = (f64)(u64)c;
 }`;
   return ctx;
 };
 
 const ctxVersions = (ctx, server, min, max, secureOptions) => {
   Porffor.c`{
-  SSL_CTX *c = (SSL_CTX*)(u64)porf_jv_val(ctx);
-  SSL_CTX_set_min_proto_version(c, (i32)porf_jv_val(min));
-  SSL_CTX_set_max_proto_version(c, (i32)porf_jv_val(max));
-  SSL_CTX_set_options(c, SSL_OP_NO_COMPRESSION | (u64)porf_jv_val(secureOptions) | (porf_jv_val(server) ? SSL_OP_CIPHER_SERVER_PREFERENCE : 0));
+  SSL_CTX *c = (SSL_CTX*)(u64)porf_jv_val(${ctx});
+  SSL_CTX_set_min_proto_version(c, (i32)porf_jv_val(${min}));
+  SSL_CTX_set_max_proto_version(c, (i32)porf_jv_val(${max}));
+  SSL_CTX_set_options(c, SSL_OP_NO_COMPRESSION | (u64)porf_jv_val(${secureOptions}) | (porf_jv_val(${server}) ? SSL_OP_CIPHER_SERVER_PREFERENCE : 0));
 }`;
 };
 
@@ -128,7 +128,7 @@ const ctxUseRoots = ctx => {
   Porffor.c`{
   if (!porf_tls_roots) porf_tls_load_roots(porf_tls_roots = X509_STORE_new(), 1, 1);
   X509_STORE_up_ref(porf_tls_roots);
-  SSL_CTX_set_cert_store((SSL_CTX*)(u64)porf_jv_val(ctx), porf_tls_roots);
+  SSL_CTX_set_cert_store((SSL_CTX*)(u64)porf_jv_val(${ctx}), porf_tls_roots);
 }`;
 };
 
@@ -136,14 +136,14 @@ const ctxUseRoots = ctx => {
 const ctxSet = (ctx, which, value, passphrase) => {
   let ok = 1;
   Porffor.c`{
-  SSL_CTX *c = (SSL_CTX*)(u64)porf_jv_val(ctx);
-  const i32 w = (i32)porf_jv_val(which);
+  SSL_CTX *c = (SSL_CTX*)(u64)porf_jv_val(${ctx});
+  const i32 w = (i32)porf_jv_val(${which});
   if (w >= 3) {
-    char *s = porf_node_bytes(value, NULL);
-    ok = w == 3 ? SSL_CTX_set_cipher_list(c, s) : SSL_CTX_set_ciphersuites(c, s);
+    char *s = porf_node_bytes(${value}, NULL);
+    ${ok} = w == 3 ? SSL_CTX_set_cipher_list(c, s) : SSL_CTX_set_ciphersuites(c, s);
     free(s);
   } else {
-    BIO *b = BIO_new_mem_buf(porf_node_u8(value), (i32)*(u32*)(MEM + porf_jv_ptr(value)));
+    BIO *b = BIO_new_mem_buf(porf_node_u8(${value}), (i32)*(u32*)(MEM + porf_jv_ptr(${value})));
     X509 *cert;
     if (w == 0) {
       while ((cert = PEM_read_bio_X509_AUX(b, NULL, NULL, NULL))) {
@@ -154,26 +154,26 @@ const ctxSet = (ctx, which, value, passphrase) => {
       ERR_clear_error();
     } else if (w == 1) {
       cert = PEM_read_bio_X509_AUX(b, NULL, NULL, NULL);
-      ok = cert && SSL_CTX_use_certificate(c, cert) == 1;
+      ${ok} = cert && SSL_CTX_use_certificate(c, cert) == 1;
       X509_free(cert);
-      while (ok && (cert = PEM_read_bio_X509(b, NULL, NULL, NULL))) SSL_CTX_add0_chain_cert(c, cert);
-      if (ok) ERR_clear_error();
+      while (${ok} && (cert = PEM_read_bio_X509(b, NULL, NULL, NULL))) SSL_CTX_add0_chain_cert(c, cert);
+      if (${ok}) ERR_clear_error();
     } else {
-      char *pass = porf_jv_type(passphrase) == 0 ? NULL : porf_node_bytes(passphrase, NULL);
+      char *pass = porf_jv_type(${passphrase}) == 0 ? NULL : porf_node_bytes(${passphrase}, NULL);
       EVP_PKEY *k = PEM_read_bio_PrivateKey(b, NULL, NULL, pass ? pass : (char*)"");
-      ok = k && SSL_CTX_use_PrivateKey(c, k) == 1;
+      ${ok} = k && SSL_CTX_use_PrivateKey(c, k) == 1;
       EVP_PKEY_free(k);
       free(pass);
     }
     BIO_free(b);
   }
-  if (ok != 1) porf_tls_take_error();
+  if (${ok} != 1) porf_tls_take_error();
 }`;
   if (ok !== 1) throw sslError();
 };
 
 const ctxFree = ctx => {
-  Porffor.c`SSL_CTX_free((SSL_CTX*)(u64)porf_jv_val(ctx));`;
+  Porffor.c`SSL_CTX_free((SSL_CTX*)(u64)porf_jv_val(${ctx}));`;
 };
 
 // a tls context's or uWebSockets https app's SSL_CTX set up for the options
@@ -207,36 +207,36 @@ const connNew = (ctx, server, requestCert, rejectUnauthorized, servername, alpn)
   let conn = 0;
   Porffor.c`{
   porf_tls *t = calloc(1, sizeof(porf_tls));
-  t->ssl = SSL_new((SSL_CTX*)(u64)porf_jv_val(ctx));
+  t->ssl = SSL_new((SSL_CTX*)(u64)porf_jv_val(${ctx}));
   SSL_set_app_data(t->ssl, t);
   t->rbio = BIO_new(BIO_s_mem());
   t->wbio = BIO_new(BIO_s_mem());
   SSL_set_bio(t->ssl, t->rbio, t->wbio);
   // clients always verify, servers only when asked to
-  const i32 mode = !porf_jv_val(server) ? SSL_VERIFY_PEER : porf_jv_val(requestCert) ? SSL_VERIFY_PEER | (porf_jv_val(rejectUnauthorized) ? SSL_VERIFY_FAIL_IF_NO_PEER_CERT : 0) : SSL_VERIFY_NONE;
+  const i32 mode = !porf_jv_val(${server}) ? SSL_VERIFY_PEER : porf_jv_val(${requestCert}) ? SSL_VERIFY_PEER | (porf_jv_val(${rejectUnauthorized}) ? SSL_VERIFY_FAIL_IF_NO_PEER_CERT : 0) : SSL_VERIFY_NONE;
   SSL_set_verify(t->ssl, mode, porf_tls_verify);
-  if (porf_jv_val(server)) SSL_set_accept_state(t->ssl);
+  if (porf_jv_val(${server})) SSL_set_accept_state(t->ssl);
     else SSL_set_connect_state(t->ssl);
-  if (porf_jv_type(servername) != 0) {
-    char *s = porf_node_bytes(servername, NULL);
+  if (porf_jv_type(${servername}) != 0) {
+    char *s = porf_node_bytes(${servername}, NULL);
     SSL_set_tlsext_host_name(t->ssl, s);
     free(s);
   }
-  if (porf_jv_type(alpn) != 0) {
-    const u32 len = *(u32*)(MEM + porf_jv_ptr(alpn));
-    if (porf_jv_val(server)) {
-      t->alpn = memcpy(malloc(len), porf_node_u8(alpn), len);
+  if (porf_jv_type(${alpn}) != 0) {
+    const u32 len = *(u32*)(MEM + porf_jv_ptr(${alpn}));
+    if (porf_jv_val(${server})) {
+      t->alpn = memcpy(malloc(len), porf_node_u8(${alpn}), len);
       t->alpn_len = len;
-    } else SSL_set_alpn_protos(t->ssl, (const unsigned char*)porf_node_u8(alpn), len);
+    } else SSL_set_alpn_protos(t->ssl, (const unsigned char*)porf_node_u8(${alpn}), len);
   }
-  conn = (f64)(u64)t;
+  ${conn} = (f64)(u64)t;
 }`;
   return conn;
 };
 
 const connFree = conn => {
   Porffor.c`{
-  porf_tls *t = (porf_tls*)(u64)porf_jv_val(conn);
+  porf_tls *t = (porf_tls*)(u64)porf_jv_val(${conn});
   SSL_free(t->ssl);
   free(t->alpn);
   free(t);
@@ -244,21 +244,21 @@ const connFree = conn => {
 };
 
 const connFeed = (conn, data) => {
-  Porffor.c`BIO_write(((porf_tls*)(u64)porf_jv_val(conn))->rbio, porf_node_u8(data), (i32)*(u32*)(MEM + porf_jv_ptr(data)));`;
+  Porffor.c`BIO_write(((porf_tls*)(u64)porf_jv_val(${conn}))->rbio, porf_node_u8(${data}), (i32)*(u32*)(MEM + porf_jv_ptr(${data})));`;
 };
 
 // 1 done, 0 needs more data, -1 failed
 const connHandshake = conn => {
   let status = 0;
   Porffor.c`{
-  SSL *ssl = ((porf_tls*)(u64)porf_jv_val(conn))->ssl;
+  SSL *ssl = ((porf_tls*)(u64)porf_jv_val(${conn}))->ssl;
   ERR_clear_error();
   const i32 r = SSL_do_handshake(ssl);
-  if (r == 1) status = 1;
+  if (r == 1) ${status} = 1;
   else {
     const i32 e = SSL_get_error(ssl, r);
     if (e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) {
-      status = -1;
+      ${status} = -1;
       porf_tls_take_error();
     }
   }
@@ -270,17 +270,17 @@ const connHandshake = conn => {
 const connRead = conn => {
   let p = 0, n = 0, status = 0;
   Porffor.c`{
-  SSL *ssl = ((porf_tls*)(u64)porf_jv_val(conn))->ssl;
+  SSL *ssl = ((porf_tls*)(u64)porf_jv_val(${conn}))->ssl;
   ERR_clear_error();
   const i32 r = SSL_read(ssl, porf_tls_record, sizeof(porf_tls_record));
   if (r > 0) {
-    p = (f64)(u64)memcpy(malloc(r), porf_tls_record, r);
-    n = r;
+    ${p} = (f64)(u64)memcpy(malloc(r), porf_tls_record, r);
+    ${n} = r;
   } else {
     const i32 e = SSL_get_error(ssl, r);
-    if (e == SSL_ERROR_ZERO_RETURN) status = 1;
+    if (e == SSL_ERROR_ZERO_RETURN) ${status} = 1;
     else if (e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) {
-      status = -1;
+      ${status} = -1;
       porf_tls_take_error();
     }
   }
@@ -291,10 +291,10 @@ const connRead = conn => {
 const connWrite = (conn, data) => {
   let ok = 1;
   Porffor.c`{
-  const u32 len = *(u32*)(MEM + porf_jv_ptr(data));
+  const u32 len = *(u32*)(MEM + porf_jv_ptr(${data}));
   ERR_clear_error();
-  if (len > 0 && SSL_write(((porf_tls*)(u64)porf_jv_val(conn))->ssl, porf_node_u8(data), (i32)len) <= 0) {
-    ok = 0;
+  if (len > 0 && SSL_write(((porf_tls*)(u64)porf_jv_val(${conn}))->ssl, porf_node_u8(${data}), (i32)len) <= 0) {
+    ${ok} = 0;
     porf_tls_take_error();
   }
 }`;
@@ -305,13 +305,13 @@ const connWrite = (conn, data) => {
 const connTake = conn => {
   let p = 0, n = 0;
   Porffor.c`{
-  BIO *b = ((porf_tls*)(u64)porf_jv_val(conn))->wbio;
+  BIO *b = ((porf_tls*)(u64)porf_jv_val(${conn}))->wbio;
   const size_t len = BIO_ctrl_pending(b);
   if (len > 0) {
     char *out = malloc(len);
     BIO_read(b, out, (i32)len);
-    p = (f64)(u64)out;
-    n = len;
+    ${p} = (f64)(u64)out;
+    ${n} = len;
   }
 }`;
   return n > 0 ? toBuffer(p, n) : null;
@@ -319,7 +319,7 @@ const connTake = conn => {
 
 const connShutdown = conn => {
   Porffor.c`{
-  SSL *ssl = ((porf_tls*)(u64)porf_jv_val(conn))->ssl;
+  SSL *ssl = ((porf_tls*)(u64)porf_jv_val(${conn}))->ssl;
   if (SSL_is_init_finished(ssl)) SSL_shutdown(ssl);
   ERR_clear_error();
 }`;
@@ -329,9 +329,9 @@ const connShutdown = conn => {
 const connVerify = conn => {
   let code = 0;
   Porffor.c`{
-  SSL *ssl = ((porf_tls*)(u64)porf_jv_val(conn))->ssl;
+  SSL *ssl = ((porf_tls*)(u64)porf_jv_val(${conn}))->ssl;
   X509 *peer = SSL_get1_peer_certificate(ssl);
-  code = peer ? SSL_get_verify_result(ssl) : X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT;
+  ${code} = peer ? SSL_get_verify_result(ssl) : X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT;
   X509_free(peer);
 }`;
   return code;
@@ -341,8 +341,8 @@ const verifyError = code => {
   if (code === 0) return null;
   let message;
   Porffor.c`{
-  const char *m = X509_verify_cert_error_string((long)porf_jv_val(code));
-  message = porf_bstr_of(m, strlen(m));
+  const char *m = X509_verify_cert_error_string((long)porf_jv_val(${code}));
+  ${message} = porf_bstr_of(m, strlen(m));
 }`;
   return codedError(Error, verifyCodes[code] ?? 'UNSPECIFIED', message);
 };
@@ -351,22 +351,22 @@ const verifyError = code => {
 const connInfo = (conn, which) => {
   let out = null;
   Porffor.c`{
-  SSL *ssl = ((porf_tls*)(u64)porf_jv_val(conn))->ssl;
+  SSL *ssl = ((porf_tls*)(u64)porf_jv_val(${conn}))->ssl;
   const SSL_CIPHER *c = SSL_get_current_cipher(ssl);
   const char *s = NULL;
   const unsigned char *alpn;
   unsigned int len = 0;
-  switch ((i32)porf_jv_val(which)) {
+  switch ((i32)porf_jv_val(${which})) {
     case 0:
       SSL_get0_alpn_selected(ssl, &alpn, &len);
-      if (len) out = porf_bstr_of((const char*)alpn, len);
+      if (len) ${out} = porf_bstr_of((const char*)alpn, len);
       break;
     case 1: s = SSL_get_version(ssl); break;
     case 2: s = c ? SSL_CIPHER_get_name(c) : NULL; break;
     case 3: s = c ? SSL_CIPHER_standard_name(c) : NULL; break;
     case 4: s = c ? SSL_CIPHER_get_version(c) : NULL; break;
   }
-  if (s) out = porf_bstr_of(s, strlen(s));
+  if (s) ${out} = porf_bstr_of(s, strlen(s));
 }`;
   return out;
 };
@@ -375,12 +375,12 @@ const connInfo = (conn, which) => {
 const connPeerCert = conn => {
   let p = 0, n = 0;
   Porffor.c`{
-  X509 *peer = SSL_get1_peer_certificate(((porf_tls*)(u64)porf_jv_val(conn))->ssl);
+  X509 *peer = SSL_get1_peer_certificate(((porf_tls*)(u64)porf_jv_val(${conn}))->ssl);
   unsigned char *der = NULL;
   const i32 len = peer ? i2d_X509(peer, &der) : 0;
   if (len > 0) {
-    p = (f64)(u64)memcpy(malloc(len), der, len);
-    n = len;
+    ${p} = (f64)(u64)memcpy(malloc(len), der, len);
+    ${n} = len;
   }
   OPENSSL_free(der);
   X509_free(peer);
@@ -704,7 +704,7 @@ export const getCiphers = () => {
   for (i32 i = 0; i < sk_SSL_CIPHER_num(ciphers); i++) BIO_printf(b, "%s:", SSL_CIPHER_get_name(sk_SSL_CIPHER_value(ciphers, i)));
   char *data;
   const long len = BIO_get_mem_data(b, &data);
-  list = porf_bstr_of(data, len);
+  ${list} = porf_bstr_of(data, len);
   BIO_free(b);
   SSL_free(ssl);
   SSL_CTX_free(c);
@@ -718,7 +718,7 @@ const caCertificates = (useSystem, useExtra) => {
   let list;
   Porffor.c`{
   X509_STORE *s = X509_STORE_new();
-  porf_tls_load_roots(s, (i32)porf_jv_val(useSystem), (i32)porf_jv_val(useExtra));
+  porf_tls_load_roots(s, (i32)porf_jv_val(${useSystem}), (i32)porf_jv_val(${useExtra}));
   STACK_OF(X509_OBJECT) *objects = X509_STORE_get1_objects(s);
   BIO *b = BIO_new(BIO_s_mem());
   for (i32 i = 0; i < sk_X509_OBJECT_num(objects); i++) {
@@ -727,7 +727,7 @@ const caCertificates = (useSystem, useExtra) => {
   }
   char *data;
   const long len = BIO_get_mem_data(b, &data);
-  list = porf_bstr_of(data, len);
+  ${list} = porf_bstr_of(data, len);
   BIO_free(b);
   sk_X509_OBJECT_pop_free(objects, X509_OBJECT_free);
   X509_STORE_free(s);

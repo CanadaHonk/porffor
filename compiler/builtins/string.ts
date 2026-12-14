@@ -3,14 +3,14 @@ import type {} from './porffor.d.ts';
 export const __Porffor_strcmp = (a: any, b: any): boolean => {
   // a and b must be string or bytestring
   let eq: i32 = 0;
-  Porffor.c`eq = porf_str_eq(a, b);`;
+  Porffor.c`${eq} = porf_str_eq(${a}, ${b});`;
   return eq != 0;
 };
 
 export const __Porffor_strcat = (a: any, b: any): any => {
   // a and b must be string or bytestring
   let out: any = a;
-  Porffor.c`out = porf_str_concat(a, b);`;
+  Porffor.c`${out} = porf_str_concat(${a}, ${b});`;
   return out;
 };
 

@@ -5,21 +5,21 @@ export const __Porffor_printString = (arg: bytestring|string): void => {
   const len: i32 = arg.length;
   if (Porffor.type(arg) == Porffor.TYPES.bytestring) { // latin-1 -> utf-8
     Porffor.c`
-    const u8* s = MEM + ptr + 4;
+    const u8* s = MEM + ${ptr} + 4;
     i32 i = 0;
-    while (i < len && s[i] < 0x80) i++;
+    while (i < ${len} && s[i] < 0x80) i++;
     fwrite(s, 1, i, stdout);
-    for (; i < len; i++) {
+    for (; i < ${len}; i++) {
       if (s[i] < 0x80) putchar(s[i]);
         else { putchar(0xc0 | s[i] >> 6); putchar(0x80 | (s[i] & 0x3f)); }
     }
     `;
   } else { // utf-16 -> utf-8
     Porffor.c`
-    const u16* s = (const u16*)(MEM + ptr + 4);
-    for (i32 i = 0; i < len; i++) {
+    const u16* s = (const u16*)(MEM + ${ptr} + 4);
+    for (i32 i = 0; i < ${len}; i++) {
       u32 c = s[i];
-      if (c >= 0xd800 && c < 0xdc00 && i + 1 < len && s[i + 1] >= 0xdc00 && s[i + 1] < 0xe000) c = 0x10000 + ((c - 0xd800) << 10) + (s[++i] - 0xdc00);
+      if (c >= 0xd800 && c < 0xdc00 && i + 1 < ${len} && s[i + 1] >= 0xdc00 && s[i + 1] < 0xe000) c = 0x10000 + ((c - 0xd800) << 10) + (s[++i] - 0xdc00);
         else if (c >= 0xd800 && c < 0xe000) c = 0xfffd;
       if (c < 0x80) putchar(c);
         else if (c < 0x800) { putchar(0xc0 | c >> 6); putchar(0x80 | (c & 0x3f)); }
@@ -39,7 +39,7 @@ export const __Porffor_printHexDigit = (arg: number): void => {
     case 0xb: Porffor.printStatic('b'); return;
     case 0xa: Porffor.printStatic('a'); return;
 
-    default: Porffor.c`printf("%.15g", arg.val);`;
+    default: Porffor.c`printf("%.15g", ${arg}.val);`;
   }
 };
 
@@ -51,14 +51,14 @@ export const __Porffor_consoleColors = (): boolean => {
   let tty: i32 = 0;
   if (consoleErr) {
     if (consoleErrColors == -1) {
-      Porffor.c`tty = isatty(2);`;
+      Porffor.c`${tty} = isatty(2);`;
       consoleErrColors = tty;
     }
     return consoleErrColors == 1;
   }
 
   if (consoleColors == -1) {
-    Porffor.c`tty = isatty(1);`;
+    Porffor.c`${tty} = isatty(1);`;
     consoleColors = tty;
   }
   return consoleColors == 1;
@@ -91,7 +91,7 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
     const arrLen: i32 = arg.length;
     if (length) {
       Porffor.printStatic('(');
-      Porffor.c`printf("%d", arrLen);`;
+      Porffor.c`printf("%d", ${arrLen});`;
       Porffor.printStatic(') ');
     }
 
@@ -113,9 +113,9 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
     case Porffor.TYPES.number:
       if (colors) Porffor.printStatic('\x1b[33m'); // yellow
       Porffor.c`
-      if (arg.val == 0 && signbit(arg.val)) fputs("-0", stdout);
+      if (${arg}.val == 0 && signbit(${arg}.val)) fputs("-0", stdout);
         else {
-          const jsval s = porf_num_to_str(arg.val);
+          const jsval s = porf_num_to_str(${arg}.val);
           fwrite(MEM + (u32)s.val + 4, 1, *(u32*)(MEM + (u32)s.val), stdout);
         }
       `;
@@ -278,7 +278,7 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
       Porffor.printStatic('>,\n  byteLength: ');
       if (colors) Porffor.printStatic('\x1b[33m'); // yellow
       const byteLength: number = arg.byteLength;
-      Porffor.c`printf("%.15g", byteLength);`;
+      Porffor.c`printf("%.15g", ${byteLength});`;
       if (colors) Porffor.printStatic('\x1b[0m');
       Porffor.printStatic('\n}');
       return;
@@ -308,7 +308,7 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
       const keysEntries: i32 = Porffor.IR.loadI32(keys, 4);
       const vals: any[] = Porffor.IR.loadI32(arg, 4);
       const size: i32 = keys.length - Porffor.IR.loadI32(arg, 16);
-      Porffor.c`printf("%d", size);`;
+      Porffor.c`printf("%d", ${size});`;
       Porffor.printStatic(') { ');
 
       let first: boolean = true;
@@ -561,7 +561,7 @@ export const __console_count = (label: any): void => {
   __Porffor_consoleIndent();
   __Porffor_consolePrint(label);
   Porffor.printStatic(': ');
-  Porffor.c`printf("%.15g", val.val);`;
+  Porffor.c`printf("%.15g", ${val}.val);`;
   Porffor.printStatic('\n');
 };
 
@@ -601,7 +601,7 @@ export const __console_timeLog = (label: any): void => {
   Porffor.printStatic(': ');
 
   const elapsed: number = performance.now() - val;
-  Porffor.c`printf("%.15g", elapsed);`;
+  Porffor.c`printf("%.15g", ${elapsed});`;
   Porffor.printStatic(' ms\n');
 };
 

@@ -8,9 +8,9 @@ import { codedError, errMissingArgs } from './internal/errors.js';
 const nativeStat = path => {
   let out = 0;
   Porffor.c`{
-  char *p = porf_node_bytes(path, NULL);
+  char *p = porf_node_bytes(${path}, NULL);
   struct stat st;
-  out = stat(p, &st) != 0 ? -2 : S_ISDIR(st.st_mode) ? 1 : 0;
+  ${out} = stat(p, &st) != 0 ? -2 : S_ISDIR(st.st_mode) ? 1 : 0;
   free(p);
 }`;
   return out;
@@ -19,14 +19,14 @@ const nativeStat = path => {
 const nativeRead = path => {
   let out;
   Porffor.c`{
-  char *p = porf_node_bytes(path, NULL);
+  char *p = porf_node_bytes(${path}, NULL);
   FILE *f = fopen(p, "rb");
   free(p);
   if (f) {
     size_t n;
     char *buf = porf_node_slurp(f, &n);
     fclose(f);
-    out = porf_node_str(buf, n);
+    ${out} = porf_node_str(buf, n);
     free(buf);
   }
 }`;
@@ -36,9 +36,9 @@ const nativeRead = path => {
 const nativeRealpath = path => {
   let out = path;
   Porffor.c`{
-  char *p = porf_node_bytes(path, NULL), *r = realpath(p, NULL);
+  char *p = porf_node_bytes(${path}, NULL), *r = realpath(p, NULL);
   if (r) {
-    out = porf_node_cstr(r);
+    ${out} = porf_node_cstr(r);
     free(r);
   }
   free(p);

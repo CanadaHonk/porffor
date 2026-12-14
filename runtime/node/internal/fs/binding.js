@@ -290,14 +290,14 @@ const newOp = (kind, path, path2, fd = -1, flags = 0, mode = 0) => {
   const len = pathLength(path), len2 = pathLength(path2);
   Porffor.c`{
   porf_fs_op *o = calloc(1, sizeof(porf_fs_op));
-  o->kind = (i32)porf_jv_val(kind);
-  o->fd = (i32)porf_jv_val(fd);
-  o->flags = (i32)(i64)porf_jv_val(flags);
-  o->mode = (i32)(i64)porf_jv_val(mode);
+  o->kind = (i32)porf_jv_val(${kind});
+  o->fd = (i32)porf_jv_val(${fd});
+  o->flags = (i32)(i64)porf_jv_val(${flags});
+  o->mode = (i32)(i64)porf_jv_val(${mode});
   o->pos = -1;
-  if (porf_jv_type(path) != 0 && porf_jv_type(path) != 7) o->path = porf_fs_path(path, porf_jv_val(len));
-  if (porf_jv_type(path2) != 0 && porf_jv_type(path2) != 7) o->path2 = porf_fs_path(path2, porf_jv_val(len2));
-  op = (f64)(u64)o;
+  if (porf_jv_type(${path}) != 0 && porf_jv_type(${path}) != 7) o->path = porf_fs_path(${path}, porf_jv_val(${len}));
+  if (porf_jv_type(${path2}) != 0 && porf_jv_type(${path2}) != 7) o->path2 = porf_fs_path(${path2}, porf_jv_val(${len2}));
+  ${op} = (f64)(u64)o;
 }`;
   return op;
 };
@@ -305,48 +305,48 @@ const newOp = (kind, path, path2, fd = -1, flags = 0, mode = 0) => {
 const setBuffer = (op, view, pos) => {
   const len = view.byteLength;
   Porffor.c`{
-  porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(op);
-  o->buf = (u8*)porf_node_u8(view);
-  o->len = (i64)porf_jv_val(len);
-  o->pos = (i64)porf_jv_val(pos);
+  porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(${op});
+  o->buf = (u8*)porf_node_u8(${view});
+  o->len = (i64)porf_jv_val(${len});
+  o->pos = (i64)porf_jv_val(${pos});
 }`;
   return op;
 };
 
 const setTimes = (op, atime, mtime) => {
   Porffor.c`{
-  porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(op);
-  o->atime = porf_jv_val(atime);
-  o->mtime = porf_jv_val(mtime);
+  porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(${op});
+  o->atime = porf_jv_val(${atime});
+  o->mtime = porf_jv_val(${mtime});
 }`;
   return op;
 };
 
 const execute = op => {
-  Porffor.c`porf_fs_run((porf_fs_op*)(u64)porf_jv_val(op));`;
+  Porffor.c`porf_fs_run((porf_fs_op*)(u64)porf_jv_val(${op}));`;
 };
 
 const runPointer = () => {
   let p = 0;
-  Porffor.c`p = (f64)(u64)&porf_fs_run;`;
+  Porffor.c`${p} = (f64)(u64)&porf_fs_run;`;
   return p;
 };
 
 const opError = op => {
   let err = 0;
-  Porffor.c`err = ((porf_fs_op*)(u64)porf_jv_val(op))->err;`;
+  Porffor.c`${err} = ((porf_fs_op*)(u64)porf_jv_val(${op}))->err;`;
   return err;
 };
 
 const opResult = op => {
   let out = 0;
-  Porffor.c`out = (f64)((porf_fs_op*)(u64)porf_jv_val(op))->result;`;
+  Porffor.c`${out} = (f64)((porf_fs_op*)(u64)porf_jv_val(${op}))->result;`;
   return out;
 };
 
 const opOpened = op => {
   let out = 0;
-  Porffor.c`out = ((porf_fs_op*)(u64)porf_jv_val(op))->mode;`;
+  Porffor.c`${out} = ((porf_fs_op*)(u64)porf_jv_val(${op}))->mode;`;
   return out === 1;
 };
 
@@ -354,9 +354,9 @@ const opOpened = op => {
 const takeData = op => {
   let p = 0, n = 0;
   Porffor.c`{
-  porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(op);
-  p = (f64)(u64)o->data;
-  n = (f64)o->data_len;
+  porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(${op});
+  ${p} = (f64)(u64)o->data;
+  ${n} = (f64)o->data_len;
   o->data = NULL;
 }`;
   return [ p, n ];
@@ -374,7 +374,7 @@ const opString = op => {
 
 const opHasData = op => {
   let out = 0;
-  Porffor.c`out = ((porf_fs_op*)(u64)porf_jv_val(op))->data != NULL;`;
+  Porffor.c`${out} = ((porf_fs_op*)(u64)porf_jv_val(${op}))->data != NULL;`;
   return out === 1;
 };
 
@@ -382,13 +382,13 @@ const opNumbers = (op, bigint, count) => {
   let out;
   if (bigint) {
     out = new BigInt64Array(count);
-    Porffor.c`memcpy(porf_node_u8(out), ((porf_fs_op*)(u64)porf_jv_val(op))->stat, sizeof(i64) * (size_t)porf_jv_val(count));`;
+    Porffor.c`memcpy(porf_node_u8(${out}), ((porf_fs_op*)(u64)porf_jv_val(${op}))->stat, sizeof(i64) * (size_t)porf_jv_val(${count}));`;
   } else {
     out = new Float64Array(count);
     Porffor.c`{
-  porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(op);
-  f64 *d = (f64*)porf_node_u8(out);
-  for (i32 i = 0; i < (i32)porf_jv_val(count); i++) d[i] = (f64)o->stat[i];
+  porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(${op});
+  f64 *d = (f64*)porf_node_u8(${out});
+  for (i32 i = 0; i < (i32)porf_jv_val(${count}); i++) d[i] = (f64)o->stat[i];
 }`;
   }
   return out;
@@ -398,7 +398,7 @@ const opStats = (op, bigint) => statsFrom(opNumbers(op, bigint, 18));
 
 const free = op => {
   Porffor.c`{
-  porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(op);
+  porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(${op});
   free(o->path);
   free(o->path2);
   free(o->data);
@@ -634,8 +634,8 @@ export const ftruncate = (fd, len, cb) => {
   // the length rides in the 64 bit len, negative ones truncate to 0 like node
   len = Math.max(0, len);
   Porffor.c`{
-  porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(op);
-  o->len = (i64)porf_jv_val(len);
+  porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(${op});
+  o->len = (i64)porf_jv_val(${len});
 }`;
   return call(op, cb, 'ftruncate', undefined, undefined, none);
 };

@@ -20,9 +20,9 @@ export const windowSize = fd => {
   let columns = 0, rows = 0;
   Porffor.c`{
   struct winsize w;
-  if (ioctl((i32)porf_jv_val(fd), TIOCGWINSZ, &w) == 0) {
-    columns = w.ws_col;
-    rows = w.ws_row;
+  if (ioctl((i32)porf_jv_val(${fd}), TIOCGWINSZ, &w) == 0) {
+    ${columns} = w.ws_col;
+    ${rows} = w.ws_row;
   }
 }`;
   return [ columns, rows ];
@@ -31,13 +31,13 @@ export const windowSize = fd => {
 // argv and environ entries, undefined past their end
 const argAt = i => {
   let out;
-  Porffor.c`out = porf_argv[(i32)porf_jv_val(i)] ? porf_node_cstr(porf_argv[(i32)porf_jv_val(i)]) : JV_UNDEFINED;`;
+  Porffor.c`${out} = porf_argv[(i32)porf_jv_val(${i})] ? porf_node_cstr(porf_argv[(i32)porf_jv_val(${i})]) : JV_UNDEFINED;`;
   return out;
 };
 
 const envAt = i => {
   let out;
-  Porffor.c`out = environ[(i32)porf_jv_val(i)] ? porf_node_cstr(environ[(i32)porf_jv_val(i)]) : JV_UNDEFINED;`;
+  Porffor.c`${out} = environ[(i32)porf_jv_val(${i})] ? porf_node_cstr(environ[(i32)porf_jv_val(${i})]) : JV_UNDEFINED;`;
   return out;
 };
 
@@ -45,7 +45,7 @@ const nativeArch = () => {
   let arm64 = 0;
   Porffor.c`
 #ifdef __aarch64__
-  arm64 = 1;
+  ${arm64} = 1;
 #endif
 `;
   return arm64 ? 'arm64' : 'x64';
@@ -55,13 +55,13 @@ const nativeArch = () => {
 const nativeId = which => {
   let out = 0;
   Porffor.c`
-switch ((i32)porf_jv_val(which)) {
-  case 0: out = getpid(); break;
-  case 1: out = getppid(); break;
-  case 2: out = getuid(); break;
-  case 3: out = getgid(); break;
-  case 4: out = geteuid(); break;
-  case 5: out = getegid(); break;
+switch ((i32)porf_jv_val(${which})) {
+  case 0: ${out} = getpid(); break;
+  case 1: ${out} = getppid(); break;
+  case 2: ${out} = getuid(); break;
+  case 3: ${out} = getgid(); break;
+  case 4: ${out} = geteuid(); break;
+  case 5: ${out} = getegid(); break;
 }
 `;
   return out;
@@ -73,10 +73,10 @@ const getgroups = () => {
   let count = 0;
   Porffor.c`{
   gid_t list[256];
-  f64 *out = (f64*)porf_node_u8(groups);
+  f64 *out = (f64*)porf_node_u8(${groups});
   const int n = getgroups(256, list);
   for (int i = 0; i < n; i++) out[i] = list[i];
-  count = n < 0 ? 0 : n;
+  ${count} = n < 0 ? 0 : n;
 }`;
   const out = Array.from(groups.subarray(0, count));
   if (!out.includes(nativeId(5))) out.push(nativeId(5));
@@ -90,8 +90,8 @@ const cwd = () => cachedCwd ||= getcwd();
 const changeDir = dir => {
   let err = 0;
   Porffor.c`{
-  char *p = porf_node_bytes(dir, NULL);
-  if (chdir(p) != 0) err = errno;
+  char *p = porf_node_bytes(${dir}, NULL);
+  if (chdir(p) != 0) ${err} = errno;
   free(p);
 }`;
   return err;
@@ -99,7 +99,7 @@ const changeDir = dir => {
 
 export const isTTY = fd => {
   let out = 0;
-  Porffor.c`out = isatty((i32)porf_jv_val(fd));`;
+  Porffor.c`${out} = isatty((i32)porf_jv_val(${fd}));`;
   return out !== 0;
 };
 
@@ -108,8 +108,8 @@ const monotonic = () => {
   Porffor.c`{
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
-  s = ts.tv_sec;
-  ns = ts.tv_nsec;
+  ${s} = ts.tv_sec;
+  ${ns} = ts.tv_nsec;
 }`;
   return [ s, ns ];
 };
@@ -118,19 +118,19 @@ const monotonic = () => {
 const rusage = thread => {
   const out = new Float64Array(16);
   Porffor.c`{
-  f64 *o = (f64*)porf_node_u8(out);
+  f64 *o = (f64*)porf_node_u8(${out});
   struct rusage u;
 #ifdef __APPLE__
   getrusage(RUSAGE_SELF, &u);
 #else
   // linux's RUSAGE_THREAD
-  getrusage(porf_jv_val(thread) ? 1 : RUSAGE_SELF, &u);
+  getrusage(porf_jv_val(${thread}) ? 1 : RUSAGE_SELF, &u);
 #endif
   o[0] = u.ru_utime.tv_sec * 1e6 + u.ru_utime.tv_usec;
   o[1] = u.ru_stime.tv_sec * 1e6 + u.ru_stime.tv_usec;
 #ifdef __APPLE__
   o[2] = u.ru_maxrss / 1024;
-  if (porf_jv_val(thread)) {
+  if (porf_jv_val(${thread})) {
     thread_basic_info_data_t info;
     mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
     mach_port_t self = mach_thread_self();
@@ -172,7 +172,7 @@ const cgroupMemory = () => {
 {
   // cgroup v2, else v1
   const char *paths[] = { "/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes" };
-  for (int i = 0; i < 4 && limit == 0; i += 2) {
+  for (int i = 0; i < 4 && ${limit} == 0; i += 2) {
     unsigned long long n[2] = { 0, 0 };
     for (int j = 0; j < 2; j++) {
       FILE *f = fopen(paths[i + j], "r");
@@ -181,8 +181,8 @@ const cgroupMemory = () => {
     }
     // v1's unlimited is just under 2^63
     if (n[0] < 1ULL << 62) {
-      limit = (f64)n[0];
-      usage = (f64)n[1];
+      ${limit} = (f64)n[0];
+      ${usage} = (f64)n[1];
     }
   }
 }
@@ -199,7 +199,7 @@ const freeMemory = () => {
 {
   vm_statistics64_data_t info;
   mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
-  if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&info, &count) == KERN_SUCCESS) out = (f64)(info.free_count + info.inactive_count) * sysconf(_SC_PAGESIZE);
+  if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&info, &count) == KERN_SUCCESS) ${out} = (f64)(info.free_count + info.inactive_count) * sysconf(_SC_PAGESIZE);
 }
 #else
 {
@@ -208,7 +208,7 @@ const freeMemory = () => {
   unsigned long long kb;
   while (f && fgets(line, sizeof(line), f)) {
     if (sscanf(line, "MemAvailable: %llu kB", &kb) == 1) {
-      out = kb * 1024.0;
+      ${out} = kb * 1024.0;
       break;
     }
   }
@@ -221,13 +221,13 @@ const freeMemory = () => {
 
 const nativeUmask = mask => {
   let out = 0;
-  Porffor.c`out = umask((mode_t)porf_jv_val(mask));`;
+  Porffor.c`${out} = umask((mode_t)porf_jv_val(${mask}));`;
   return out;
 };
 
 const nativeKill = (pid, sig) => {
   let err = 0;
-  Porffor.c`if (kill((pid_t)porf_jv_val(pid), (i32)porf_jv_val(sig)) != 0) err = errno;`;
+  Porffor.c`if (kill((pid_t)porf_jv_val(${pid}), (i32)porf_jv_val(${sig})) != 0) ${err} = errno;`;
   return err;
 };
 
@@ -235,7 +235,7 @@ const nativeExit = code => {
   Porffor.c`
 fflush(stdout);
 fflush(stderr);
-exit((i32)porf_jv_val(code));
+exit((i32)porf_jv_val(${code}));
 `;
 };
 
@@ -243,8 +243,8 @@ const readStdin = () => {
   let p = 0, n = 0;
   Porffor.c`{
   size_t len;
-  p = (f64)(u64)porf_node_slurp(stdin, &len);
-  n = len;
+  ${p} = (f64)(u64)porf_node_slurp(stdin, &len);
+  ${n} = len;
 }`;
   return Object.setPrototypeOf(adoptBytes(p, n), Buffer.prototype);
 };
@@ -252,9 +252,9 @@ const readStdin = () => {
 // 1 set, 0 unset in the real environment (getenv, TZ)
 const nativeSetEnv = (key, value, set) => {
   Porffor.c`{
-  char *k = porf_node_bytes(key, NULL);
-  if (porf_jv_val(set)) {
-    char *v = porf_node_bytes(value, NULL);
+  char *k = porf_node_bytes(${key}, NULL);
+  if (porf_jv_val(${set})) {
+    char *v = porf_node_bytes(${value}, NULL);
     setenv(k, v, 1);
     free(v);
   } else unsetenv(k);
@@ -276,7 +276,7 @@ export const executable = () => {
   const ssize_t n = readlink("/proc/self/exe", path, sizeof(path) - 1);
   path[n < 0 ? 0 : n] = 0;
 #endif
-  out = porf_node_cstr(realpath(path, real) ? real : path);
+  ${out} = porf_node_cstr(realpath(path, real) ? real : path);
 }`;
   return out;
 };
@@ -464,11 +464,11 @@ const process = Object.assign(new Process(), {
     const argv = cStrings(args), envp = cStrings(Object.entries(env).map(([ k, v ]) => `${k}=${v}`));
     let err = 0;
     Porffor.c`{
-  char *path = porf_node_bytes(file, NULL);
+  char *path = porf_node_bytes(${file}, NULL);
   fflush(stdout);
   fflush(stderr);
-  execve(path, (char**)(u64)porf_jv_val(argv), (char**)(u64)porf_jv_val(envp));
-  err = errno;
+  execve(path, (char**)(u64)porf_jv_val(${argv}), (char**)(u64)porf_jv_val(${envp}));
+  ${err} = errno;
   free(path);
 }`;
     throw errnoError(err, 'execve', file);

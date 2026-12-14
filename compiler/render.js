@@ -531,6 +531,8 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
       each(node[N_A], fn);
       each(node[N_B], fn);
       each(node[N_C], fn);
+      // inline c can also write through any of its references
+      if (node[N_KIND] === K.RawC) for (const ref of node[N_B]) if (ref[N_KIND] === K.Local) fn(ref[N_A], true);
     };
     each(body, name => refs.set(name, (refs.get(name) ?? 0) + 1));
 
@@ -1071,9 +1073,15 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
         emit(`${ind()}*(i32*)(MEM + ${rx(node[N_A], P_ADD)}) = ${rx(node[N_B], P_COMMA)};\n`);
         return;
 
-      case K.RawC:
-        emit(`${ind()}${node[N_A]}${node[N_B] ? ';' : ''}\n`);
+      case K.RawC: {
+        let code = node[N_A][0];
+        for (let i = 0; i < node[N_B].length; i++) {
+          const value = node[N_B][i];
+          code += (Array.isArray(value) ? lvalue(value) : value) + node[N_A][i + 1];
+        }
+        emit(`${ind()}${code}\n`);
         return;
+      }
 
       default: {
         if ((node[N_FX] & (FX.call | FX.writeMem | FX.writeLocal)) !== 0) {
@@ -1297,7 +1305,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     for (let i = 0; i < node.length; i++) collectCatchNames(node[i]);
   };
 
-  // locals live across some suspend, null = all (RawC)
+  // locals live across some suspend, null = all
   const coroLive = body => {
     const saved = new Set();
     let all = false;
@@ -1306,7 +1314,6 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
       if (isNode(node)) {
         const k = node[N_KIND];
         if (k === K.Local) { set.add(node[N_A]); return; }
-        if (k === K.RawC) all = true;
         reads(node[N_A], set); reads(node[N_B], set); reads(node[N_C], set);
         return;
       }

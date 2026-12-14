@@ -2593,6 +2593,6 @@ export const __Array_prototype_entries = function (this: any) {
 
 export const __Porffor_array_fastPush = (arr: any[], el: any): i32 => {
   let len: i32 = 0;
-  Porffor.c`len = (i32)porf_arr_push((u32)arr.val, el).val;`;
+  Porffor.c`${len} = (i32)porf_arr_push((u32)${arr}.val, ${el}).val;`;
   return len;
 };

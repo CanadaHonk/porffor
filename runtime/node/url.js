@@ -57,8 +57,8 @@ const adaParse = (input, base, hasBase) => {
   Porffor.c`{
   size_t il, bl;
   char *io, *bo;
-  const char *i = porf_ada_in(input, &il, &io), *b = porf_ada_in(base, &bl, &bo);
-  href = porf_ada_take(porf_jv_val(hasBase) ? ada_parse_with_base(i, il, b, bl) : ada_parse(i, il), out, input);
+  const char *i = porf_ada_in(${input}, &il, &io), *b = porf_ada_in(${base}, &bl, &bo);
+  ${href} = porf_ada_take(porf_jv_val(${hasBase}) ? ada_parse_with_base(i, il, b, bl) : ada_parse(i, il), ${out}, ${input});
   free(io);
   free(bo);
 }`;
@@ -70,8 +70,8 @@ const adaCanParse = (input, base, hasBase) => {
   Porffor.c`{
   size_t il, bl;
   char *io, *bo;
-  const char *i = porf_ada_in(input, &il, &io), *b = porf_ada_in(base, &bl, &bo);
-  ok = porf_jv_val(hasBase) ? ada_can_parse_with_base(i, il, b, bl) : ada_can_parse(i, il);
+  const char *i = porf_ada_in(${input}, &il, &io), *b = porf_ada_in(${base}, &bl, &bo);
+  ${ok} = porf_jv_val(${hasBase}) ? ada_can_parse_with_base(i, il, b, bl) : ada_can_parse(i, il);
   free(io);
   free(bo);
 }`;
@@ -85,10 +85,10 @@ const adaSet = (href, which, value) => {
   Porffor.c`{
   size_t hl, vl;
   char *ho, *vo;
-  const char *h = porf_ada_in(href, &hl, &ho), *v = porf_ada_in(value, &vl, &vo);
+  const char *h = porf_ada_in(${href}, &hl, &ho), *v = porf_ada_in(${value}, &vl, &vo);
   ada_url u = ada_parse(h, hl);
   int ok = 1;
-  switch ((int)porf_jv_val(which)) {
+  switch ((int)porf_jv_val(${which})) {
     case 0: ok = ada_set_href(u, v, vl); break;
     case 1: ada_set_protocol(u, v, vl); break;
     case 2: ada_set_username(u, v, vl); break;
@@ -100,7 +100,7 @@ const adaSet = (href, which, value) => {
     case 8: if (vl) ada_set_search(u, v, vl); else ada_clear_search(u); break;
     case 9: if (vl) ada_set_hash(u, v, vl); else ada_clear_hash(u); break;
   }
-  if (ok) out = porf_ada_take(u, c, value);
+  if (ok) ${out} = porf_ada_take(u, ${c}, ${value});
     else ada_free(u);
   free(ho);
   free(vo);
@@ -113,9 +113,9 @@ const adaIdna = (domain, which) => {
   Porffor.c`{
   size_t dl;
   char *dd;
-  const char *d = porf_ada_in(domain, &dl, &dd);
-  ada_owned_string s = porf_jv_val(which) ? ada_idna_to_unicode(d, dl) : ada_idna_to_ascii(d, dl);
-  out = porf_node_str(s.data, s.length);
+  const char *d = porf_ada_in(${domain}, &dl, &dd);
+  ada_owned_string s = porf_jv_val(${which}) ? ada_idna_to_unicode(d, dl) : ada_idna_to_ascii(d, dl);
+  ${out} = porf_node_str(s.data, s.length);
   ada_free_owned_string(s);
   free(dd);
 }`;
@@ -128,7 +128,7 @@ const parseParams = query => {
   Porffor.c`{
   size_t ql;
   char *qo;
-  const char *q = porf_ada_in(query, &ql, &qo);
+  const char *q = porf_ada_in(${query}, &ql, &qo);
   ada_url_search_params p = ada_parse_search_params(q, ql);
   ada_url_search_params_entries_iter it = ada_search_params_get_entries(p);
   const u32 a = porf_arr_new(0, 2 * (i32)ada_search_params_size(p));
@@ -140,7 +140,7 @@ const parseParams = query => {
   ada_free_search_params_entries_iter(it);
   ada_free_search_params(p);
   free(qo);
-  list = porf_box(a, PORF_NODE_ARRAY);
+  ${list} = porf_box(a, PORF_NODE_ARRAY);
 }`;
   return list;
 };
@@ -149,7 +149,7 @@ const serializeParams = list => {
   let out;
   Porffor.c`{
   ada_url_search_params p = ada_parse_search_params("", 0);
-  const u32 a = porf_jv_ptr(list), n = *(u32*)(MEM + a);
+  const u32 a = porf_jv_ptr(${list}), n = *(u32*)(MEM + a);
   for (u32 i = 0; i + 1 < n; i += 2) {
     size_t kl, vl;
     char *ko, *vo;
@@ -160,7 +160,7 @@ const serializeParams = list => {
     free(vo);
   }
   ada_owned_string s = ada_search_params_to_string(p);
-  out = porf_bstr_of(s.data, (u32)s.length);
+  ${out} = porf_bstr_of(s.data, (u32)s.length);
   ada_free_owned_string(s);
   ada_free_search_params(p);
 }`;

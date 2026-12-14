@@ -4876,7 +4876,7 @@ const printStaticStr = (scope, str) => {
   if (str.length === 0) return [];
   let literal = '';
   for (let i = 0; i < str.length; i++) literal += '\\' + str.charCodeAt(i).toString(8).padStart(3, '0');
-  return [ RawC(`printf("%.*s", ${str.length}, "${literal}")`) ];
+  return [ RawC`printf("%.*s", ${str.length}, "${literal}");` ];
 };
 
 const byteStringable = str => {
@@ -6033,18 +6033,26 @@ const generateTemplate = (scope, decl) => {
 
 const generateTaggedTemplate = (scope, decl) => {
   const isRawCDefinitionBlock = str => /^\s*(?:static\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\s+)+(?:\*\s*)?[A-Za-z_][A-Za-z0-9_]*\s*\([^;]*\)\s*\{/.test(str);
+  const { quasis, expressions } = decl.quasi;
+  if (decl.tag.name === '__Porffor_c') {
+    if (Prefs.safe) throw new Error('Porffor.c is not allowed in --safe');
+    const strings = quasis.map(x => x.value.raw);
+    if (!expressions.length && (scope.topLevel || isRawCDefinitionBlock(strings[0]))) {
+      rawHead.push(strings[0]);
+      return valUndefined();
+    }
+
+    const refs = expressions.map(expr => {
+      const [ binding, global ] = lookupName(scope, expr.name);
+      if (expr.type !== 'Identifier' || !binding) throw new Error('Porffor.c expects a local or global variable');
+      return global ? Global(expr.name, binding.type) : Local(expr.name, binding.type);
+    });
+    stmt(scope, RawC(strings, ...refs));
+    return valUndefined();
+  }
+
   const intrinsics = {
     __proto__: null,
-
-    __Porffor_c: str => {
-      if (Prefs.safe) throw new Error('Porffor.c is not allowed in --safe');
-      if (scope.topLevel || isRawCDefinitionBlock(str)) {
-        rawHead.push(str);
-        return valUndefined();
-      }
-      stmt(scope, RawC(str, false));
-      return valUndefined();
-    },
 
     // a native library the program must link
     __Porffor_link: str => {
@@ -6057,7 +6065,6 @@ const generateTaggedTemplate = (scope, decl) => {
     __Porffor_s: str => makeString(scope, str, false)
   };
 
-  const { quasis, expressions } = decl.quasi;
   if (decl.tag.name in intrinsics) {
     let str = quasis[0].value.raw;
 
@@ -6177,13 +6184,13 @@ const ffiWrapper = node => {
   if (codes.some(x => x === 9 || x === 10)) sig |= 1n << 40n;
 
   const params = args.map((_, i) => 'a' + i).join(', ');
-  const cArgs = Array.from({ length: 8 }, (_, i) => i < args.length ? 'a' + i : 'JV_UNDEFINED').join(', ');
+  const cArgs = Array.from({ length: 8 }, (_, i) => i < args.length ? '${a' + i + '}' : 'JV_UNDEFINED').join(', ');
   return parse(`(ptr, generic) => {
   let fn = ptr;
   return [ (${params}) => {
     const f = fn;
     let out, done = 0;
-    Porffor.c\`done = porf_ffi_direct((u64)f.val, 0x${sig.toString(16)}ull, ${cArgs}, &out);\`;
+    Porffor.c\`\${done} = porf_ffi_direct((u64)\${f}.val, 0x${sig.toString(16)}ull, ${cArgs}, &\${out});\`;
     return done ? out : generic(${params});
   }, () => { fn = 0; } ];
 }`).body[0].expression;

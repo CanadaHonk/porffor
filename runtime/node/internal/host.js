@@ -4,7 +4,7 @@ export const platform = (() => {
   let darwin = 0;
   Porffor.c`
 #ifdef __APPLE__
-  darwin = 1;
+  ${darwin} = 1;
 #endif
 `;
   return darwin ? 'darwin' : 'linux';
@@ -14,7 +14,7 @@ export const getcwd = () => {
   let out;
   Porffor.c`{
   char *dir = getcwd(NULL, 0);
-  out = porf_node_cstr(dir);
+  ${out} = porf_node_cstr(dir);
   free(dir);
 }`;
   return out;

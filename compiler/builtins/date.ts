@@ -186,14 +186,14 @@ export const __ecma262_msFromTime = (t: number): number => __ecma262_Modulo(t, 1
 export const __Porffor_date_tzString = (t: number): bytestring => {
   const tv: number = t;
   let out: bytestring = '';
-  Porffor.c`{ char buf[48]; out = porf_bstr_of(buf, (u32)porf_local_tz_string(tv, buf)); }`;
+  Porffor.c`{ char buf[48]; ${out} = porf_bstr_of(buf, (u32)porf_local_tz_string(${tv}, buf)); }`;
   return out;
 };
 
 // the local time zone's id, or '' when unknown
 export const __Porffor_date_zoneId = (): bytestring => {
   let out: bytestring = '';
-  Porffor.c`{ char buf[256]; out = porf_bstr_of(buf, (u32)porf_local_zone_id(buf, 256)); }`;
+  Porffor.c`{ char buf[256]; ${out} = porf_bstr_of(buf, (u32)porf_local_zone_id(buf, 256)); }`;
   return out;
 };
 
@@ -202,7 +202,7 @@ export const __Porffor_date_zoneId = (): bytestring => {
 // the local time zone's offset at utc t (see porf_local_offset)
 export const __ecma262_LocalTime = (t: number): number => {
   let out: number = t;
-  Porffor.c`out += porf_local_offset(out, 1);`;
+  Porffor.c`${out} += porf_local_offset(${out}, 1);`;
   return out;
 };
 
@@ -213,7 +213,7 @@ export const __ecma262_UTC = (t: number): number => {
   if (!Number.isFinite(t)) return NaN;
   // the offset at local time t (see porf_local_offset)
   let out: number = t;
-  Porffor.c`out -= porf_local_offset(out, 0);`;
+  Porffor.c`${out} -= porf_local_offset(${out}, 0);`;
   return out;
 };
 
