@@ -4371,7 +4371,7 @@ const generateForOf = (scope, decl) => {
 
   const taNext = t => () => {
     // length is rechecked each step as a resizable buffer can change it
-    emitIf(scope, Bin('>=', T.i32, counter, typedArrayLength(scope, root, '__Porffor_typedArray_validate')), () => stmt(scope, Break(L)));
+    emitIf(scope, Bin('>=', T.i32, counter, typedArrayLength(scope, root, '__Porffor_typedArray_validate', true)), () => stmt(scope, Break(L)));
     const v = reuse(scope, typedArrayLoad(scope, root, counter, t));
     assign(scope, counter, Bin('+', T.i32, counter, Const(T.i32, 1)));
     return v;
@@ -4433,7 +4433,7 @@ const generateForOf = (scope, decl) => {
 
       // unknown iterables share one typed array step
       ...(sharesTypedArrays(scope, rootKnown) ? [ [ TYPED_ARRAY_TYPES, () => {
-        emitIf(scope, Bin('>=', T.i32, counter, typedArrayLength(scope, root, '__Porffor_typedArray_validate')), () => stmt(scope, Break(L)));
+        emitIf(scope, Bin('>=', T.i32, counter, typedArrayLength(scope, root, '__Porffor_typedArray_validate', true)), () => stmt(scope, Break(L)));
         const v = reuse(scope, builtinCall(scope, '__Porffor_typedArray_getIndex', [ root, valNumber(counter) ]));
         assign(scope, counter, Bin('+', T.i32, counter, Const(T.i32, 1)));
         return v;
@@ -5015,9 +5015,32 @@ const toPropertyKey = (scope, key, computed = false) =>
 const sharesTypedArrays = (scope, known) => known == null && !(globalThis.precompile && /^__(TypedArray_prototype|Porffor_typedArray)_/.test(scope.name));
 
 // views on resizable buffers have length -1 and compute it from their buffer
-const typedArrayLength = (scope, obj, slow = '__Porffor_typedArray_length') => {
+// taKnown: the receiver is statically known to be a typed array, so the buffer
+// word load is safe; otherwise the receiver may be any length-flagged value
+// (eg a string through the generic .length read) and the load is gated on the type
+const typedArrayLength = (scope, obj, slow = '__Porffor_typedArray_length', taKnown = false) => {
   const len = reuse(scope, LenGet(JvPtr(obj)));
-  return Select(Bin('==', T.i32, len, Const(T.i32, -1)), builtinCall(scope, slow, [ obj ], T.i32), len);
+  // a fixed-length view keeps its header length after detach, so it cannot defer
+  // to the slow path on its own: check the buffer word too (detach marks it -1),
+  // mirroring __Porffor_typedArray_lengthOrOOB
+  const bufferLen = Load('i32', Bin('-', T.u32,
+    Bin('-', T.u32, Load('u32', JvPtr(obj), 4), Load('u32', JvPtr(obj), 8)),
+    Const(T.u32, 4)), 0);
+  const detached = taKnown ? Bin('<', T.i32, bufferLen, Const(T.i32, 0))
+    : (() => {
+      const rawType = reuse(scope, JvType(obj));
+      const type = Bin('&', T.i32, rawType, Const(T.i32, 0x7f));
+      return Select(
+        Bin('&&', T.i32,
+          Bin('>=', T.i32, type, Const(T.i32, TYPES.uint8clampedarray)),
+          Bin('<=', T.i32, type, Const(T.i32, TYPES.float64array))),
+        Bin('<', T.i32, bufferLen, Const(T.i32, 0)), Const(T.i32, 0));
+    })();
+  return Select(
+    Bin('||', T.i32,
+      Bin('==', T.i32, len, Const(T.i32, -1)),
+      detached),
+    builtinCall(scope, slow, [ obj ], T.i32), len);
 };
 
 const typedArrayElements = {
@@ -5049,7 +5072,7 @@ const typedArrayIndex = (scope, obj, prop, write = false) => {
     idx,
     valid: Bin('&&', T.i32,
       Bin('==', T.i32, num, Convert(T.f64, idx, 0)),
-      Bin('<', T.u32, idx, Convert(T.u32, typedArrayLength(scope, obj, write ? '__Porffor_typedArray_writeLength' : '__Porffor_typedArray_length'))))
+      Bin('<', T.u32, idx, Convert(T.u32, typedArrayLength(scope, obj, write ? '__Porffor_typedArray_writeLength' : '__Porffor_typedArray_length', true))))
   };
 };
 
@@ -5504,7 +5527,8 @@ const generateMember = (scope, decl, objValue = null) => {
     } ]);
 
   const lengthMemberGet = () => {
-    const lengthVal = () => Box(Convert(T.f64, known != null && !TYPED_ARRAY_TYPES.includes(known) ? LenGet(JvPtr(obj)) : typedArrayLength(scope, obj)), Const(T.i32, TYPES.number));
+    const knownTA = known != null && TYPED_ARRAY_TYPES.includes(known);
+    const lengthVal = () => Box(Convert(T.f64, known != null && !knownTA ? LenGet(JvPtr(obj)) : typedArrayLength(scope, obj, '__Porffor_typedArray_length', knownTA)), Const(T.i32, TYPES.number));
     const arrayLengthVal = () => Box(Convert(T.f64, Load('u32', JvPtr(obj), 0)), Const(T.i32, TYPES.number));
     if (known === TYPES.array) return arrayLengthVal();
     if (Prefs.fastLength || (known != null && (known & TYPE_FLAGS.length) !== 0)) return lengthVal();
