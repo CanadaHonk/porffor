@@ -5408,7 +5408,7 @@ const resolveMemberDemands = scope => {
   }
 };
 
-let icSites;
+let icSites, templateSites;
 
 // the literal x.k reads when x is a const object literal never written or escaping
 const constMember = decl => {
@@ -6088,21 +6088,22 @@ const generateTaggedTemplate = (scope, decl) => {
     return valUndefined();
   }
 
-  const strings = reuseNamed(scope, generate(scope, {
-    type: 'ArrayExpression',
-    elements: quasis.map(x => ({ type: 'Literal', value: x.value.cooked }))
-  }));
-
-  const tmpIdent = { type: 'Identifier', name: strings[N_A], _type: TYPES.array };
-  exprStmt(scope, generate(scope, setObjProp(tmpIdent, 'raw', {
-    type: 'ArrayExpression',
-    elements: quasis.map(x => ({ type: 'Literal', value: x.value.raw }))
-  })));
+  // one frozen strings array per site
+  const unit = unitOf(scope);
+  const name = decl.quasi._site ??= allocVar(scope, `#template_${unit}_${templateSites[unit] = (templateSites[unit] ?? 0) + 1}`, true);
+  const site = Global(name, T.jsval);
+  emitIf(scope, Bin('==', T.i32, JvType(site), Const(T.i32, TYPES.undefined)), () => {
+    const array = values => reuse(scope, generate(scope, { type: 'ArrayExpression', elements: values.map(x => x == null ? DEFAULT_VALUE : { type: 'Literal', value: x }) }));
+    const strings = array(quasis.map(x => x.value.cooked)), raw = array(quasis.map(x => x.value.raw));
+    exprStmt(scope, builtinCall(scope, '__Object_freeze', [ raw ]));
+    exprStmt(scope, builtinCall(scope, '__Porffor_object_define', [ strings, makeString(scope, 'raw'), raw, Const(T.i32, 0) ]));
+    assign(scope, site, builtinCall(scope, '__Object_freeze', [ strings ]));
+  });
 
   return generate(scope, {
     type: 'CallExpression',
     callee: decl.tag,
-    arguments: [ tmpIdent, ...expressions ]
+    arguments: [ { type: 'Identifier', name, _type: TYPES.array }, ...expressions ]
   });
 };
 
@@ -7094,6 +7095,7 @@ export default (program, opts = {}) => {
   onFinalize(() => resolveMemberDemands(topLevelFunc));
   currentFuncIndex = 0;
   icSites = Object.create(null);
+  templateSites = Object.create(null);
   sharedFuncs = new Map();
   usedTypes = new Set([ TYPES.undefined, TYPES.number, TYPES.boolean, TYPES.function ]);
   globalInfer = Object.create(null);
@@ -7353,7 +7355,7 @@ export default (program, opts = {}) => {
   globals = funcs = funcsByIndex = userFuncByName = internalFuncByName = funcIndex = funcNameCollisions = depth = null;
   data = dataUnits = dataKeys = dataCache = null;
   rawHead = linkLibs = builtinGlobalInits = includedBuiltinGlobalInits = usedTypes = globalInfer = topLevelFunc = null;
-  sharedFuncs = suspendAt = memberDemands = globalDemands = iteratorDemands = icSites = scriptVariables = null;
+  sharedFuncs = suspendAt = memberDemands = globalDemands = iteratorDemands = icSites = templateSites = scriptVariables = null;
   irFinalizers = irLateFinalizers = null;
   objectHackAssigned = objectHackShadowed = definedKeys = preludeGlobals = moduleVars = null;
   pendingLabels.length = 0;
