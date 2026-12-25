@@ -355,9 +355,18 @@ export const __Object_assign = (target: any, ...sources: any[]): any => {
 };
 
 export const __Object_prototype_propertyIsEnumerable = function (this: any, prop: any) {
-  if (this == null) throw new TypeError('Argument is nullish, expected object');
-
   const p: any = ecma262.ToPropertyKey(prop);
+  if (this == null) throw new TypeError('Argument is nullish, expected object');
+  if (Porffor.comptime.flag`hasFunc.Proxy`) {
+    if (Porffor.type(this) == Porffor.TYPES.proxy) {
+      const desc: any = __Porffor_proxy_getOwnPropertyDescriptor(this, p);
+      return desc !== undefined && desc.enumerable;
+    }
+  }
+  if (Porffor.fastAnd(Porffor.type(this) >= Porffor.TYPES.uint8clampedarray, Porffor.type(this) <= Porffor.TYPES.float64array)) {
+    const n: any = __Porffor_typedArray_numericKey(p);
+    if (Porffor.type(n) == Porffor.TYPES.number) return __Porffor_typedArray_validIndex(this, n);
+  }
 
   if (Porffor.comptime.flag`hasFunc.Proxy`) {
     if (Porffor.type(this) == Porffor.TYPES.proxy) {
