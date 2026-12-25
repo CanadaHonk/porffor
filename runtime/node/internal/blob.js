@@ -1,5 +1,6 @@
 import { encodeUtf8, decodeUtf8, concatBytes } from './bytes.js';
 import { errInvalidArgType } from './errors.js';
+import { ReadableStream } from './webstreams/readablestream.js';
 
 const kBytes = Symbol('kBytes');
 const kType = Symbol('kType');
