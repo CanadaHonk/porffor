@@ -1,7 +1,7 @@
 import process from './process.js';
 import assert from './assert.js';
 import { inspect } from './util.js';
-import { setTimeout, clearTimeout } from './timers.js';
+import { setTimeout, clearTimeout, setImmediate } from './timers.js';
 import { AbortController } from './internal/event_target.js';
 
 const counts = { tests: 0, suites: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
@@ -223,10 +223,13 @@ class Test {
     this.todo = !!options.todo;
     this.message = typeof options.todo === 'string' ? options.todo : typeof options.skip === 'string' ? options.skip : undefined;
     this.error = null;
+    this.started = 0;
+    this.finished = false;
     this.duration = 0;
     this.plan = options.plan ?? null;
     this.assertions = 0;
     this.controller = null;
+    this.reject = null;
     this.completion = new Promise(resolve => {
       this.complete = resolve;
     });
@@ -265,21 +268,23 @@ class Test {
       const chain = [];
       for (let t = this; t; t = t.parent) chain.unshift(t);
       if (kind === 'afterEach') chain.reverse();
-      for (const t of chain) for (const hook of t.hooks[kind]) await hook.call(context, context);
-    } else for (const hook of this.hooks[kind]) await hook.call(context, context);
+      for (const t of chain) for (const hook of t.hooks[kind]) await test.settle(hook.call(context, context));
+    } else for (const hook of this.hooks[kind]) await this.settle(hook.call(context, context));
   }
 
   async run() {
-    const started = performance.now();
+    this.started = performance.now();
     const skip = this.options.skip || (onlyMode && !this.options.only && !this.hasOnly());
-    if (skip) this.result = 'skip';
-    else {
+    if (skip) {
+      this.result = 'skip';
+      this.pending.length = 0;
+    } else if (this.result !== 'cancelled') {
       try {
         if (this.suite) {
-          if (this.collecting) await this.collecting;
+          if (this.collecting) await this.settle(this.collecting);
           if (this.error) throw this.error;
           await this.runHooks('before');
-          for (const test of this.pending) await test.run();
+          while (this.pending.length > 0) await this.pending.shift().run();
           await this.runHooks('after');
         } else {
           await this.parent.runHooks('beforeEach', this);
@@ -296,18 +301,25 @@ class Test {
           const planned = this.children.length + this.assertions;
           if (this.plan !== null && this.plan !== planned) throw `plan expected ${this.plan} assertions but received ${planned}`;
         }
-        const failed = this.children.filter(x => x.result === 'fail' && !x.todo).length;
+        const failed = this.children.filter(x => (x.result === 'fail' || x.result === 'cancelled') && !x.todo).length;
         if (this.result === null) this.result = failed > 0 ? 'fail' : 'pass';
-        if (failed > 0) {
+        if (this.result === 'fail') {
           this.subtestsFailed = true;
           this.error = new Error(`${failed} subtest${failed === 1 ? '' : 's'} failed`);
         }
       } catch (err) {
-        if (this.result !== 'cancelled') this.result = 'fail';
-        this.error = err;
+        if (this.result !== 'cancelled') {
+          this.result = 'fail';
+          this.error = err;
+        }
+        this.cancelChildren();
+        await Promise.all(this.children.filter(child => child.started).map(child => child.completion));
       }
     }
-    this.duration = Math.round((performance.now() - started) * 1000) / 1000;
+    // cancelled before their turn
+    while (this.pending.length > 0) await this.pending.shift().run();
+    this.finished = true;
+    this.duration = Math.round((performance.now() - this.started) * 1000) / 1000;
     report(this);
     this.complete();
   }
@@ -331,17 +343,41 @@ class Test {
 
   withTimeout(result) {
     const timeout = this.options.timeout;
-    if (!(timeout > 0 && timeout !== Infinity) || !result || typeof result.then !== 'function') return result;
-    let timer;
+    if (!(timeout > 0 && timeout !== Infinity) || typeof result?.then !== 'function') return this.settle(result);
+    const timer = setTimeout(() => this.cancel(`test timed out after ${timeout}ms`), timeout);
+    return this.settle(result).finally(() => clearTimeout(timer));
+  }
+
+  // waits for a result unless cancelled first
+  settle(result) {
+    if (typeof result?.then !== 'function') return result;
     return Promise.race([
       result,
       new Promise((resolve, reject) => {
-        timer = setTimeout(() => {
-          this.result = 'cancelled';
-          reject(`test timed out after ${timeout}ms`);
-        }, timeout);
+        this.reject = reject;
       })
-    ]).finally(() => clearTimeout(timer));
+    ]);
+  }
+
+  cancel(reason) {
+    if (this.finished) return;
+    if (this.result !== 'cancelled') {
+      this.result = 'cancelled';
+      this.error = reason;
+    }
+    this.cancelChildren();
+    this.reject?.(reason);
+  }
+
+  cancelChildren() {
+    for (const child of this.children) child.cancel('test did not finish before its parent and was cancelled');
+  }
+
+  // what the others wait for
+  cancelStuck() {
+    const running = this.children.filter(x => x.started && !x.finished);
+    if (running.length === 0) this.cancel('Promise resolution is still pending but the event loop has already resolved');
+    for (const child of running) child.cancelStuck();
   }
 
   hasOnly() {
@@ -418,7 +454,12 @@ const summary = () => {
   }
 };
 
-process.on('beforeExit', summary);
+process.on('beforeExit', () => {
+  if (!rootRunning) return summary();
+  root.cancelStuck();
+  // back here once the remaining tests ran
+  setImmediate(() => {});
+});
 
 const define = suite => {
   const fn = (name, options, body) => current.subtest(name, options, body, suite);
