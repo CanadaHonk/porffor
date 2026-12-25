@@ -1,6 +1,7 @@
 import { nextTick } from './internal/loop.js';
 import { eventTargetListeners } from './internal/event_target.js';
 import { errInvalidArgType, errOutOfRange, errUnhandledError, abortError, inspect } from './internal/errors.js';
+import { validateInteger } from './internal/validators.js';
 
 const kCapture = Symbol('kCapture');
 // _events given by a subclass before init keeps its keys (streams declare theirs up front)
@@ -324,8 +325,14 @@ export const on = (emitter, event, options = {}) => {
   const signal = options?.signal;
   if (signal?.aborted) throw abortError(signal.reason);
   const closeEvents = options?.close ?? [];
+  const highWaterMark = options?.highWaterMark ?? options?.highWatermark ?? Number.MAX_SAFE_INTEGER;
+  const lowWaterMark = options?.lowWaterMark ?? options?.lowWatermark ?? 1;
+  validateInteger(highWaterMark, 'options.highWaterMark', 1);
+  validateInteger(lowWaterMark, 'options.lowWaterMark', 1);
 
-  const unconsumed = [], waiting = [];
+  const waiting = [];
+  // new events collect in incoming until the batch is read
+  let batch = [], position = 0, incoming = [], size = 0, paused = false;
   let error = null, finished = false;
 
   const listeners = [];
@@ -340,6 +347,7 @@ export const on = (emitter, event, options = {}) => {
   const closeHandler = () => {
     cleanup();
     finished = true;
+    paused = false;
     while (waiting.length > 0) waiting.shift().resolve({ value: undefined, done: true });
   };
   const errorHandler = err => {
@@ -350,8 +358,12 @@ export const on = (emitter, event, options = {}) => {
   const onAbort = () => errorHandler(abortError(signal.reason));
 
   add(event, (...args) => {
-    if (waiting.length > 0) waiting.shift().resolve({ value: args, done: false });
-      else unconsumed.push(args);
+    if (waiting.length > 0) return waiting.shift().resolve({ value: args, done: false });
+    incoming.push(args);
+    if (++size > highWaterMark && !paused) {
+      paused = true;
+      emitter.pause();
+    }
   });
   if (event !== 'error' && typeof emitter.on === 'function') add('error', errorHandler);
   for (const name of closeEvents) add(name, closeHandler);
@@ -359,7 +371,20 @@ export const on = (emitter, event, options = {}) => {
 
   return {
     next() {
-      if (unconsumed.length > 0) return Promise.resolve({ value: unconsumed.shift(), done: false });
+      if (size > 0) {
+        if (position === batch.length) {
+          batch = incoming;
+          incoming = [];
+          position = 0;
+        }
+        const value = batch[position];
+        batch[position++] = undefined;
+        if (--size < lowWaterMark && paused) {
+          paused = false;
+          emitter.resume();
+        }
+        return Promise.resolve({ value, done: false });
+      }
       if (error) {
         const err = error;
         error = null;
