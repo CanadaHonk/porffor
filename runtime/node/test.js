@@ -125,7 +125,7 @@ class SuiteContext {
   }
 
   get signal() {
-    return (this._test.controller ??= new AbortController()).signal;
+    return this._test.controller.signal;
   }
 }
 
@@ -229,7 +229,7 @@ class Test {
     this.duration = 0;
     this.plan = options.plan ?? null;
     this.assertions = 0;
-    this.controller = null;
+    this.controller = new AbortController();
     this.reject = null;
     this.completion = new Promise(resolve => {
       this.complete = resolve;
@@ -325,6 +325,7 @@ class Test {
     // cancelled before their turn
     while (this.pending.length > 0) await this.pending.shift().run();
     this.finished = true;
+    this.controller.abort();
     this.duration = Math.round((performance.now() - this.started) * 1000) / 1000;
     report(this);
     this.complete();
@@ -372,6 +373,7 @@ class Test {
       this.error = reason;
     }
     this.cancelChildren();
+    this.controller.abort();
     this.reject?.(reason);
   }
 
