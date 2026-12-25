@@ -776,6 +776,7 @@ export const __Porffor_array_dense = (arr: any[], start: i32, end: i32): boolean
 };
 
 export const __Porffor_array_fastMove = (arr: any[], start: i32, end: i32): boolean => {
+  if (end > Porffor.IR.loadI32(arr, 8)) return false; // length past capacity
   if (__Porffor_array_holeEmpty(arr)) return true;
   return Porffor.fastAnd(__Porffor_array_fastMutable(arr), __Porffor_array_dense(arr, start, end));
 };
