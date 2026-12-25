@@ -225,6 +225,8 @@ const serializeFormData = form => {
   return [ concatBytes(parts), `multipart/form-data; boundary=${boundary}` ];
 };
 
+const decodeFormName = s => decodeUtf8(encodeLatin1(s), 0, s.length).replace(/%0A/gi, '\n').replace(/%0D/gi, '\r').replace(/%22/g, '"');
+
 const parseMultipart = (bytes, boundary) => {
   const form = new FormData();
   const text = decodeLatin1(bytes, 0, bytes.length);
@@ -234,10 +236,10 @@ const parseMultipart = (bytes, boundary) => {
     if (headerEnd === -1) continue;
     const head = part.slice(2, headerEnd);
     const content = encodeLatin1(part.slice(headerEnd + 4, part.endsWith('\r\n') ? -2 : undefined));
-    const name = /name="([^"]*)"/.exec(head)?.[1] ?? '';
+    const name = decodeFormName(/[;\s]name="([^"]*)"/.exec(head)?.[1] ?? '');
     const filename = /filename="([^"]*)"/.exec(head)?.[1];
     if (filename === undefined) form.append(name, decodeUtf8(content, 0, content.length));
-      else form.append(name, new File([ content ], decodeUtf8(encodeLatin1(filename), 0, filename.length), { type: /content-type:\s*([^\r\n]*)/i.exec(head)?.[1] ?? '' }));
+      else form.append(name, new File([ content ], decodeFormName(filename), { type: /content-type:\s*([^\r\n]*)/i.exec(head)?.[1] ?? '' }));
   }
   return form;
 };
