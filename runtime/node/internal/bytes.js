@@ -28,6 +28,13 @@ export const encodeUtf8 = s => {
   return out;
 };
 
+// whole characters that fit, returns the bytes written
+export const writeUtf8 = (view, s, at, length) => {
+  let n = 0;
+  Porffor.c`${n} = porf_node_utf8_into(${s}, (u8*)porf_node_u8(${view}) + (size_t)porf_jv_val(${at}), (size_t)porf_jv_val(${length}), NULL);`;
+  return n;
+};
+
 export const concatBytes = chunks => {
   let length = 0;
   for (const chunk of chunks) length += chunk.byteLength;

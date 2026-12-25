@@ -1,5 +1,5 @@
-import { base64ByteLength, decodeBase64, encodeUtf8, encodeLatin1, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes, compareAt, readIntAt, writeIntAt, readFloatAt, writeFloatAt } from './internal/bytes.js';
-import { errBufferOutOfBounds, errInvalidArgType, errInvalidBufferSize, errInvalidArgValue, errOutOfRange, errStringTooLong, errUnknownEncoding } from './internal/errors.js';
+import { base64ByteLength, decodeBase64, encodeUtf8, writeUtf8, encodeLatin1, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes, compareAt, readIntAt, writeIntAt, readFloatAt, writeFloatAt } from './internal/bytes.js';
+import { codedError, errBufferOutOfBounds, errInvalidArgType, errInvalidBufferSize, errInvalidArgValue, errOutOfRange, errStringTooLong, errUnknownEncoding } from './internal/errors.js';
 import { validateInteger, validateNumber, validateString } from './internal/validators.js';
 import { Blob, File } from './internal/blob.js';
 import { DOMException } from './internal/domexception.js';
@@ -79,13 +79,15 @@ const slice = (buf, encoding, start, end) => {
 
 // writes whole characters only, returning the bytes written
 const writeString = (buf, string, offset, length, ops) => {
+  if (typeof string !== 'string') throw codedError(TypeError, 'ERR_INVALID_ARG_TYPE', 'argument must be a string');
   if (offset < 0 || offset > buf.byteLength) throw errBufferOutOfBounds('offset');
   if (length < 0 || length > buf.byteLength - offset) throw errBufferOutOfBounds('length');
+
+  if (ops.encoding === 'utf8') return writeUtf8(buf, string, offset, length);
 
   const bytes = ops.encode(string);
   let n = Math.min(bytes.length, length);
   if (ops.unit === 2) n -= n % 2;
-    else if (ops.encoding === 'utf8' && n < bytes.length) while (n > 0 && (bytes[n] & 0xc0) === 0x80) n--;
   buf.set(bytes.subarray(0, n), offset);
   return n;
 };
