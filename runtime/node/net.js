@@ -369,17 +369,18 @@ S._destroy = function (err, callback) {
   for (const pending of this._writeCallbacks) pending(err ?? errSocketClosed());
   this._writeCallbacks = [];
 
-  const closed = () => this.emit('close', !!err);
-  if (this._handle) {
+  const closed = () => this.emit('close', !!err), handle = this._handle;
+  if (handle) {
     if (this._reading) uv.readStop(this._handle);
     this._reading = false;
     this._closeCallback = closed;
-    this._closingHandle = this._handle;
-    uv.close(this._handle);
+    this._closingHandle = handle;
+    uv.close(handle);
     this._handle = null;
     this._sockname = null;
-  } else nextTick(closed);
+  }
   callback(err);
+  if (!handle) nextTick(closed);
 
   const server = this._server;
   if (server) {
