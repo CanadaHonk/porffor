@@ -229,6 +229,15 @@ ${invalid} = UV_EINVAL;`;
   return [ timedOut, inUse, badFd, invalid ];
 })();
 
+// getaddrinfo's hint flags
+export const [ AI_ADDRCONFIG, AI_ALL, AI_V4MAPPED ] = (() => {
+  let addrconfig = 0, all = 0, v4mapped = 0;
+  Porffor.c`${addrconfig} = AI_ADDRCONFIG;
+${all} = AI_ALL;
+${v4mapped} = AI_V4MAPPED;`;
+  return [ addrconfig, all, v4mapped ];
+})();
+
 // event targets by id: a handle's or request's callback(kind, status, data, extra) and its async context
 const callbacks = [], contexts = [], freeIds = [];
 
@@ -616,7 +625,7 @@ export const address = (handle, peer) => {
   return { address: ip, family: family === 4 ? 'IPv4' : 'IPv6', port };
 };
 
-// flags: node's ADDRCONFIG bit
+// flags: AI_* bits
 export const getaddrinfo = (id, host, family, flags) => {
   let err = 0;
   Porffor.c`{
@@ -625,7 +634,7 @@ export const getaddrinfo = (id, host, family, flags) => {
   struct addrinfo hints = { 0 };
   hints.ai_family = porf_jv_val(${family}) == 4 ? AF_INET : porf_jv_val(${family}) == 6 ? AF_INET6 : AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
-  hints.ai_flags = porf_jv_val(${flags}) == 1024 ? AI_ADDRCONFIG : 0;
+  hints.ai_flags = (i32)porf_jv_val(${flags});
   char *s = porf_node_bytes(${host}, NULL);
   ${err} = uv_getaddrinfo(porf_uv_loop, &d->req, porf_uv_dns_cb, s, NULL, &hints);
   free(s);

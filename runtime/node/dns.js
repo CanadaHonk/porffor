@@ -2,9 +2,9 @@ import * as uv from './internal/uv.js';
 import { nextTick } from './internal/loop.js';
 import { isIP } from './internal/ip.js';
 import { errInvalidArgValue } from './internal/errors.js';
-import { validateString, validateFunction } from './internal/validators.js';
+import { validateString, validateFunction, validateNumber, validateBoolean, validateOneOf } from './internal/validators.js';
 
-export const ADDRCONFIG = 1024;
+export const ADDRCONFIG = uv.AI_ADDRCONFIG, ALL = uv.AI_ALL, V4MAPPED = uv.AI_V4MAPPED;
 export const NODATA = 'ENODATA', NOTFOUND = 'ENOTFOUND', NOTIMP = 'ENOTIMP', SERVFAIL = 'ESERVFAIL', CONNREFUSED = 'ECONNREFUSED', REFUSED = 'EREFUSED', TIMEOUT = 'ETIMEOUT';
 
 const dnsException = (err, syscall, hostname) => {
@@ -33,6 +33,20 @@ const getaddrinfo = (hostname, family, hints, syscall, callback) => {
   }
 };
 
+const orders = [ 'verbatim', 'ipv4first', 'ipv6first' ];
+let defaultOrder = 'verbatim';
+export const getDefaultResultOrder = () => defaultOrder;
+export const setDefaultResultOrder = order => {
+  validateOneOf(order, 'dnsOrder', orders);
+  defaultOrder = order;
+};
+
+const sortAddresses = (addresses, order) => {
+  if (order === 'verbatim') return addresses;
+  const first = order === 'ipv4first' ? 4 : 6;
+  return [ ...addresses.filter(x => x.family === first), ...addresses.filter(x => x.family !== first) ];
+};
+
 export const lookup = (hostname, options, callback) => {
   if (typeof options === 'function') {
     callback = options;
@@ -43,6 +57,20 @@ export const lookup = (hostname, options, callback) => {
   validateString(hostname, 'hostname');
   const family = options?.family === 'IPv4' ? 4 : options?.family === 'IPv6' ? 6 : options?.family ?? 0;
   const all = !!options?.all;
+  let hints = 0, order = defaultOrder;
+  if (options?.hints != null) {
+    validateNumber(options.hints, 'options.hints');
+    hints = options.hints >>> 0;
+    if (hints & ~(ADDRCONFIG | ALL | V4MAPPED)) throw errInvalidArgValue('hints', hints);
+  }
+  if (options?.verbatim != null) {
+    validateBoolean(options.verbatim, 'options.verbatim');
+    order = options.verbatim ? 'verbatim' : 'ipv4first';
+  }
+  if (options?.order != null) {
+    validateOneOf(options.order, 'options.order', orders);
+    order = options.order;
+  }
 
   const literal = isIP(hostname);
   if (literal) {
@@ -50,9 +78,10 @@ export const lookup = (hostname, options, callback) => {
       else nextTick(callback, null, hostname, literal);
     return {};
   }
-  getaddrinfo(hostname, family, options?.hints ?? 0, 'getaddrinfo', (err, addresses) => {
-    if (err) callback(err);
-      else if (all) callback(null, addresses);
+  getaddrinfo(hostname, family, hints, 'getaddrinfo', (err, addresses) => {
+    if (err) return callback(err);
+    addresses = sortAddresses(addresses, order);
+    if (all) callback(null, addresses);
       else callback(null, addresses[0].address, addresses[0].family);
   });
   return {};
@@ -70,14 +99,13 @@ export class Resolver {}
 Resolver.prototype.resolve4 = resolve(4, 'queryA');
 Resolver.prototype.resolve6 = resolve(6, 'queryAaaa');
 
-export const getDefaultResultOrder = () => 'verbatim';
-
 export const promises = {
   lookup: (hostname, options) => new Promise((resolve, reject) => lookup(hostname, options, (err, address, family) => {
     if (err) reject(err);
       else resolve(options?.all ? address : { address, family });
   })),
-  getDefaultResultOrder
+  getDefaultResultOrder,
+  setDefaultResultOrder
 };
 
-export default { ADDRCONFIG, NODATA, NOTFOUND, NOTIMP, SERVFAIL, CONNREFUSED, REFUSED, TIMEOUT, Resolver, lookup, getDefaultResultOrder, promises };
+export default { ADDRCONFIG, ALL, V4MAPPED, NODATA, NOTFOUND, NOTIMP, SERVFAIL, CONNREFUSED, REFUSED, TIMEOUT, Resolver, lookup, getDefaultResultOrder, setDefaultResultOrder, promises };
