@@ -1,0 +1,56 @@
+diff --git a/uSockets/src/bsd.c b/uSockets/src/bsd.c
+index d35eae9..2917d8e 100644
+--- a/uSockets/src/bsd.c
++++ b/uSockets/src/bsd.c
+@@ -463,9 +463,19 @@ int bsd_would_block() {
+ #endif
+ }
+ 
++/* How listen sockets are made, set before listening */
++int us_listen_backlog = 512;
++int us_listen_ipv6_only = 0;
++/* An already bound socket to take instead */
++int us_listen_fd = -1;
++
+ // return LIBUS_SOCKET_ERROR or the fd that represents listen socket
+ // listen both on ipv6 and ipv4
+ LIBUS_SOCKET_DESCRIPTOR bsd_create_listen_socket(const char *host, int port, int options) {
++    if (us_listen_fd != -1) {
++        return listen(us_listen_fd, us_listen_backlog) ? LIBUS_SOCKET_ERROR : bsd_set_nonblocking(apple_no_sigpipe(us_listen_fd));
++    }
++
+     struct addrinfo hints, *result;
+     memset(&hints, 0, sizeof(struct addrinfo));
+ 
+@@ -501,7 +511,7 @@ LIBUS_SOCKET_DESCRIPTOR bsd_create_listen_socket(const char *host, int port, int
+         return LIBUS_SOCKET_ERROR;
+     }
+ 
+-    if (port != 0) {
++    if (port != 0 || !(options & LIBUS_LISTEN_EXCLUSIVE_PORT)) {
+         /* Otherwise, always enable SO_REUSEPORT and SO_REUSEADDR _unless_ options specify otherwise */
+ #ifdef _WIN32
+         if (options & LIBUS_LISTEN_EXCLUSIVE_PORT) {
+@@ -525,11 +535,10 @@ LIBUS_SOCKET_DESCRIPTOR bsd_create_listen_socket(const char *host, int port, int
+     }
+     
+ #ifdef IPV6_V6ONLY
+-    int disabled = 0;
+-    setsockopt(listenFd, IPPROTO_IPV6, IPV6_V6ONLY, (void *) &disabled, sizeof(disabled));
++    setsockopt(listenFd, IPPROTO_IPV6, IPV6_V6ONLY, (void *) &us_listen_ipv6_only, sizeof(us_listen_ipv6_only));
+ #endif
+ 
+-    if (bind(listenFd, listenAddr->ai_addr, (socklen_t) listenAddr->ai_addrlen) || listen(listenFd, 512)) {
++    if (bind(listenFd, listenAddr->ai_addr, (socklen_t) listenAddr->ai_addrlen) || listen(listenFd, us_listen_backlog)) {
+         bsd_close_socket(listenFd);
+         freeaddrinfo(result);
+         return LIBUS_SOCKET_ERROR;
+@@ -575,7 +584,7 @@ LIBUS_SOCKET_DESCRIPTOR bsd_create_listen_socket_unix(const char *path, int opti
+     unlink(path);
+ #endif
+ 
+-    if (bind(listenFd, (struct sockaddr *)&server_address, size) || listen(listenFd, 512)) {
++    if (bind(listenFd, (struct sockaddr *)&server_address, size) || listen(listenFd, us_listen_backlog)) {
+         bsd_close_socket(listenFd);
+         return LIBUS_SOCKET_ERROR;
+     }

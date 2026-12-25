@@ -1,4 +1,4 @@
-import { EventEmitter } from './events.js';
+import { EventEmitter, addAbortListener } from './events.js';
 import { Buffer } from './buffer.js';
 import { Stream, Readable, finished } from './stream.js';
 import * as net from './net.js';
@@ -7,7 +7,6 @@ import { STATUS_CODES } from './internal/status.js';
 import { nextTick } from './internal/loop.js';
 import { setTimeout, clearTimeout, setInterval, clearInterval } from './timers.js';
 import { HTTPParser, SKIP_BODY, STOP, METHODS, isToken, isFieldValue } from './internal/http-parser.js';
-import { isIP } from './internal/ip.js';
 import { uvException, uvExceptionWithHostPort } from './internal/uv.js';
 import * as uws from './internal/uws.js';
 import {
@@ -15,7 +14,7 @@ import {
   errStreamDestroyed, errStreamNullValues, errStreamAlreadyFinished, errInvalidArgType, errUnescapedCharacters, errHttpRequestTimeout, errOutOfRange,
   errMethodNotImplemented, abortError, errServerNotRunning, errServerAlreadyListen, validatePort
 } from './internal/errors.js';
-import { validateInteger, validateNumber } from './internal/validators.js';
+import { validateInteger, validateNumber, validateAbortSignal } from './internal/validators.js';
 
 export { METHODS, STATUS_CODES };
 
@@ -645,20 +644,27 @@ S.listen = function (...args) {
   const [ options, callback ] = net._normalizeArgs(args);
   if (this._listen) throw errServerAlreadyListen();
   if (callback !== null) this.once('listening', callback);
-  const path = options.port === undefined ? options.path : undefined;
+  if (options.signal !== undefined) {
+    validateAbortSignal(options.signal, 'options.signal');
+    this.once('close', addAbortListener(options.signal, () => this.close())[Symbol.dispose]);
+  }
+  const fd = typeof options.fd === 'number' && options.fd >= 0 ? options.fd : -1;
+  const path = options.port === undefined && fd === -1 ? options.path : undefined;
   const host = options.host ?? '';
+  const backlog = options.backlog || (typeof args[1] === 'number' ? args[1] : typeof args[2] === 'number' ? args[2] : 511);
+  const flags = (options.ipv6Only === true ? 1 : 0) | (options.reusePort === true ? 2 : 0);
   const port = path === undefined ? validatePort(options.port ?? 0, 'options.port') : 0;
 
   if (this._app === -1) this._app = uws.createApp(false, this);
     else uws.adopt(this._app, this);
   uws.maxHeaderSize(this._app, this.maxHeaderSize || maxHeaderSize);
-  const bound = uws.listen(this._app, host === '::' || host === '0.0.0.0' ? '' : host, port, path);
-  if (bound < 0) {
-    const err = path === undefined ? uvExceptionWithHostPort(bound, 'listen', host || '::', port) : uvException(bound, 'listen', path);
+  const status = uws.listen(this._app, host, port, path, flags, backlog, fd);
+  if (status < 0) {
+    const err = fd !== -1 ? uvExceptionWithHostPort(status, 'listen') : path === undefined ? uvExceptionWithHostPort(status, 'listen', host || '::', port) : uvException(status, 'listen', path);
     nextTick(() => this.emit('error', err));
     return this;
   }
-  this._listen = { host, port: bound, path };
+  this._listen = path ?? uws.address(this._app, 2);
   if (!this._ref) uws.ref(this._app, 0);
   if (this.headersTimeout > 0 || this.requestTimeout > 0) this._connectionsCheck = setInterval(checkConnections, this.connectionsCheckingInterval, this).unref();
   nextTick(() => {
@@ -668,11 +674,7 @@ S.listen = function (...args) {
 };
 
 S.address = function () {
-  if (!this._listen) return null;
-  const { host, port, path } = this._listen;
-  if (path !== undefined) return path;
-  const address = host || '::';
-  return { address, family: isIP(address) === 4 ? 'IPv4' : 'IPv6', port };
+  return this._listen;
 };
 
 Object.defineProperty(S, 'listening', {
@@ -921,11 +923,11 @@ export class _ServerSocket extends EventEmitter {
 
   // a closed connection's id may be another's
   _remoteInfo() {
-    return this._remote ?? (this.destroyed ? {} : this._remote = uws.address(this._conn, true));
+    return this._remote ?? (this.destroyed ? {} : this._remote = uws.address(this._conn, 1));
   }
 
   _localInfo() {
-    return this._local ?? (this.destroyed ? {} : this._local = uws.address(this._conn, false));
+    return this._local ?? (this.destroyed ? {} : this._local = uws.address(this._conn, 0));
   }
 
   get remoteAddress() { return this._remoteInfo().address; }

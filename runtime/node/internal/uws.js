@@ -8,7 +8,7 @@ Porffor.link`uws`;
 Porffor.c`
 int porf_uws_app_new(void *uv_loop, int buffer_bodies, int ssl);
 void porf_uws_max_header_size(int app, double size);
-int porf_uws_listen(int app, const char *host, int port, const char *path);
+int porf_uws_listen(int app, const char *host, int port, const char *path, int flags, int backlog, int fd);
 void porf_uws_close(int app);
 void porf_uws_ref(int app, int ref);
 void porf_uws_release(int slot);
@@ -22,7 +22,7 @@ void porf_uws_conn_write(int conn, const char *data, size_t len);
 void porf_uws_conn_close(int conn, int end);
 int porf_uws_detach(int slot, const char **head, size_t *head_len);
 double porf_uws_receiving(int conn);
-size_t porf_uws_address(int conn, int remote, char *buf, size_t cap, int *port);
+size_t porf_uws_address(int id, int which, char *buf, size_t cap, int *port);
 double porf_uws_bytes_read(int conn);
 
 jsval porf_uws_request_fn;
@@ -204,21 +204,24 @@ export const maxHeaderSize = (app, size) => {
   Porffor.c`porf_uws_max_header_size((int)porf_jv_val(${app}), porf_jv_val(${size}));`;
 };
 
-// the bound port (0 for a path), or a uv error
-export const listen = (app, host, port, path = '') => {
-  let bound = 0;
+// 0 or a uv error; flags: 1 ipv6Only, 2 reusePort
+export const listen = (app, host, port, path = '', flags = 0, backlog = 511, fd = -1) => {
+  let err = 0;
   Porffor.c`{
   char *h = porf_node_bytes(${host}, NULL), *p = porf_node_bytes(${path}, NULL);
-  ${bound} = porf_uws_listen((int)porf_jv_val(${app}), h, (int)porf_jv_val(${port}), *p ? p : NULL);
+  ${err} = porf_uws_listen((int)porf_jv_val(${app}), h, (int)porf_jv_val(${port}), *p ? p : NULL, (int)porf_jv_val(${flags}), (int)porf_jv_val(${backlog}), (int)porf_jv_val(${fd}));
 #ifdef PORF_PGO_PORT_FILE
   // --pgo training finds the server here
-  FILE *o = ${bound} > 0 ? fopen(PORF_PGO_PORT_FILE, "w") : NULL;
-  if (o) { fprintf(o, "%d", (int)${bound}); fclose(o); }
+  char address[64];
+  int bound = 0;
+  if (${err} == 0) porf_uws_address((int)porf_jv_val(${app}), 2, address, sizeof(address), &bound);
+  FILE *o = bound > 0 ? fopen(PORF_PGO_PORT_FILE, "w") : NULL;
+  if (o) { fprintf(o, "%d", bound); fclose(o); }
 #endif
   free(h);
   free(p);
 }`;
-  return bound;
+  return err;
 };
 
 export const close = app => {
@@ -352,13 +355,13 @@ export const receiving = conn => {
   return ms;
 };
 
-// { address, port, family } of a connection's either end, empty for unix sockets
-export const address = (conn, remote) => {
+// a connection's local (0) or remote (1) address, or an app's (2)
+export const address = (id, which) => {
   let address, port = 0;
   Porffor.c`{
   char buf[64];
   int p = 0;
-  const size_t n = porf_uws_address((int)porf_jv_val(${conn}), (int)porf_jv_val(${remote}), buf, sizeof(buf), &p);
+  const size_t n = porf_uws_address((int)porf_jv_val(${id}), (int)porf_jv_val(${which}), buf, sizeof(buf), &p);
   ${address} = porf_bstr_of(buf, (u32)n);
   ${port} = p;
 }`;

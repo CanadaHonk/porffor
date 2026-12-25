@@ -21,6 +21,9 @@ void porf_uws_on_request(int app, int conn, int slot, const char *method, size_t
 void porf_uws_on_event(int kind, int id, const char *data, size_t len, int extra);
 void porf_uws_conn_close(int conn, int end);
 
+// uSockets' bsd.c
+extern int us_listen_backlog, us_listen_ipv6_only, us_listen_fd;
+
 #ifdef PORF_UWS_SSL
 // uSockets' crypto/openssl.c
 extern void (*us_ssl_on_cert_wait)(us_socket_t *s);
@@ -385,6 +388,20 @@ bool live(int slot) {
   return !s.aborted && !s.done && s.res;
 }
 
+// node style address into buf, returns its length (0 for unix sockets)
+size_t address_text(int fd, bool remote, char *buf, size_t cap, int *port) {
+  sockaddr_storage addr;
+  socklen_t len = sizeof(addr);
+  if (remote ? getpeername(fd, (sockaddr *)&addr, &len) : getsockname(fd, (sockaddr *)&addr, &len)) return 0;
+  const sockaddr_in *in = (sockaddr_in *)&addr;
+  const sockaddr_in6 *in6 = (sockaddr_in6 *)&addr;
+  const bool v6 = addr.ss_family == AF_INET6;
+  if (!v6 && addr.ss_family != AF_INET) return 0;
+  inet_ntop(addr.ss_family, v6 ? (const void *)&in6->sin6_addr : &in->sin_addr, buf, (socklen_t)cap);
+  *port = ntohs(v6 ? in6->sin6_port : in->sin_port);
+  return strlen(buf);
+}
+
 template <bool SSL>
 void conn_write(us_socket_t *s, const char *data, size_t len) {
   Socket<SSL> *socket = (Socket<SSL> *)s;
@@ -482,21 +499,32 @@ void porf_uws_max_header_size(int app, double size) {
   apps[app].max_header_size = (size_t)size;
 }
 
-// the bound port (0 for a unix socket path), or -errno if listening failed
-int porf_uws_listen(int app, const char *host, int port, const char *path) {
+// 0 or -errno. flags: 1 ipv6 only, 2 reuse port. fd: a bound socket or -1
+int porf_uws_listen(int app, const char *host, int port, const char *path, int flags, int backlog, int fd) {
+#if defined(__APPLE__)
+  // libuv has the option but doesn't balance
+  if (flags & 2) return -ENOTSUP;
+#endif
   App &a = apps[app];
   a.listen = nullptr;
+  us_listen_ipv6_only = flags & 1;
+  us_listen_backlog = backlog;
+  us_listen_fd = fd;
   errno = 0;
   auto done = [&a](us_listen_socket_t *socket) {
     a.listen = socket;
   };
+  const int options = flags & 2 ? LIBUS_LISTEN_DEFAULT : LIBUS_LISTEN_EXCLUSIVE_PORT;
   with_app(app, [&](auto *x) {
     if (path) x->listen(done, path);
-      else if (*host) x->listen(host, port, LIBUS_LISTEN_EXCLUSIVE_PORT, done);
-      else x->listen(port, LIBUS_LISTEN_EXCLUSIVE_PORT, done);
+      else if (*host) x->listen(host, port, options, done);
+      else x->listen(port, options, done);
   });
-  if (!a.listen) return errno ? -errno : -EADDRINUSE;
-  return path ? 0 : us_socket_local_port(a.ssl, (us_socket_t *)a.listen);
+  us_listen_fd = -1;
+  if (a.listen) return 0;
+  // not a socket
+  if (fd != -1 && (errno == ENOTSOCK || errno == EBADF)) return -EINVAL;
+  return errno ? -errno : -EADDRINUSE;
 }
 
 void porf_uws_close(int app) {
@@ -648,19 +676,10 @@ int porf_uws_detach(int slot, const char **head, size_t *head_len) {
   return fd;
 }
 
-// node style address into buf, returns its length (0 for unix sockets)
-size_t porf_uws_address(int conn, int remote, char *buf, size_t cap, int *port) {
-  sockaddr_storage addr;
-  socklen_t len = sizeof(addr);
-  const int fd = us_poll_fd((us_poll_t *)conns[conn].s);
-  if (remote ? getpeername(fd, (sockaddr *)&addr, &len) : getsockname(fd, (sockaddr *)&addr, &len)) return 0;
-  const sockaddr_in *in = (sockaddr_in *)&addr;
-  const sockaddr_in6 *in6 = (sockaddr_in6 *)&addr;
-  const bool v6 = addr.ss_family == AF_INET6;
-  if (!v6 && addr.ss_family != AF_INET) return 0;
-  inet_ntop(addr.ss_family, v6 ? (const void *)&in6->sin6_addr : &in->sin_addr, buf, (socklen_t)cap);
-  *port = ntohs(v6 ? in6->sin6_port : in->sin_port);
-  return strlen(buf);
+// address of a connection's local (0) or remote (1) end, or an app's (2)
+size_t porf_uws_address(int id, int which, char *buf, size_t cap, int *port) {
+  us_poll_t *poll = which == 2 ? (us_poll_t *)apps[id].listen : (us_poll_t *)conns[id].s;
+  return address_text(us_poll_fd(poll), which == 1, buf, cap, port);
 }
 
 double porf_uws_bytes_read(int conn) {

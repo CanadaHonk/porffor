@@ -139,8 +139,9 @@ export const serve = options => {
     });
   };
 
-  server.port = uws.listen(app, host, port);
-  if (server.port < 0) throw uvExceptionWithHostPort(server.port, 'listen', host || '0.0.0.0', port);
+  const err = uws.listen(app, host, port);
+  if (err < 0) throw uvExceptionWithHostPort(err, 'listen', host || '0.0.0.0', port);
+  server.port = uws.address(app, 2).port;
   // connections still sending a request's headers after 10s are dropped, as uWebSockets' own timeout would
   const headersTimeout = setInterval(() => {
     for (const conn of conns) if (uws.receiving(conn) > 10000) uws.connClose(conn, 0);
