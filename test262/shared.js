@@ -305,9 +305,9 @@ export const judge = ({ flags, negative }, error, res) => {
 
   let pass = stage === 2;
 
-  // todo: parse vs runtime expected
   if (negative) {
-    if (negative.type) pass = error?.name === negative.type;
+    // parse and resolution errors come from the compiler
+    if (negative.type) pass = error?.name === negative.type && (stage === 1) === (negative.phase === 'runtime');
       else pass = !pass;
   }
 
