@@ -114,6 +114,14 @@ const readOptions = (list, record) => {
   return i;
 };
 
+// node style location then error, the parser appends the position to its messages
+const syntaxError = (e, entry) => {
+  if (!(e instanceof SyntaxError)) throw e;
+  const file = e.file ?? entry, at = / \((\d+):\d+\)$/.exec(e.message);
+  console.error(`${file.endsWith(']') ? file.slice(file.lastIndexOf('/') + 1) : file}${at ? ':' + at[1] : ''}\n\n${e.name}: ${at ? e.message.slice(0, at.index) : e.message}`);
+  process.exit(1);
+};
+
 const args = process.argv.slice(2);
 readOptions((process.env.NODE_OPTIONS ?? '').split(/\s+/).filter(Boolean), false);
 const scriptAt = readOptions(args, true);
@@ -141,7 +149,11 @@ if (args[scriptAt] === 'c' || args[scriptAt] === 'native' || options.includes('-
   const file = globalThis.file = nonFlagArgs[0];
   Prefs.target = command;
   const source = fs.readFileSync(file, 'utf8');
-  await compile(source, Prefs.module ?? isEsmSource(fs.realpathSync(file), source));
+  try {
+    await compile(source, Prefs.module ?? isEsmSource(fs.realpathSync(file), source));
+  } catch (e) {
+    syntaxError(e, file);
+  }
   process.exit(0);
 }
 
@@ -177,27 +189,23 @@ if (evalSource != null) {
 
 const module = Prefs.module ?? isEsmSource(entry, source);
 if (print) {
-  const body = parseSource(source, { module }).body;
-  const last = body.at(-1);
+  let last;
+  try {
+    last = parseSource(source, { module }).body.at(-1);
+  } catch (e) {
+    syntaxError(e, entry);
+  }
   if (last?.type === 'ExpressionStatement') source = `${source.slice(0, last.start)}process.stdout.write(require('node:util').format((${source.slice(last.expression.start, last.expression.end)})) + '\\n');${source.slice(last.end)}`;
 }
 // preloads join the entry's first line, keeping its line numbers
 const preloadPath = x => x[0] === '.' ? `${cwd}/${x}` : x;
 source = preload.map(x => module ? `import ${JSON.stringify(preloadPath(x))};` : `require(${JSON.stringify(preloadPath(x))});`).join('') + source;
 
-// node style location then error, the parser appends the position to its messages
-const syntaxError = e => {
-  const at = / \((\d+):\d+\)$/.exec(e.message);
-  console.error(`${entry.endsWith(']') ? entry.slice(entry.lastIndexOf('/') + 1) : entry}:${at?.[1] ?? 1}\n\n${e.name}: ${at ? e.message.slice(0, at.index) : e.message}`);
-  process.exit(1);
-};
-
 if (check) {
   try {
     parseSource(source, { module, topReturn: !module });
   } catch (e) {
-    if (!(e instanceof SyntaxError)) throw e;
-    syntaxError(e);
+    syntaxError(e, entry);
   }
   process.exit(0);
 }
@@ -211,8 +219,7 @@ Object.assign(Prefs, { target: 'native', o: bin, quiet: !isatty(1), run: true })
 try {
   await compile(source, module, { file: entry });
 } catch (e) {
-  if (!(e instanceof SyntaxError)) throw e;
-  syntaxError(e);
+  syntaxError(e, entry);
 }
 
 // the program replaces this process, its argv node's: options, then the script, then its arguments

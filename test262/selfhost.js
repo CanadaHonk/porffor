@@ -9,7 +9,7 @@ import os from 'node:os';
 import process from 'node:process';
 import { join } from 'node:path';
 import readTest262, { readOne } from './read.js';
-import { execAsync, judge, loadPreludes, makeRunner, mkError, raiseStackLimit, resolveTccPath, uncaughtRe } from './shared.js';
+import { execAsync, judge, loadPreludes, makeRunner, mkError, raiseStackLimit, resolveTccPath } from './shared.js';
 
 const __dirname = import.meta.dirname;
 const test262Path = join(__dirname, 'test262');
@@ -181,6 +181,8 @@ const startTccServer = async () => {
 
 await startTccServer();
 
+const compileErrorRe = /^(?:Uncaught )?(\w*Error)(?:: ?(.*))?$/m;
+
 const runTest = async (file, slot) => {
   const test = await readOne(test262Path, file, file.startsWith('harness/') ? preludes : fastPreludes);
   if (!test) return { result: 3 };
@@ -200,7 +202,7 @@ const runTest = async (file, slot) => {
     if (comp.timedOut) return { result: 5, error: { name: 'Error', message: `parse timed out after ${execTimeout}ms` } };
 
     const ok = comp.status === 0;
-    const uncaught = ok ? null : comp.stderr.match(uncaughtRe);
+    const uncaught = ok ? null : comp.stderr.match(compileErrorRe);
     const isSyntax = uncaught?.[1] === 'SyntaxError';
     const err = ok ? undefined : { name: uncaught?.[1] ?? 'CompilerCrash', message: uncaught?.[2] ?? (comp.signal ? `killed by ${comp.signal}` : `exited with code ${comp.status}`), stack: comp.stderr.trim() };
 
@@ -215,7 +217,7 @@ const runTest = async (file, slot) => {
   let error, res;
   if (comp.status !== 0) {
     // SyntaxError or Uncaught lines are its own throws, anything else is a crash
-    const uncaught = comp.stderr.match(uncaughtRe);
+    const uncaught = comp.stderr.match(compileErrorRe);
     error = uncaught ? mkError(uncaught[1], uncaught[2] ?? '', comp.stderr.trim())
       : mkError('CompilerCrash', comp.signal ? `killed by ${comp.signal}` : `exited with code ${comp.status}`, comp.stderr.trim());
   } else {

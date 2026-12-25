@@ -267,7 +267,7 @@ export const makeRunner = (tccServerSock, timeout) => {
   };
 };
 
-export const uncaughtRe = /^Uncaught ([A-Za-z_$][0-9A-Za-z_$]*)(?:: ?(.*))?$/m;
+const uncaughtRe = /^Uncaught ([A-Za-z_$][0-9A-Za-z_$]*)(?:: ?(.*))?$/m;
 
 // like a real error by .constructor.name
 export const mkError = (name, message, stack, code) => ({ name, message, stack: (stack || `${name}: ${message}`).replace(/:+\s*$/, ''), code, constructor: { name }, toString: () => `${name}: ${message}` });

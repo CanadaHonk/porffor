@@ -973,7 +973,12 @@ export default (entrySource, entryFile, opts = {}) => {
     mod.ts = ts;
     mod.esm = entry ? !opts.script && !opts.cjs && !/\.c[jt]s$/.test(file) : isEsmSource(file, source);
     // cjs code is a function body to node
-    const ast = parse(source, { module: mod.esm, ts, topReturn: !mod.esm && !(entry && opts.script) });
+    let ast;
+    try {
+      ast = parse(source, { module: mod.esm, ts, topReturn: !mod.esm && !(entry && opts.script) });
+    } catch (e) {
+      throw Object.assign(e, { file });
+    }
     if (ts) lowerTs(ast);
     mod.body = ast.body;
     literalImports(mod.body);
@@ -1811,7 +1816,7 @@ export default (entrySource, entryFile, opts = {}) => {
   for (const mod of modules.values()) if (mod.cjsDeps) for (const d of mod.cjsDeps) if (inPlace(d)) d.required = true;
 
   visitPost(entryMod);
-  for (const mod of order) if (mod.linkError) throw new SyntaxError(mod.linkError);
+  for (const mod of order) if (mod.linkError) throw Object.assign(new SyntaxError(mod.linkError), { file: mod.file });
   const eagerCount = order.length;
   for (const mod of modules.values()) if (mod.dynamic || mod.deferred || mod.required) visitPost(mod);
   for (let i = eagerCount; i < order.length; i++) order[i].lazy = true;
