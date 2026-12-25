@@ -34,6 +34,15 @@ const uncloneable = value => new DOMException(`${typeof value === 'function' || 
 const errorConstructors = [ EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError ];
 const kClone = Symbol.for('porffor.clone');
 
+const cloneProperties = (value, out, inner) => {
+  for (const k of Object.keys(value)) {
+    // __proto__ and inherited setters
+    if (k in out) Object.defineProperty(out, k, { value: inner(value[k]), writable: true, enumerable: true, configurable: true });
+      else out[k] = inner(value[k]);
+  }
+  return out;
+};
+
 const clone = (value, seen, transferred) => {
   if (typeof value === 'function' || typeof value === 'symbol') throw uncloneable(value);
   if (typeof value !== 'object' || value === null) return value;
@@ -44,6 +53,8 @@ const clone = (value, seen, transferred) => {
   };
   const inner = x => clone(x, seen, transferred);
 
+  if (Array.isArray(value)) return cloneProperties(value, keep(new Array(value.length)), inner);
+  if (Object.getPrototypeOf(value) === Object.prototype) return cloneProperties(value, keep({}), inner);
   if (value instanceof ArrayBuffer) return keep(transferred.get(value) ?? value.slice(0));
   if (value instanceof SharedArrayBuffer) return value;
   if (ArrayBuffer.isView(value)) {
@@ -73,11 +84,9 @@ const clone = (value, seen, transferred) => {
   }
 
   const tag = Object.prototype.toString.call(value);
-  if (!Array.isArray(value) && tag !== '[object Object]' && tag !== '[object Arguments]' && !(Symbol.toStringTag in value)) throw uncloneable(value);
+  if (tag !== '[object Object]' && tag !== '[object Arguments]' && !(Symbol.toStringTag in value)) throw uncloneable(value);
   if (value instanceof WeakMap || value instanceof WeakSet || value instanceof Promise || value instanceof WeakRef) throw uncloneable(value);
-  const out = keep(Array.isArray(value) ? new Array(value.length) : {});
-  for (const k of Object.keys(value)) Object.defineProperty(out, k, { value: inner(value[k]), writable: true, enumerable: true, configurable: true });
-  return out;
+  return cloneProperties(value, keep({}), inner);
 };
 
 // transferred buffers move to the clone, detaching the originals
