@@ -303,6 +303,15 @@ export const freeStrings = arr => {
 }`;
 };
 
+export const repeatBytes = (view, start, end, pattern, patternLength) => {
+  Porffor.c`{
+  char *p = porf_node_u8(${view}) + (size_t)porf_jv_val(${start});
+  const size_t length = (size_t)(porf_jv_val(${end}) - porf_jv_val(${start})), first = (size_t)porf_jv_val(${patternLength});
+  memmove(p, porf_node_u8(${pattern}), first < length ? first : length);
+  for (size_t filled = first; filled < length; filled *= 2) memcpy(p + filled, p, filled < length - filled ? filled : length - filled);
+}`;
+};
+
 // 1 to 6 byte integers
 export const readIntAt = (view, at, size, little, signed) => {
   let out = 0;

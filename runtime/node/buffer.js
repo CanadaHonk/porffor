@@ -1,4 +1,4 @@
-import { base64ByteLength, decodeBase64, encodeUtf8, writeUtf8, encodeLatin1, encodeUtf16le, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes, compareAt, readIntAt, writeIntAt, readFloatAt, writeFloatAt } from './internal/bytes.js';
+import { base64ByteLength, decodeBase64, encodeUtf8, writeUtf8, encodeLatin1, encodeUtf16le, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes, repeatBytes, compareAt, readIntAt, writeIntAt, readFloatAt, writeFloatAt } from './internal/bytes.js';
 import { codedError, errBufferOutOfBounds, errInvalidArgType, errInvalidBufferSize, errInvalidArgValue, errOutOfRange, errStringTooLong, errUnknownEncoding } from './internal/errors.js';
 import { validateInteger, validateNumber, validateString } from './internal/validators.js';
 import { Blob, File } from './internal/blob.js';
@@ -382,7 +382,7 @@ const _fill = (buf, value, offset = 0, end = buf.length, encoding = undefined) =
   }
   if (bytes.length === 0) throw errInvalidArgValue('value', value);
   if (bytes.length === 1) return Uint8Array.prototype.fill.call(buf, bytes[0], offset, end);
-  for (let i = offset; i < end; i++) buf[i] = bytes[(i - offset) % bytes.length];
+  repeatBytes(buf, offset, end, bytes, bytes.length);
   return buf;
 };
 
