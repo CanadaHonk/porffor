@@ -268,9 +268,13 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
       return;
 
     case Porffor.TYPES.function:
-      Porffor.printStatic('[Function ');
-      __Porffor_printString(__Porffor_funcLut_name(arg) || '(anonymous)');
-      Porffor.printStatic(']');
+      const fnName: bytestring = __Porffor_funcLut_name(arg);
+      if (fnName == '') Porffor.printStatic('[Function (anonymous)]');
+        else {
+          Porffor.printStatic('[Function: ');
+          __Porffor_printString(fnName);
+          Porffor.printStatic(']');
+        }
       return;
 
     case Porffor.TYPES.regexp:
