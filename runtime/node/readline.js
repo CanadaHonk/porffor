@@ -3,8 +3,8 @@ import { EventEmitter, addAbortListener } from './events.js';
 import { StringDecoder } from './string_decoder.js';
 import { setTimeout, clearTimeout } from './timers.js';
 import { stripVTControlCharacters } from './internal/inspect.js';
-import { abortError, errUseAfterClose } from './internal/errors.js';
-import { validateAbortSignal } from './internal/validators.js';
+import { abortError, errInvalidArgType, errUseAfterClose } from './internal/errors.js';
+import { validateAbortSignal, validateNumber } from './internal/validators.js';
 import { clearLine, clearScreenDown, cursorTo, moveCursor } from './internal/readline/callbacks.js';
 import promises from './readline/promises.js';
 
@@ -231,14 +231,15 @@ const wordRightLength = str => /^(?:\s+|[^\w\s]+|\w+)\s*/.exec(str)[0].length;
 export class Interface extends EventEmitter {
   constructor(input, output, completer, terminal) {
     super();
-    let prompt = '> ', crlfDelay, signal, historySize = 30;
+    let prompt = '> ', crlfDelay, signal, history = [], historySize = 30, removeHistoryDuplicates = false;
     this.tabSize = 8;
     this.escapeCodeTimeout = 500;
     if (input?.input) {
       // an options object
-      ({ output, completer, terminal, signal } = input);
+      ({ output, completer, terminal, signal, history = history, historySize = historySize, removeHistoryDuplicates = false } = input);
       validateAbortSignal(signal, 'options.signal');
-      if (input.historySize !== undefined) historySize = input.historySize;
+      if (!Array.isArray(history)) throw errInvalidArgType('history', 'Array', history);
+      validateNumber(historySize, 'size', 0);
       if (input.prompt !== undefined) prompt = input.prompt;
       if (input.tabSize !== undefined) this.tabSize = input.tabSize;
       if (input.escapeCodeTimeout !== undefined) this.escapeCodeTimeout = input.escapeCodeTimeout;
@@ -251,8 +252,9 @@ export class Interface extends EventEmitter {
     this.completer = completer;
     this.terminal = !!(terminal ?? output?.isTTY);
     this.crlfDelay = crlfDelay ? Math.max(100, crlfDelay) : 100;
-    this.history = [];
+    this.history = history;
     this.historySize = historySize;
+    this._removeHistoryDuplicates = removeHistoryDuplicates;
     this.historyIndex = -1;
     this.line = '';
     this.cursor = 0;
@@ -526,11 +528,17 @@ export class Interface extends EventEmitter {
 
   _line() {
     const line = this.line;
-    if (line.trim().length > 0 && this.historySize > 0 && line !== this.history[0]) {
-      this.history.unshift(line);
-      if (this.history.length > this.historySize) this.history.pop();
-    }
     this.historyIndex = -1;
+    if (line.trim().length > 0 && this.historySize > 0) {
+      if (line !== this.history[0]) {
+        const duplicate = this._removeHistoryDuplicates ? this.history.indexOf(line) : -1;
+        if (duplicate !== -1) this.history.splice(duplicate, 1);
+        this.history.unshift(line);
+        if (this.history.length > this.historySize) this.history.pop();
+      }
+      // listeners can save or edit the history
+      this.emit('history', this.history);
+    }
     this.clearLine();
     this._onLine(line);
   }
