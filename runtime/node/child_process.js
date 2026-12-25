@@ -9,7 +9,7 @@ import { nextTick } from './internal/loop.js';
 import { setTimeout, clearTimeout } from './timers.js';
 import { pipeSocket } from './net.js';
 import { setupChannel } from './internal/ipc.js';
-import { errInvalidArgValue, errUnknownSignal, errChildProcessStdioMaxBuffer, abortError } from './internal/errors.js';
+import { errInvalidArgType, errInvalidArgValue, errIpcSyncFork, errUnknownSignal, errChildProcessStdioMaxBuffer, abortError } from './internal/errors.js';
 import { validateString, validateNumber } from './internal/validators.js';
 import * as uv from './internal/uv.js';
 
@@ -66,13 +66,14 @@ const stdioModes = (stdio = 'pipe', sync) => {
     if (x === 'ignore') return -2;
     if (x === 'pipe') return -1;
     if (x === 'ipc') {
+      if (sync) throw errIpcSyncFork();
       ipc = i;
       return -3;
     }
     if (x === 'inherit') return i;
     if (typeof x === 'number') return x;
     if (typeof x.fd === 'number') return x.fd;
-    if (x._handle) return -4;
+    if (x._handle && !sync) return -4;
     if (sync && i === 0 && (typeof x === 'string' || ArrayBuffer.isView(x))) {
       stdio[0] = { input: x };
       return -1;
@@ -82,159 +83,212 @@ const stdioModes = (stdio = 'pipe', sync) => {
   return { stdio, modes, ipc };
 };
 
-// outN/errN are -1 when not captured, killError is ETIMEDOUT after the timeout or ENOBUFS past maxBuffer
-const nativeSpawn = (path, argv, envp, cwd, input, inputBytes, inputLen, inMode, outMode, errMode, timeout, maxBuffer, killSignal) => {
-  let status = 0, termSignal = 0, pid = 0, spawnError = 0, outP = 0, outN = -1, errP = 0, errN = -1, killError = 0;
-  Porffor.c`{
-  char **av = (char**)(u64)porf_jv_val(${argv}), **ev = (char**)(u64)porf_jv_val(${envp});
-  char *file = porf_node_bytes(${path}, NULL), *dir = porf_node_bytes(${cwd}, NULL);
-  size_t inLen = (size_t)porf_jv_val(${inputLen});
-  char *in = porf_jv_val(${inputBytes}) ? NULL : porf_node_bytes(${input}, &inLen);
-  const char *inData = in ? in : porf_node_u8(${input});
+Porffor.link`static libuv`;
 
-  // temp files, not pipes: a chatty child can't deadlock our stdin writes
-  const int wantOut = porf_jv_val(${outMode}) < 0 && porf_jv_val(${outMode}) != -2, wantErr = porf_jv_val(${errMode}) < 0 && porf_jv_val(${errMode}) != -2;
-  FILE *out = wantOut ? tmpfile() : NULL, *err = wantErr ? tmpfile() : NULL;
-  if ((wantOut && !out) || (wantErr && !err)) ${spawnError} = errno;
-  if (out) fcntl(fileno(out), F_SETFD, FD_CLOEXEC);
-  if (err) fcntl(fileno(err), F_SETFD, FD_CLOEXEC);
-  int fds[2], errPipe[2];
-  pipe(fds);
-  // exec failures come back through a close-on-exec pipe
-  pipe(errPipe);
-  fcntl(errPipe[1], F_SETFD, FD_CLOEXEC);
+// spawnSync has its own loop so the program's events wait
+Porffor.c`
+#include <uv.h>
 
-  // pending output goes first, and isn't copied into the child
-  fflush(stdout);
-  fflush(stderr);
-  const pid_t child = ${spawnError} ? -1 : fork();
-  if (child == 0) {
-    signal(SIGPIPE, SIG_DFL);
-    close(errPipe[0]);
-    if (porf_jv_val(${inMode}) == -2) freopen("/dev/null", "r", stdin);
-      else if (porf_jv_val(${inMode}) < 0) dup2(fds[0], 0);
-      else if (porf_jv_val(${inMode}) != 0) dup2((i32)porf_jv_val(${inMode}), 0);
-    close(fds[0]);
-    close(fds[1]);
-    if (out) dup2(fileno(out), 1);
-      else if (porf_jv_val(${outMode}) == -2) freopen("/dev/null", "w", stdout);
-      else if (porf_jv_val(${outMode}) != 1) dup2((i32)porf_jv_val(${outMode}), 1);
-    if (err) dup2(fileno(err), 2);
-      else if (porf_jv_val(${errMode}) == -2) freopen("/dev/null", "w", stderr);
-      else if (porf_jv_val(${errMode}) != 2) dup2((i32)porf_jv_val(${errMode}), 2);
-    environ = ev;
-    if (!*dir || chdir(dir) == 0) execvp(file, av);
-    const int e = errno;
-    write(errPipe[1], &e, sizeof(e));
-    _exit(127);
-  }
+typedef struct porf_spawn_sync porf_spawn_sync;
+typedef struct {
+  uv_pipe_t pipe;
+  uv_write_t write;
+  porf_spawn_sync *run;
+  char *data;
+  size_t len, cap;
+} porf_sync_pipe;
 
-  close(fds[0]);
-  close(errPipe[1]);
-  // a loop's SIGCHLD handler (libuv) can interrupt the blocking calls
-  int e = 0;
-  ssize_t got;
-  if (child < 0 && !${spawnError}) ${spawnError} = errno;
-  else if (child > 0) {
-    while ((got = read(errPipe[0], &e, sizeof(e))) < 0 && errno == EINTR);
-    if (got == sizeof(e)) ${spawnError} = e;
-  }
-  close(errPipe[0]);
-
-  for (size_t off = 0; !${spawnError} && off < inLen;) {
-    const ssize_t w = write(fds[1], inData + off, inLen - off);
-    if (w < 0 && errno == EINTR) continue;
-    if (w <= 0) break;
-    off += w;
-  }
-  close(fds[1]);
-
-  int ws = 0;
-  pid_t waited = -1;
-  if (child > 0 && porf_jv_val(${timeout}) > 0) {
-    struct timespec start, now, nap = { 0, 1000000 };
-    clock_gettime(CLOCK_MONOTONIC, &start);
-    while ((waited = waitpid(child, &ws, WNOHANG)) == 0) {
-      clock_gettime(CLOCK_MONOTONIC, &now);
-      if ((now.tv_sec - start.tv_sec) * 1e3 + (now.tv_nsec - start.tv_nsec) / 1e6 >= porf_jv_val(${timeout})) {
-        kill(child, (i32)porf_jv_val(${killSignal}));
-        ${killError} = ETIMEDOUT;
-        waited = -1;
-        break;
-      }
-      nanosleep(&nap, NULL);
-    }
-  }
-  if (child > 0 && waited != child) while ((waited = waitpid(child, &ws, 0)) < 0 && errno == EINTR);
-  if (child > 0 && waited == child) {
-    ${pid} = child;
-    if (WIFEXITED(ws)) ${status} = WEXITSTATUS(ws);
-      else ${termSignal} = WTERMSIG(ws);
-  }
-  if (out) {
-    size_t len;
-    rewind(out);
-    ${outP} = (f64)(u64)porf_node_slurp(out, &len);
-    ${outN} = len;
-    fclose(out);
-  }
-  if (err) {
-    size_t len;
-    rewind(err);
-    ${errP} = (f64)(u64)porf_node_slurp(err, &len);
-    ${errN} = len;
-    fclose(err);
-  }
-  // unlike node, a child past maxBuffer runs to the end: killing it early would mean polling
-  if (!${killError} && (${outN} > porf_jv_val(${maxBuffer}) || ${errN} > porf_jv_val(${maxBuffer}))) ${killError} = ENOBUFS;
-
-  free(file);
-  free(dir);
-  free(in);
-}`;
-  freeStrings(argv);
-  freeStrings(envp);
-  return { status, signal: termSignal, pid, spawnError, outP, outN, errP, errN, killError };
+struct porf_spawn_sync {
+  uv_loop_t loop;
+  uv_process_t process;
+  uv_timer_t timer;
+  porf_sync_pipe *pipes;
+  i32 count, error, pipe_error, kill_signal, exited, signal;
+  i64 status;
+  f64 room;
 };
 
-const output = (p, n, encoding) => {
-  if (n === -1) return null;
+static void porf_sync_close(uv_handle_t *h) {
+  if (!uv_is_closing(h)) uv_close(h, NULL);
+}
+
+static void porf_sync_kill(porf_spawn_sync *run, i32 err) {
+  if (run->error) return;
+  run->error = err;
+  if (!run->exited) uv_process_kill(&run->process, run->kill_signal);
+  for (i32 i = 0; i < run->count; i++) if (run->pipes[i].run) porf_sync_close((uv_handle_t*)&run->pipes[i].pipe);
+  porf_sync_close((uv_handle_t*)&run->timer);
+}
+
+static void porf_sync_timeout(uv_timer_t *t) {
+  porf_sync_kill(t->data, UV_ETIMEDOUT);
+}
+
+static void porf_sync_exit(uv_process_t *p, i64 status, i32 signal) {
+  porf_spawn_sync *run = p->data;
+  run->exited = 1;
+  run->status = status;
+  run->signal = signal;
+  porf_sync_close((uv_handle_t*)p);
+  porf_sync_close((uv_handle_t*)&run->timer);
+}
+
+static void porf_sync_written(uv_write_t *req, i32 status) {
+  porf_sync_pipe *p = req->data;
+  if (status < 0 && status != UV_ECANCELED) p->run->pipe_error = status;
+  porf_sync_close((uv_handle_t*)&p->pipe);
+}
+
+static void porf_sync_alloc(uv_handle_t *h, size_t suggested, uv_buf_t *buf) {
+  porf_sync_pipe *p = (porf_sync_pipe*)h;
+  if (p->cap - p->len < 65536) p->data = realloc(p->data, p->cap = p->cap * 2 + 65536);
+  *buf = uv_buf_init(p->data + p->len, 65536);
+}
+
+static void porf_sync_read(uv_stream_t *s, ssize_t n, const uv_buf_t *buf) {
+  porf_sync_pipe *p = (porf_sync_pipe*)s;
+  if (n < 0) {
+    if (n != UV_EOF) p->run->pipe_error = n;
+    porf_sync_close((uv_handle_t*)s);
+    return;
+  }
+  p->len += n;
+  if ((p->run->room -= n) < 0) porf_sync_kill(p->run, UV_ENOBUFS);
+}
+
+// options hold file, args, env, cwd, flags, ids and stdio modes
+static porf_spawn_sync *porf_sync_run(uv_process_options_t *options, i32 count, const i32 *modes, char *input, size_t input_len, f64 timeout, f64 max_buffer, i32 kill_signal) {
+  porf_spawn_sync *run = calloc(1, sizeof(porf_spawn_sync));
+  uv_stdio_container_t *stdio = calloc(count, sizeof(uv_stdio_container_t));
+  run->pipes = calloc(count, sizeof(porf_sync_pipe));
+  run->count = count;
+  run->kill_signal = kill_signal;
+  run->room = max_buffer > 0 ? max_buffer : INFINITY;
+  uv_loop_init(&run->loop);
+  uv_timer_init(&run->loop, &run->timer);
+  run->timer.data = run->process.data = run;
+
+  for (i32 i = 0; i < count; i++) {
+    if (modes[i] == -2) stdio[i].flags = UV_IGNORE;
+    else if (modes[i] == -1) {
+      porf_sync_pipe *p = &run->pipes[i];
+      p->run = run;
+      uv_pipe_init(&run->loop, &p->pipe, 0);
+      stdio[i].flags = UV_CREATE_PIPE | (i == 0 ? UV_READABLE_PIPE : UV_WRITABLE_PIPE);
+      stdio[i].data.stream = (uv_stream_t*)&p->pipe;
+    } else {
+      stdio[i].flags = UV_INHERIT_FD;
+      stdio[i].data.fd = modes[i];
+    }
+  }
+  options->stdio_count = count;
+  options->stdio = stdio;
+  options->exit_cb = porf_sync_exit;
+
+  // output written before the spawn comes before the child's
+  fflush(stdout);
+  fflush(stderr);
+  if (timeout > 0) uv_timer_start(&run->timer, porf_sync_timeout, (u64)timeout, 0);
+  const i32 err = uv_spawn(&run->loop, &run->process, options);
+  if (err) {
+    // nothing to kill
+    run->exited = 1;
+    porf_sync_kill(run, err);
+    porf_sync_close((uv_handle_t*)&run->process);
+  } else for (i32 i = 0; i < count; i++) {
+    porf_sync_pipe *p = &run->pipes[i];
+    if (!p->run) continue;
+    if (i > 0) uv_read_start((uv_stream_t*)&p->pipe, porf_sync_alloc, porf_sync_read);
+    else if (input_len > 0) {
+      uv_buf_t buf = uv_buf_init(input, input_len);
+      p->write.data = p;
+      uv_write(&p->write, (uv_stream_t*)&p->pipe, &buf, 1, porf_sync_written);
+    } else porf_sync_close((uv_handle_t*)&p->pipe);
+  }
+  uv_run(&run->loop, UV_RUN_DEFAULT);
+  uv_loop_close(&run->loop);
+  free(stdio);
+  return run;
+}
+`;
+
+// the run holds the output until takeOutput
+const runSync = (file, argv, envp, cwd, modes, input, inputLength, timeout, maxBuffer, killSignal, detached, uid, gid) => {
+  let run = 0, pid = 0, status = 0, termSignal = 0, error = 0;
+  const count = modes.length;
+  Porffor.c`{
+  char *path = porf_node_bytes(${file}, NULL), *dir = porf_node_bytes(${cwd}, NULL);
+  const i32 u = (i32)porf_jv_val(${uid}), g = (i32)porf_jv_val(${gid});
+  uv_process_options_t o = { 0 };
+  o.file = path;
+  o.args = (char**)(u64)porf_jv_val(${argv});
+  o.env = (char**)(u64)porf_jv_val(${envp});
+  o.cwd = *dir ? dir : NULL;
+  o.flags = (porf_jv_val(${detached}) ? UV_PROCESS_DETACHED : 0) | (u >= 0 ? UV_PROCESS_SETUID : 0) | (g >= 0 ? UV_PROCESS_SETGID : 0);
+  o.uid = u;
+  o.gid = g;
+  porf_spawn_sync *r = porf_sync_run(&o, (i32)porf_jv_val(${count}), (i32*)porf_node_u8(${modes}), porf_node_u8(${input}), (size_t)porf_jv_val(${inputLength}), porf_jv_val(${timeout}), porf_jv_val(${maxBuffer}), (i32)porf_jv_val(${killSignal}));
+  ${run} = (f64)(u64)r;
+  ${pid} = r->process.pid;
+  ${status} = (f64)r->status;
+  ${termSignal} = r->signal;
+  ${error} = r->error ? r->error : r->pipe_error;
+  free(path);
+  free(dir);
+}`;
+  return { run, pid, status, signal: termSignal, error };
+};
+
+const takeOutput = (run, fd, encoding) => {
+  let p = 0, n = 0;
+  Porffor.c`{
+  const porf_sync_pipe *pipe = &((porf_spawn_sync*)(u64)porf_jv_val(${run}))->pipes[(i32)porf_jv_val(${fd})];
+  ${p} = (f64)(u64)pipe->data;
+  ${n} = pipe->len;
+}`;
   if (encoding != null && /^utf-?8$/i.test(encoding)) return adoptString(p, n);
   const buf = Object.setPrototypeOf(adoptBytes(p, n), Buffer.prototype);
   return encoding == null || encoding === 'buffer' ? buf : buf.toString(encoding);
 };
 
+const freeRun = run => {
+  Porffor.c`{
+  porf_spawn_sync *r = (porf_spawn_sync*)(u64)porf_jv_val(${run});
+  free(r->pipes);
+  free(r);
+}`;
+};
 const spawnError = (syscall, file, code, errno, spawnargs) => Object.assign(new Error(`${syscall} ${file} ${code}`), { errno, code, syscall: `${syscall} ${file}`, path: file, spawnargs });
 
 export const spawnSync = (file, args, options) => {
-  options = normalizeSpawnArguments(file, args, options);
+  options = { maxBuffer: 1024 * 1024, ...normalizeSpawnArguments(file, args, options) };
+  validateNumber(options.maxBuffer, 'options.maxBuffer', 0);
   const { stdio, modes } = stdioModes(options.stdio, true);
 
-  let input = options.input ?? stdio[0]?.input ?? '';
-  if (typeof input === 'string' && options.encoding && options.encoding !== 'buffer') input = Buffer.from(input, options.encoding);
-  const inputBytes = typeof input === 'string' ? 0 : 1;
+  let input = options.input || stdio[0]?.input || '';
+  if (typeof input === 'string') input = Buffer.from(input, options.encoding === 'buffer' ? 'utf8' : options.encoding);
+    else if (!ArrayBuffer.isView(input)) throw errInvalidArgType('options.stdio[0]', [ 'Buffer', 'TypedArray', 'DataView', 'string' ], input);
 
-  const { path, argv } = execTarget(options.file, options.args, options.cwd);
-  const res = nativeSpawn(
-    path, cStrings(argv), cStrings(options.envPairs), options.cwd ?? '',
-    inputBytes ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : input, inputBytes, inputBytes ? input.byteLength : 0,
-    options.input !== undefined ? -1 : modes[0], modes[1], modes[2],
-    options.timeout ?? 0, options.maxBuffer ?? 1024 * 1024, toSignal(options.killSignal ?? 'SIGTERM')
+  const { path, argv: execArgs } = execTarget(options.file, options.args, options.cwd);
+  const argv = cStrings(execArgs), envp = cStrings(options.envPairs);
+  const { run, pid, status, signal, error } = runSync(
+    path, argv, envp, options.cwd ?? '', new Int32Array(modes), new Uint8Array(input.buffer, input.byteOffset, input.byteLength), input.byteLength,
+    options.timeout ?? 0, options.maxBuffer, toSignal(options.killSignal ?? 'SIGTERM'), options.detached ? 1 : 0, options.uid ?? -1, options.gid ?? -1
   );
+  freeStrings(argv);
+  freeStrings(envp);
 
-  const stdout = output(res.outP, res.outN, options.encoding), stderr = output(res.errP, res.errN, options.encoding);
+  const output = pid ? modes.map((mode, fd) => mode === -1 && fd > 0 ? takeOutput(run, fd, options.encoding) : null) : null;
+  freeRun(run);
   const result = {
-    pid: res.pid,
-    output: [ null, stdout, stderr ],
-    stdout,
-    stderr,
-    status: res.pid && !res.signal ? res.status : null,
-    signal: res.signal ? signalName(res.signal) : null
+    pid,
+    output,
+    stdout: output?.[1],
+    stderr: output?.[2],
+    status: pid && !signal ? status : null,
+    signal: signal ? signalName(signal) : null
   };
-  if (res.spawnError || res.killError) {
-    const { code, errno } = errnoError(res.spawnError || res.killError, '');
-    result.error = spawnError('spawnSync', options.file, code, errno, options.args.slice(1));
-  }
+  if (error) result.error = spawnError('spawnSync', options.file, errnoError(-error, '').code, error, options.args.slice(1));
   return result;
 };
 
