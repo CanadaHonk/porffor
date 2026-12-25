@@ -1,9 +1,10 @@
 import process from './process.js';
-import { EventEmitter } from './events.js';
+import { EventEmitter, addAbortListener } from './events.js';
 import { StringDecoder } from './string_decoder.js';
 import { setTimeout, clearTimeout } from './timers.js';
 import { stripVTControlCharacters } from './internal/inspect.js';
 import { abortError, errUseAfterClose } from './internal/errors.js';
+import { validateAbortSignal } from './internal/validators.js';
 import { clearLine, clearScreenDown, cursorTo, moveCursor } from './internal/readline/callbacks.js';
 import promises from './readline/promises.js';
 
@@ -230,14 +231,15 @@ const wordRightLength = str => /^(?:\s+|[^\w\s]+|\w+)\s*/.exec(str)[0].length;
 export class Interface extends EventEmitter {
   constructor(input, output, completer, terminal) {
     super();
-    let prompt = '> ', crlfDelay, historySize = 30;
+    let prompt = '> ', crlfDelay, signal, historySize = 30;
     this.tabSize = 8;
     this.escapeCodeTimeout = 500;
     if (input?.input) {
       // an options object
-      ({ output, completer, terminal } = input);
-      if (input.prompt !== undefined) prompt = input.prompt;
+      ({ output, completer, terminal, signal } = input);
+      validateAbortSignal(signal, 'options.signal');
       if (input.historySize !== undefined) historySize = input.historySize;
+      if (input.prompt !== undefined) prompt = input.prompt;
       if (input.tabSize !== undefined) this.tabSize = input.tabSize;
       if (input.escapeCodeTimeout !== undefined) this.escapeCodeTimeout = input.escapeCodeTimeout;
       crlfDelay = input.crlfDelay;
@@ -298,6 +300,7 @@ export class Interface extends EventEmitter {
         input.removeListener('end', onEnd);
       });
     }
+    if (signal) this.once('close', addAbortListener(signal, () => this.close())[Symbol.dispose]);
     input.resume();
   }
 
@@ -328,7 +331,23 @@ export class Interface extends EventEmitter {
   }
 
   question(query, options, cb) {
-    this._question(query, typeof options === 'function' ? options : cb);
+    if (typeof options === 'function') cb = options;
+    const signal = options?.signal;
+    if (!signal) return this._question(query, cb);
+    validateAbortSignal(signal, 'options.signal');
+    if (signal.aborted) return;
+    const listener = addAbortListener(signal, () => this._questionCancel());
+    this._question(query, line => {
+      listener[Symbol.dispose]();
+      cb(line);
+    });
+  }
+
+  _questionCancel() {
+    if (!this._questionCallback) return;
+    this._questionCallback = null;
+    this.setPrompt(this._oldPrompt);
+    this.clearLine();
   }
 
   _question(query, cb) {
