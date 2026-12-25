@@ -58,10 +58,10 @@ const respond = (slot, method, response) => {
   const body = response._source ? response.body : response._body ?? '';
   const noBody = method === 'HEAD' || response.status === 204 || response.status === 304;
   if (body instanceof ReadableStream && !noBody) {
-    uws.writeHead(slot, statusLine(response), headers, -1, true);
+    uws.writeHead(slot, statusLine(response), headers, -1, true, true);
     return pipeBody(slot, body.getReader());
   }
-  uws.end(slot, statusLine(response), headers, body, noBody, noBody && method === 'HEAD' ? (typeof body === 'string' ? utf8Length(body) : body.byteLength) : -1, false);
+  uws.end(slot, statusLine(response), headers, body, noBody, noBody && method === 'HEAD' ? (typeof body === 'string' ? utf8Length(body) : body.byteLength) : -1, false, true);
 };
 
 export const serve = options => {
@@ -79,7 +79,7 @@ export const serve = options => {
       if (response instanceof Response) return respond(slot, 'GET', response);
     }
     writeFd(2, `${err?.stack ?? err}\n`);
-    uws.end(slot, '500 Internal Server Error', [], 'Internal Server Error', false, false);
+    uws.end(slot, '500 Internal Server Error', [], 'Internal Server Error', false, -1, false, true);
   };
 
   const conns = new Set();
@@ -93,7 +93,7 @@ export const serve = options => {
 
   const onRequest = (slot, method, url, raw, flags, body, host) => {
     if ((flags & (NO_HOST | HTTP_1_0)) === NO_HOST) {
-      uws.end(slot, '400 Bad Request', [ 'connection', 'close' ], '', false, -1, true);
+      uws.end(slot, '400 Bad Request', [ 'connection', 'close' ], '', false, -1, true, true);
       return uws.release(slot);
     }
     const request = incomingRequest(method, `http://${host ?? `localhost:${server.port}`}${url}`, raw, body);

@@ -467,6 +467,21 @@ void conn_close(int conn, bool end) {
   us_socket_timeout(SSL, s, 10);
 }
 
+// status and headers, returns whether there is a transfer-encoding
+template <bool SSL>
+bool write_fields(uWS::HttpResponse<SSL> *res, std::string_view status, const char **headers, const size_t *header_lens, int header_count, bool date) {
+  bool transfer_encoding = false;
+  res->writeStatus(status);
+  for (int i = 0; i < header_count; i += 2) {
+    const std::string_view name(headers[i], header_lens[i]);
+    if (name.size() == 4 && strncasecmp(name.data(), "date", 4) == 0) date = false;
+      else if (name.size() == 17 && strncasecmp(name.data(), "transfer-encoding", 17) == 0) transfer_encoding = true;
+    res->writeHeader(name, std::string_view(headers[i + 1], header_lens[i + 1]));
+  }
+  if (!date) res->skipDate();
+  return transfer_encoding;
+}
+
 // a finished response, uWS's close writes its header mid-body
 template <bool SSL>
 bool responded(int slot, bool close) {
@@ -591,14 +606,13 @@ void porf_uws_release(int slot) {
 // whole response: status, header pairs, body; no_body (head, 204, 304) sends none, with reported (>= 0) as its length
 // 0 if some is still buffered, WRITABLE follows
 int porf_uws_end(int slot, const char *status, size_t status_len, const char **headers, const size_t *header_lens, int header_count,
-  const char *body, size_t body_len, int no_body, double reported, int close) {
+  const char *body, size_t body_len, int no_body, double reported, int close, int date) {
   if (!live(slot)) return 1;
   slots[slot].done = true;
   bool out = true;
   with_res(slot, [&]<bool SSL>(uWS::HttpResponse<SSL> *res) {
     res->cork([=]() {
-      res->writeStatus(std::string_view(status, status_len));
-      for (int i = 0; i < header_count; i += 2) res->writeHeader(std::string_view(headers[i], header_lens[i]), std::string_view(headers[i + 1], header_lens[i + 1]));
+      write_fields(res, std::string_view(status, status_len), headers, header_lens, header_count, date != 0);
       if (!no_body) res->end(std::string_view(body, body_len));
         else if (reported >= 0) res->endWithoutBody((size_t)reported);
         else res->endWithoutBody(std::nullopt);
@@ -608,13 +622,12 @@ int porf_uws_end(int slot, const char *status, size_t status_len, const char **h
   return out;
 }
 
-void porf_uws_write_head(int slot, const char *status, size_t status_len, const char **headers, const size_t *header_lens, int header_count, double total, int has_body) {
+void porf_uws_write_head(int slot, const char *status, size_t status_len, const char **headers, const size_t *header_lens, int header_count, double total, int has_body, int date) {
   if (!live(slot)) return;
   with_res(slot, [=](auto *res) {
     res->cork([=]() {
-      res->writeStatus(std::string_view(status, status_len));
-      for (int i = 0; i < header_count; i += 2) res->writeHeader(std::string_view(headers[i], header_lens[i]), std::string_view(headers[i + 1], header_lens[i + 1]));
-      res->endHead(total >= 0 ? std::optional<uintmax_t>((uintmax_t)total) : std::nullopt, has_body != 0);
+      const bool transfer_encoding = write_fields(res, std::string_view(status, status_len), headers, header_lens, header_count, date != 0);
+      res->endHead(total >= 0 ? std::optional<uintmax_t>((uintmax_t)total) : std::nullopt, has_body != 0, transfer_encoding);
     });
   });
 }

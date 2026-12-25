@@ -1,0 +1,51 @@
+diff --git a/src/HttpResponse.h b/src/HttpResponse.h
+index bb37bc1..fc0b3b9 100644
+--- a/src/HttpResponse.h
++++ b/src/HttpResponse.h
+@@ -76,8 +76,7 @@ private:
+ 
+     /* Called only once per request */
+     void writeMark() {
+-        /* Date is always written */
+-        writeHeader("Date", std::string_view(((LoopData *) us_loop_ext(us_socket_context_loop(SSL, (us_socket_context(SSL, (us_socket_t *) this)))))->date, 29));
++        if (!(getHttpResponseData()->state & HttpResponseData<SSL>::HTTP_NO_DATE)) writeHeader("Date", std::string_view(((LoopData *) us_loop_ext(us_socket_context_loop(SSL, (us_socket_context(SSL, (us_socket_t *) this)))))->date, 29));
+ 
+         /* You can disable this altogether */
+ #ifndef UWS_HTTPRESPONSE_NO_WRITEMARK
+@@ -461,15 +460,20 @@ public:
+         return {ok, hasResponded()};
+     }
+ 
++    /* The app's own headers have a date, or it wants none */
++    void skipDate() {
++        getHttpResponseData()->state |= HttpResponseData<SSL>::HTTP_NO_DATE;
++    }
++
+     /* Ends the head with the body still to come: of the reported length, chunked without one */
+-    void endHead(std::optional<uintmax_t> reportedContentLength, bool hasBody) {
++    void endHead(std::optional<uintmax_t> reportedContentLength, bool hasBody, bool hasTransferEncoding) {
+         writeStatus(HTTP_200_OK);
+         writeMark();
+ 
+         HttpResponseData<SSL> *httpResponseData = getHttpResponseData();
+ 
+         if (hasBody && !reportedContentLength) {
+-            writeHeader("Transfer-Encoding", "chunked");
++            if (!hasTransferEncoding) writeHeader("Transfer-Encoding", "chunked");
+             httpResponseData->state |= HttpResponseData<SSL>::HTTP_WRITE_CALLED | HttpResponseData<SSL>::HTTP_HEAD_ENDED;
+         } else {
+             if (reportedContentLength) {
+diff --git a/src/HttpResponseData.h b/src/HttpResponseData.h
+index f0cd9bc..b3ef434 100644
+--- a/src/HttpResponseData.h
++++ b/src/HttpResponseData.h
+@@ -70,7 +70,8 @@ private:
+         HTTP_END_CALLED = 4, // used
+         HTTP_RESPONSE_PENDING = 8, // used
+         HTTP_CONNECTION_CLOSE = 16, // used
+-        HTTP_HEAD_ENDED = 32 // head is out and no chunk has followed it yet
++        HTTP_HEAD_ENDED = 32, // head is out and no chunk has followed it yet
++        HTTP_NO_DATE = 64 // the date is the app's
+     };
+ 
+     /* Per socket event handlers */

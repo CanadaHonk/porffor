@@ -13,8 +13,8 @@ int porf_uws_listen(int app, const char *host, int port, const char *path, int f
 void porf_uws_close(int app);
 void porf_uws_ref(int app, int ref);
 void porf_uws_release(int slot);
-int porf_uws_end(int slot, const char *status, size_t status_len, const char **headers, const size_t *header_lens, int header_count, const char *body, size_t body_len, int no_body, double reported, int close);
-void porf_uws_write_head(int slot, const char *status, size_t status_len, const char **headers, const size_t *header_lens, int header_count, double total, int has_body);
+int porf_uws_end(int slot, const char *status, size_t status_len, const char **headers, const size_t *header_lens, int header_count, const char *body, size_t body_len, int no_body, double reported, int close, int date);
+void porf_uws_write_head(int slot, const char *status, size_t status_len, const char **headers, const size_t *header_lens, int header_count, double total, int has_body, int date);
 int porf_uws_write(int slot, const char *data, size_t len, double total);
 int porf_uws_finish(int slot, const char *data, size_t len, double total, int close);
 void porf_uws_write_continue(int slot);
@@ -247,7 +247,7 @@ export const release = slot => {
 };
 
 // noBody: none sent, reported is its length unless -1. false if still buffered
-export const end = (slot, status, headers, body, noBody, reported, closeConnection) => {
+export const end = (slot, status, headers, body, noBody, reported, closeConnection, date) => {
   const length = typeof body === 'string' ? 0 : body.byteLength;
   let ok = 1;
   nested++;
@@ -258,7 +258,7 @@ export const end = (slot, status, headers, body, noBody, reported, closeConnecti
   const char *body_data = porf_uws_text(${body}, &body_len, &body_owned, 1);
   porf_uws_pairs pairs;
   porf_uws_pairs_of(${headers}, &pairs);
-  ${ok} = porf_uws_end((int)porf_jv_val(${slot}), status_text, status_len, pairs.ptrs, pairs.lens, pairs.n, body_data, body_len, (int)porf_jv_val(${noBody}), porf_jv_val(${reported}), (int)porf_jv_val(${closeConnection}));
+  ${ok} = porf_uws_end((int)porf_jv_val(${slot}), status_text, status_len, pairs.ptrs, pairs.lens, pairs.n, body_data, body_len, (int)porf_jv_val(${noBody}), porf_jv_val(${reported}), (int)porf_jv_val(${closeConnection}), (int)porf_jv_val(${date}));
   porf_uws_pairs_free(&pairs);
   free(status_owned);
   free(body_owned);
@@ -268,14 +268,14 @@ export const end = (slot, status, headers, body, noBody, reported, closeConnecti
 };
 
 // total: content-length or -1 for chunked
-export const writeHead = (slot, status, headers, total, hasBody) => {
+export const writeHead = (slot, status, headers, total, hasBody, date) => {
   Porffor.c`{
   size_t status_len;
   char *status_owned = NULL;
   const char *status_text = porf_uws_text(${status}, &status_len, &status_owned, 0);
   porf_uws_pairs pairs;
   porf_uws_pairs_of(${headers}, &pairs);
-  porf_uws_write_head((int)porf_jv_val(${slot}), status_text, status_len, pairs.ptrs, pairs.lens, pairs.n, porf_jv_val(${total}), (int)porf_jv_val(${hasBody}));
+  porf_uws_write_head((int)porf_jv_val(${slot}), status_text, status_len, pairs.ptrs, pairs.lens, pairs.n, porf_jv_val(${total}), (int)porf_jv_val(${hasBody}), (int)porf_jv_val(${date}));
   porf_uws_pairs_free(&pairs);
   free(status_owned);
 }`;

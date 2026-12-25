@@ -1131,35 +1131,45 @@ U._maybeRelease = function () {
   if (!socket.destroyed && !this._closeConnection && socket._held === null) socket._wait();
 };
 
-// keep what uWebSockets writes itself (framing and date) out of the header list
-const own = new Set([ 'content-length', 'transfer-encoding', 'connection', 'keep-alive', 'date' ]);
+// the user's framing headers, OWN_CHUNKED for their transfer-encoding
+const CONNECTION = 1, KEEP_ALIVE = 2, TRANSFER_ENCODING = 4, OWN_CHUNKED = -2;
 
 U._storeHeader = function (firstLine, headers) {
   const list = [];
+  let own = 0;
   eachHeader(headers, this._outHeaders, (name, value, validate) => {
     if (validate) {
       validateHeaderName(name);
       validateHeaderValue(name, value);
     }
     const key = name.toLowerCase();
-    if (own.has(key)) {
-      if (key === 'content-length') this._total = +value;
-        else if (key === 'connection' && /(^|,)\s*close\s*(,|$)/i.test(value)) this._closeConnection = true;
+    if (key === 'content-length') {
+      // uWebSockets writes it
+      this._total = +value;
       return;
+    }
+    if (key === 'connection') {
+      own |= CONNECTION;
+      if (RE_CONN_CLOSE.test(value)) this._closeConnection = true;
+    } else if (key === 'keep-alive') own |= KEEP_ALIVE;
+    else if (key === 'transfer-encoding') {
+      own |= TRANSFER_ENCODING;
+      if (!RE_TE_CHUNKED.test(value)) value = `${value}, chunked`;
     }
     if (Array.isArray(value)) for (const v of value) list.push(name, String(v));
       else list.push(name, String(value));
   });
+  if ((own & TRANSFER_ENCODING) !== 0) this._total = OWN_CHUNKED;
   // a closing server answers what it still has and lets the connections go
   if (this._closeConnection || !this.shouldKeepAlive || !this._server._listen) {
     this._closeConnection = true;
-    list.push('Connection', 'close');
-  } else {
+    if ((own & CONNECTION) === 0) list.push('Connection', 'close');
+  } else if ((own & CONNECTION) === 0) {
     list.push('Connection', 'keep-alive');
-    if (this._server.keepAliveTimeout > 0) list.push('Keep-Alive', `timeout=${Math.floor(this._server.keepAliveTimeout / 1000)}`);
+    if ((own & KEEP_ALIVE) === 0 && this._server.keepAliveTimeout > 0) list.push('Keep-Alive', `timeout=${Math.floor(this._server.keepAliveTimeout / 1000)}`);
   }
   // http/1.0 has no chunked bodies: one of unknown length goes out whole at the end
-  if (this.req.httpVersionMinor === 0 && this._total < 0) this._buffered = [];
+  if (this.req.httpVersionMinor === 0 && this._total === -1) this._buffered = [];
   this._status = `${this.statusCode} ${this.statusMessage}`;
   this._list = list;
   this._header = firstLine;
@@ -1173,7 +1183,7 @@ U.flushHeaders = function () {
   if (!this._header) this._implicitHeader();
   if (this._headerSent || this._buffered !== null) return;
   this._headerSent = true;
-  uws.writeHead(this._slot, this._status, this._list, this._total, this._hasBody);
+  uws.writeHead(this._slot, this._status, this._list, this._total, this._hasBody, this.sendDate);
 };
 
 U.write = function (chunk, encoding, callback) {
@@ -1234,8 +1244,9 @@ U.end = function (chunk, encoding, callback) {
   this._bytesWritten += byteLength(body);
   this.finished = true;
   this._responseDone = true;
+  if (this._total === OWN_CHUNKED && this._hasBody) this.flushHeaders();
   const ok = this._headerSent ? uws.finish(this._slot, body, this._total, this._closeConnection) :
-    uws.end(this._slot, this._status, this._list, body, !this._hasBody, this._total, this._closeConnection);
+    uws.end(this._slot, this._status, this._list, body, !this._hasBody, this._total, this._closeConnection, this.sendDate);
   this._headerSent = true;
   if (!ok) this.socket._flushed(false, err => this._sent(err));
   this._maybeRelease();
