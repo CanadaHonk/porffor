@@ -269,22 +269,21 @@ export let isMainThread = true, parentPort = null, workerData = null, threadId =
 const readLine = fd => {
   let line;
   Porffor.c`{
-  size_t cap = 4096;
-  char *buf = malloc(cap);
-  ssize_t n = 0, end = -1;
-  const struct timespec nap = { 0, 1000000 };
-  fcntl((i32)porf_jv_val(${fd}), F_SETFL, fcntl((i32)porf_jv_val(${fd}), F_GETFL) & ~O_NONBLOCK);
-  while (end < 0) {
-    n = recv((i32)porf_jv_val(${fd}), buf, cap, MSG_PEEK);
+  const i32 f = (i32)porf_jv_val(${fd});
+  size_t cap = 65536, len = 0;
+  char *buf = malloc(cap), *end = NULL;
+  fcntl(f, F_SETFL, fcntl(f, F_GETFL) & ~O_NONBLOCK);
+  while (!end) {
+    if (len == cap) buf = realloc(buf, cap *= 2);
+    char *at = buf + len;
+    ssize_t n = recv(f, at, cap - len, MSG_PEEK);
     if (n <= 0) break;
-    for (ssize_t i = 0; i < n; i++) if (buf[i] == '\n') { end = i; break; }
-    if (end < 0 && (size_t)n == cap) buf = realloc(buf, cap *= 2);
-      else if (end < 0) nanosleep(&nap, NULL);
+    end = memchr(at, '\n', n);
+    if (end) n = end + 1 - at;
+    recv(f, at, n, 0);
+    len += n;
   }
-  if (end >= 0) {
-    recv((i32)porf_jv_val(${fd}), buf, end + 1, 0);
-    ${line} = porf_node_str(buf, end);
-  } else ${line} = porf_node_str("{}", 2);
+  ${line} = end ? porf_node_str(buf, end - buf) : porf_node_str("{}", 2);
   free(buf);
 }`;
   return line;
