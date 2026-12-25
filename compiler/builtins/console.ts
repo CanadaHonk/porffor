@@ -110,6 +110,7 @@ export const __Porffor_className = (arg: any): any => {
 
 // values being printed, for cycles
 let printStack: any = 0;
+let printDepth: number = 2;
 
 export const __Porffor_printEnter = (arg: any): boolean => {
   if (printStack == 0) printStack = Porffor.array.new(4);
@@ -120,6 +121,12 @@ export const __Porffor_printEnter = (arg: any): boolean => {
       Porffor.printStatic('[Circular]');
       return false;
     }
+  }
+  if (len > printDepth) {
+    Porffor.printStatic('[');
+    __Porffor_printString(Porffor.type(arg) == Porffor.TYPES.object ? (__Porffor_className(arg) ?? 'Object: null prototype') : Porffor.typeName(Porffor.type(arg)));
+    Porffor.printStatic(']');
+    return false;
   }
   Porffor.array.fastPush(stack, arg);
   return true;
@@ -594,15 +601,9 @@ export const __console_assert = (assertion: any, ...args: any[]): void => {
   Porffor.printStatic('\n');
 };
 
-export const __Porffor_dirObject = (obj: any, colors: boolean, depth: number, showHidden: boolean): void => {
+export const __Porffor_dirObject = (obj: any, colors: boolean, showHidden: boolean): void => {
   if (Porffor.type(obj) != Porffor.TYPES.object || obj == null) {
     __Porffor_print(obj, colors);
-    return;
-  }
-
-  // nested past depth, like node
-  if (depth < 0) {
-    Porffor.printStatic('[Object]');
     return;
   }
 
@@ -624,7 +625,7 @@ export const __Porffor_dirObject = (obj: any, colors: boolean, depth: number, sh
     if (hidden) Porffor.printStatic(']');
     Porffor.printStatic(': ');
 
-    __Porffor_dirObject(__Porffor_object_get(obj, key), colors, depth - 1, showHidden);
+    __Porffor_dirObject(__Porffor_object_get(obj, key), colors, showHidden);
 
     if (i < keysLen - 1) Porffor.printStatic(', ');
   }
@@ -635,20 +636,20 @@ export const __Porffor_dirObject = (obj: any, colors: boolean, depth: number, sh
 
 export const __console_dir = (obj: any, options: any): void => {
   let colors: boolean = __Porffor_consoleColors();
-  let depth: number = 2;
   let showHidden: boolean = false;
 
   if (options) {
     if (options.colors !== undefined) colors = options.colors;
     // depth: null recurses all the way, like node
-    if (options.depth === null) depth = Infinity;
-      else if (options.depth !== undefined) depth = options.depth;
+    if (options.depth === null) printDepth = Infinity;
+      else if (options.depth !== undefined) printDepth = options.depth;
     if (options.showHidden !== undefined) showHidden = options.showHidden;
   }
 
   __Porffor_consoleIndent();
   if (printStack != 0) (printStack as any[]).length = 0;
-  __Porffor_dirObject(obj, colors, depth, showHidden);
+  __Porffor_dirObject(obj, colors, showHidden);
+  printDepth = 2;
   Porffor.printStatic('\n');
 };
 
