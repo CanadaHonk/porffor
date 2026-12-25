@@ -5150,6 +5150,7 @@ static inline i32 porf_jv_eq(jsval a, jsval b) {
 static inline i32 porf_truthy_of(jsval v) {
   if (v.type == ${TYPES.number}) return v.val == v.val && v.val != 0.0;
   if (v.type == ${TYPES.string} || v.type == ${TYPES.bytestring}) return *(u32*)(MEM + (u32)v.val) != 0u;
+  if (v.type == ${TYPES.bigint}) return v.val != 0.0;
   // Boolean/Number objects hold their primitive inline but are always truthy
   return (u32)v.val != 0u || v.type == ${TYPES.booleanobject} || v.type == ${TYPES.numberobject};
 }
