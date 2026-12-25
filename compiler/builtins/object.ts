@@ -199,8 +199,7 @@ export const __Object_prototype_hasOwnProperty = function (this: any, prop: any)
     if (__Porffor_object_find(obj, p, __Porffor_object_hash(p)) != 0) return true;
   }
 
-  const keys: any[] = __Object_keys(this);
-  return Porffor.callThis(__Array_prototype_includes, keys, p);
+  return false;
 };
 
 export const __Object_hasOwn = (obj: any, prop: any): boolean => {
@@ -319,11 +318,23 @@ export const __Object_prototype_propertyIsEnumerable = function (this: any, prop
 
   const p: any = ecma262.ToPropertyKey(prop);
 
+  if (Porffor.comptime.flag`hasFunc.Proxy`) {
+    if (Porffor.type(this) == Porffor.TYPES.proxy) {
+      const desc: any = __Porffor_proxy_getOwnPropertyDescriptor(this, p);
+      return desc !== undefined && !!desc.enumerable;
+    }
+  }
+
   if (Porffor.type(this) == Porffor.TYPES.object) {
     const slot: i32 = __Porffor_object_find(this, p, __Porffor_object_hash(p));
     if (slot == 0) return false;
 
     return (__Porffor_object_slotFlags(this, slot - 1) & 0b0100) != 0;
+  }
+
+  if (Porffor.fastAnd(Porffor.type(this) >= Porffor.TYPES.uint8clampedarray, Porffor.type(this) <= Porffor.TYPES.float64array)) {
+    const n: any = __Porffor_typedArray_numericKey(p);
+    if (Porffor.type(n) == Porffor.TYPES.number) return __Porffor_typedArray_validIndex(this, n);
   }
 
   if (Porffor.type(this) == Porffor.TYPES.array) {
@@ -344,8 +355,7 @@ export const __Object_prototype_propertyIsEnumerable = function (this: any, prop
     if (slot != 0) return (__Porffor_object_slotFlags(obj, slot - 1) & 0b0100) != 0;
   }
 
-  const keys: any[] = __Object_keys(this);
-  return Porffor.callThis(__Array_prototype_includes, keys, p);
+  return false;
 };
 
 
