@@ -716,41 +716,49 @@ export const __console_countReset = (label: any): void => {
 
 const timeMap = new Map();
 export const __console_time = (label: any): void => {
-  label ??= 'default';
-
-  // warn if label already exists
+  label = label === undefined ? 'default' : ecma262.ToString(label);
   if (timeMap.has(label)) {
-    Porffor.printStatic("Warning: Timer '");
-    __Porffor_consolePrint(label);
-    Porffor.printStatic("' already exists for console.time()\n");
+    __Porffor_consolePrintErr([ "Warning: Label '" + label + "' already exists for console.time()" ]);
+    return;
   }
 
   timeMap.set(label, performance.now());
 };
 
-export const __console_timeLog = (label: any): void => {
-  label ??= 'default';
-  __Porffor_consoleIndent();
-
-  const val = timeMap.get(label);
-  if (val === undefined) {
-    Porffor.printStatic("Timer '");
-    __Porffor_consolePrint(label);
-    Porffor.printStatic("' does not exist\n");
+export const __Porffor_consoleTime = (method: bytestring, label: any, args: any[]): void => {
+  const start: any = timeMap.get(label);
+  if (start === undefined) {
+    __Porffor_consolePrintErr([ "Warning: No such label '" + label + "' for console." + method + '()' ]);
     return;
   }
 
-  __Porffor_consolePrint(label);
-  Porffor.printStatic(': ');
+  // like node: 1.234ms, 1.234s, 1:02.345 (m:ss.mmm), 1:02:03 (h:mm:ss)
+  const ms: number = performance.now() - start;
+  let elapsed: any;
+  if (ms < 1000) {
+    elapsed = ecma262.ToString(Number(Porffor.callThis(__Number_prototype_toFixed, ms, 3))) + 'ms';
+  } else if (ms < 60000) {
+    elapsed = Porffor.callThis(__Number_prototype_toFixed, ms / 1000, 3) + 's';
+  } else {
+    const hours: number = Math.floor(ms / 3600000);
+    const minutes: number = Math.floor(ms / 60000) % 60;
+    let seconds: any = Porffor.callThis(__Number_prototype_toFixed, ms / 1000 % 60, hours > 0 ? 0 : 3);
+    if (ms / 1000 % 60 < 10) seconds = '0' + seconds;
+    if (hours > 0) elapsed = hours + (minutes < 10 ? ':0' : ':') + minutes + ':' + seconds + ' (h:mm:ss)';
+      else elapsed = minutes + ':' + seconds + ' (m:ss.mmm)';
+  }
 
-  const elapsed: number = performance.now() - val;
-  Porffor.c`printf("%.15g", ${elapsed});`;
-  Porffor.printStatic(' ms\n');
+  args.unshift(label + ': ' + elapsed);
+  __Porffor_consolePrintArgs(args);
+};
+
+export const __console_timeLog = (label: any, ...args: any[]): void => {
+  label = label === undefined ? 'default' : ecma262.ToString(label);
+  __Porffor_consoleTime('timeLog', label, args);
 };
 
 export const __console_timeEnd = (label: any): void => {
-  label ??= 'default';
-
-  __console_timeLog(label);
+  label = label === undefined ? 'default' : ecma262.ToString(label);
+  __Porffor_consoleTime('timeEnd', label, Porffor.array.new(1));
   timeMap.delete(label);
 };
