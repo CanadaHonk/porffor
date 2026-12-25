@@ -4843,8 +4843,6 @@ typedef u64 jsbits;
 ${st}u8* PORF_SET_ONCE porf_mem;
 #define MEM porf_mem
 #define PORF_NOINLINE __attribute__((noinline))
-// only referenced from the thunk table
-#define PORF_THK_ATTR __attribute__((noinline, used))
 #define PORF_STR2_(x) #x
 #define PORF_STR_(x) PORF_STR2_(x)
 #define PORF_ASYM(x) PORF_STR_(__USER_LABEL_PREFIX__) #x
@@ -4855,6 +4853,12 @@ ${st}u8* PORF_SET_ONCE porf_mem;
 #else
 #define PORF_THK_REL 0
 #endif
+#endif
+// only asm references them, otherwise unused ones can be stripped
+#if PORF_THK_REL
+#define PORF_THK_ATTR __attribute__((noinline, used))
+#else
+#define PORF_THK_ATTR PORF_NOINLINE
 #endif
 // js functions take and return a jsval's number in a float register and its type in a general one
 #if defined(__clang__) && defined(__aarch64__)
