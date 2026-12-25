@@ -930,7 +930,7 @@ const vmModule = (code, id) => {
 };
 
 export default (entrySource, entryFile, opts = {}) => {
-  const modules = new Map();
+  const modules = new Map(), ids = new Set();
   const vmSources = new Map();
   const requireSites = [];
   const runtimeImportSites = [];
@@ -949,7 +949,10 @@ export default (entrySource, entryFile, opts = {}) => {
 
     source ??= file.startsWith('data:') ? dataSource(file) : (runtime && file in runtime) ? runtime[file] : fs.readFileSync(file, 'utf8');
     const rel = file.startsWith(entryDir + '/') ? file.slice(entryDir.length + 1) : file;
-    mod = { file, rel, src: source, id: hashId(kind === 'text' ? key : rel), entry, esm: true, exports: new Map(), stars: [], imports: [], deps: [], body: null, nsUsed: false };
+    let id = hashId(kind === 'text' ? key : rel);
+    while (ids.has(id)) id = hashId(id + rel);
+    ids.add(id);
+    mod = { file, rel, src: source, id, entry, esm: true, exports: new Map(), stars: [], imports: [], deps: [], body: null, nsUsed: false };
 
     if (kind === 'json' || kind === 'text') {
       modules.set(key, mod);
