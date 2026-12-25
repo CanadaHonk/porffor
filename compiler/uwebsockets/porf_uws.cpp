@@ -63,6 +63,7 @@ struct Slot {
 
 struct Conn {
   us_socket_t *s = nullptr;
+  int app = -1;
   bool ssl = false;
   int slot = -1;
   // when its next request started arriving (uv_now), 0 once it is in
@@ -75,6 +76,7 @@ struct App {
   void *app = nullptr;
   bool ssl = false;
   us_listen_socket_t *listen = nullptr;
+  size_t max_header_size = 16384;
   bool buffer_bodies = false;
   bool sni = false;
 };
@@ -322,6 +324,7 @@ void on_connection(int app, uWS::HttpResponse<SSL> *res, int opened) {
       conns.emplace_back();
     }
     conns[conn].s = s;
+    conns[conn].app = app;
     conns[conn].ssl = SSL;
     conns[conn].slot = -1;
     conns[conn].started = uv_now(loop);
@@ -347,11 +350,12 @@ void on_connection(int app, uWS::HttpResponse<SSL> *res, int opened) {
   porf_uws_on_event(CLOSE, conn, nullptr, 0, 0);
 }
 
-// reads between requests start the next one (headersTimeout)
+// before a read is parsed: reads between requests start the next one (headersTimeout)
 void on_data(int, void *s) {
   const auto it = conn_ids.find((us_socket_t *)s);
   if (it == conn_ids.end()) return;
   Conn &c = conns[it->second];
+  uWS::MAX_FALLBACK_SIZE = apps[c.app].max_header_size;
   if (c.started == 0 && (c.slot < 0 || slots[c.slot].conn != it->second || slots[c.slot].released)) c.started = uv_now(loop);
 }
 
@@ -469,9 +473,8 @@ void *porf_uws_ssl(int conn) {
 }
 #endif
 
-// the header size limit, shared by all servers
-void porf_uws_max_header_size(double size) {
-  uWS::MAX_FALLBACK_SIZE = (size_t)size;
+void porf_uws_max_header_size(int app, double size) {
+  apps[app].max_header_size = (size_t)size;
 }
 
 // the bound port (0 for a unix socket path), or -errno if listening failed

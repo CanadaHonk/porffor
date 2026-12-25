@@ -651,7 +651,7 @@ S.listen = function (...args) {
 
   if (this._app === -1) this._app = uws.createApp(false, this);
     else uws.adopt(this._app, this);
-  uws.maxHeaderSize(this.maxHeaderSize);
+  uws.maxHeaderSize(this._app, this.maxHeaderSize || maxHeaderSize);
   const bound = uws.listen(this._app, host === '::' || host === '0.0.0.0' ? '' : host, port, path);
   if (bound < 0) {
     const err = path === undefined ? uvExceptionWithHostPort(bound, 'listen', host || '::', port) : uvException(bound, 'listen', path);

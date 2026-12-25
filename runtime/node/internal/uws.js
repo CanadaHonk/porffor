@@ -7,7 +7,7 @@ Porffor.link`uws`;
 
 Porffor.c`
 int porf_uws_app_new(void *uv_loop, int buffer_bodies, int ssl);
-void porf_uws_max_header_size(double size);
+void porf_uws_max_header_size(int app, double size);
 int porf_uws_listen(int app, const char *host, int port, const char *path);
 void porf_uws_close(int app);
 void porf_uws_ref(int app, int ref);
@@ -199,8 +199,8 @@ export const adopt = (app, server) => {
   contexts[app] = server === undefined ? undefined : __Porffor_promise_getContext();
 };
 
-export const maxHeaderSize = size => {
-  Porffor.c`porf_uws_max_header_size(porf_jv_val(${size}));`;
+export const maxHeaderSize = (app, size) => {
+  Porffor.c`porf_uws_max_header_size((int)porf_jv_val(${app}), porf_jv_val(${size}));`;
 };
 
 // the bound port (0 for a path), or a uv error

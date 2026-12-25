@@ -90,7 +90,7 @@ index f595898..7ce002e 100644
  }
  
 -static const size_t MAX_FALLBACK_SIZE = (size_t) atoi(optional_ptr(getenv("UWS_HTTP_MAX_HEADERS_SIZE")).value_or((char *) "4096"));
-+/* set per server (maxHeaderSize) */
++/* set before each read, for its server (maxHeaderSize) */
 +inline size_t MAX_FALLBACK_SIZE = 16384;
 +
 +/* What follows the request being handled, in the buffer being parsed */
