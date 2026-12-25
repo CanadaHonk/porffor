@@ -81,14 +81,6 @@ Object.setPrototypeOf(Writable.prototype, Stream.prototype);
 Object.setPrototypeOf(Writable, Stream);
 Writable.WritableState = WritableState;
 
-// duplexes are writables too
-Object.defineProperty(Writable, Symbol.hasInstance, {
-  value: function (instance) {
-    if (Function.prototype[Symbol.hasInstance].call(this, instance)) return true;
-    return this === Writable && instance?._writableState instanceof WritableState;
-  }
-});
-
 export const writableConstructed = stream => {
   const state = stream._writableState;
   if (!state.writing) clearBuffer(stream, state);

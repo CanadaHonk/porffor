@@ -1,5 +1,6 @@
 import { Buffer } from '../../buffer.js';
-import { Readable, Writable, finished } from '../../stream.js';
+import { Readable, finished } from '../../stream.js';
+import { Writable } from '../streams/writable.js';
 import { nextTick } from '../loop.js';
 import { errOutOfRange } from '../errors.js';
 import * as binding from './binding.js';

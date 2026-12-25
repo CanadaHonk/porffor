@@ -1,6 +1,6 @@
 import { Stream } from './internal/streams/legacy.js';
 import { Readable } from './internal/streams/readable.js';
-import { Writable } from './internal/streams/writable.js';
+import { Writable as WritableBase } from './internal/streams/writable.js';
 import { Duplex } from './internal/streams/duplex.js';
 import { Transform, PassThrough } from './internal/streams/transform.js';
 import { pipeline } from './internal/streams/pipeline.js';
@@ -11,6 +11,14 @@ import { getDefaultHighWaterMark, setDefaultHighWaterMark, isDestroyed, isDistur
 import { newReadableStreamFromStreamReadable, newStreamReadableFromReadableStream } from './internal/webstreams/adapters.js';
 import promises, { pipeline as promisesPipeline, finished as promisesFinished } from './stream/promises.js';
 import { nextTick } from './internal/loop.js';
+
+// duplexes are writables too, defined here as it slows every instanceof
+export const Writable = /* @__PURE__ */ Object.defineProperty(WritableBase, Symbol.hasInstance, {
+  value: function (instance) {
+    if (Function.prototype[Symbol.hasInstance].call(this, instance)) return true;
+    return this === WritableBase && instance?._writableState instanceof WritableBase.WritableState;
+  }
+});
 
 // two duplexes, what is written to one is read from the other
 class DuplexSide extends Duplex {
@@ -75,7 +83,7 @@ Object.defineProperty(pipeline, customPromisify, { value: promisesPipeline });
 Object.defineProperty(eos, customPromisify, { value: promisesFinished });
 
 export {
-  Stream, Readable, Writable, Duplex, Transform, PassThrough, pipeline, compose, eos as finished, destroyer as destroy, addAbortSignal, promises,
+  Stream, Readable, Duplex, Transform, PassThrough, pipeline, compose, eos as finished, destroyer as destroy, addAbortSignal, promises,
   getDefaultHighWaterMark, setDefaultHighWaterMark, isDestroyed, isDisturbed, isErrored, isReadable, isWritable, errorOrDestroy, duplexPair
 };
 export default Stream;
