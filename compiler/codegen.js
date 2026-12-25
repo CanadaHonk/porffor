@@ -1680,9 +1680,12 @@ const generateLogicExp = (scope, decl, valueUnused = false) => {
 };
 
 const getInferred = (scope, name, global = false) => {
-  const isConst = getVarMetadata(scope, name, global)?.kind === 'const';
+  const metadata = getVarMetadata(scope, name, global);
+  const isConst = metadata?.kind === 'const';
   if (global) {
-    if (name in globalInfer && (isConst || inferLoopPrev.length === 0)) return globalInfer[name];
+    // later writes can change it, builtins keep their initial type
+    const settled = metadata && (globalThis.precompile || !metadata.writes || (scope.topLevel && !metadata.foreignWrite) || (metadata.storageType === TYPES.number && globalInfer[name] === TYPES.number));
+    if (name in globalInfer && (isConst || (settled && inferLoopPrev.length === 0))) return globalInfer[name];
   } else if (scope.inferTree) {
     for (let i = scope.inferTree.length - 1; i >= 0; i--) {
       const x = scope.inferTree[i];
@@ -3203,7 +3206,7 @@ const generateVarDstr = (scope, kind, pattern, init, defaultValue, global) => {
       // var/let function exprs need their binding value immediately (e.g. constructor .prototype reads), const stays lazy
       if (kind !== 'const' || hoistRead || hasClosureCaptures(func) || scope.closureOwnLocals?.[name]) {
         allocVar(scope, name, global);
-        setVarMetadata(scope, name, global, { kind });
+        setVarMetadata(scope, name, global, { kind, writes: pattern._writes, foreignWrite: pattern._foreignWrite });
         setLocalWithType(scope, name, global, materializeFunctionValue(scope, func), false, TYPES.function);
       }
 
@@ -3231,7 +3234,7 @@ const generateVarDstr = (scope, kind, pattern, init, defaultValue, global) => {
     const redecl = name in (global ? globals : scope.locals);
     allocVar(scope, name, global, typed?.irType ?? T.jsval);
 
-    const metadata = { kind };
+    const metadata = { kind, writes: pattern._writes, foreignWrite: pattern._foreignWrite };
     if (pattern._appended) metadata.appended = true;
     // read before any write it can observe undefined, so no raw slot
     if (pattern._storageType != null && !(pattern._uninitialized && pattern._storageHazardRef)) {
