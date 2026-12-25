@@ -147,13 +147,15 @@ const recordStorageWrite = (target, value) => {
     const variable = target._resolvedVariable ?? target._variable ?? resolveVariable(target.name);
     if (!variable) return;
 
-    if (variable.node._storageType !== null) {
-      variable.node._storageType = storageExpressionType(value) === TYPES.number ? TYPES.number : null;
-      if (variable.node._storageInt !== false) {
-        const deps = variable.node._storageIntDeps ??= [];
-        variable.node._storageInt = variable.node._storageType != null && storageExpressionInt(value, deps);
-      }
+    if (variable.node._storageType === null) return;
+    if (storageExpressionType(value) !== TYPES.number) {
+      variable.node._storageType = null;
+      return;
     }
+
+    if (!variable.node._storageWrites) numberLocals.push(variable.node);
+    variable.node._storageType = TYPES.number;
+    (variable.node._storageWrites ??= []).push(value);
     return;
   }
 
@@ -187,6 +189,10 @@ const undefinedCheckTarget = (left, right) => {
   if (right?.type === 'Identifier' && left?.type === 'Identifier' && left.name === 'undefined') return right;
 };
 
+// only known in settleStorage
+let mayHaveBigInt = false;
+// an arithmetic operand which makes the result a number
+const givesNumber = type => !mayHaveBigInt || type === TYPES.number || type === TYPES.boolean || type === TYPES.undefined || type === TYPES.string || type === TYPES.bytestring;
 const storageExpressionType = node => {
   if (!node) return null;
   if (node._type != null) return typeof node._type === 'number' ? node._type : null;
@@ -201,7 +207,9 @@ const storageExpressionType = node => {
   if (node.type === 'Identifier') {
     if (node.name === 'undefined') return TYPES.undefined;
     if (node.name === 'NaN' || node.name === 'Infinity') return TYPES.number;
-    return !node._noStorageInfer && (node._resolvedVariable ?? resolveVariable(node.name))?.node?._storageType === TYPES.number ? TYPES.number : null;
+    if (node._withs || node._resolvedVariable?.node._storageType !== TYPES.number) return null;
+    // it may be read before its first write
+    return node._noStorageInfer ? TYPES.undefined : TYPES.number;
   }
 
   if (node.type === 'UnaryExpression') {
@@ -209,10 +217,10 @@ const storageExpressionType = node => {
     if (node.operator === 'void') return TYPES.undefined;
     if (node.operator === 'delete') return TYPES.boolean;
     if (node.operator === 'typeof') return TYPES.bytestring;
-    return TYPES.number;
+    return node.operator === '+' || givesNumber(storageExpressionType(node.argument)) ? TYPES.number : null;
   }
 
-  if (node.type === 'UpdateExpression') return TYPES.number;
+  if (node.type === 'UpdateExpression') return givesNumber(storageExpressionType(node.argument)) ? TYPES.number : null;
 
   if (node.type === 'BinaryExpression' || node.type === 'LogicalExpression') {
     if (BOOL_BINOPS.has(node.operator)) return TYPES.boolean;
@@ -220,7 +228,7 @@ const storageExpressionType = node => {
 
     const l = storageExpressionType(node.left), r = storageExpressionType(node.right);
     if (l === TYPES.bigint || r === TYPES.bigint) return TYPES.bigint;
-    if (node.operator !== '+') return TYPES.number;
+    if (node.operator !== '+') return givesNumber(l) || givesNumber(r) ? TYPES.number : null;
     if (l === TYPES.number && r === TYPES.number) return TYPES.number;
     if (l === TYPES.string || r === TYPES.string) return TYPES.string;
     if (l === TYPES.bytestring && r === TYPES.bytestring) return TYPES.bytestring;
@@ -246,33 +254,45 @@ const storageExpressionType = node => {
 };
 
 // always an int32 when a number: locals only written these can live in an i32
-const storageExpressionInt = (node, deps) => {
+const storageExpressionInt = node => {
   if (node.type === 'Literal') return typeof node.value === 'number' && (node.value | 0) === node.value && !Object.is(node.value, -0);
-  if (node.type === 'Identifier') {
-    const variable = node._noStorageInfer ? null : (node._resolvedVariable ?? resolveVariable(node.name))?.node;
-    if (variable == null || variable._storageInt === false) return false;
-    deps.push(variable);
-    return true;
-  }
+  if (node.type === 'Identifier') return !node._noStorageInfer && node._resolvedVariable?.node._storageInt === true;
 
   if (node.type === 'UnaryExpression') return node.operator === '~' || (node.operator === '-' && node.argument.type === 'Literal' && typeof node.argument.value === 'number' && node.argument.value !== 0 && (-node.argument.value | 0) === -node.argument.value);
   if (node.type === 'BinaryExpression') return [ '|', '&', '^', '<<', '>>' ].includes(node.operator);
   if (node.type === 'AssignmentExpression') {
     const op = node.operator.slice(0, -1);
-    return op === '' ? storageExpressionInt(node.right, deps) : [ '|', '&', '^', '<<', '>>' ].includes(op);
+    return op === '' ? storageExpressionInt(node.right) : [ '|', '&', '^', '<<', '>>' ].includes(op);
   }
-  if (node.type === 'SequenceExpression') return storageExpressionInt(node.expressions.at(-1), deps);
+  if (node.type === 'SequenceExpression') return storageExpressionInt(node.expressions.at(-1));
   return false;
 };
 
-// int32 unless a local it copies from is not
-export const storageInt = (node, seen = new Set()) => {
-  if (node._storageInt !== true || node._storageType !== TYPES.number) return false;
-  if (seen.has(node)) return true;
-  seen.add(node);
-  if (node._storageIntDeps.every(x => storageInt(x, seen))) return true;
-  node._storageInt = false;
-  return false;
+// locals only written numbers so far
+let numberLocals = [];
+// recheck until no write depends on a changed local
+export const settleStorage = bigints => {
+  mayHaveBigInt = bigints;
+  const locals = numberLocals.filter(x => x._storageType !== null);
+  const settle = (key, holds) => {
+    let changed;
+    do {
+      changed = false;
+      for (const x of locals) {
+        if (!x[key] || x._storageWrites.every(holds)) continue;
+        x[key] = null;
+        changed = true;
+      }
+    } while (changed);
+  };
+
+  settle('_storageType', x => storageExpressionType(x) === TYPES.number);
+  for (const x of locals) x._storageInt = x._storageType !== null && x._storageInt !== false;
+  settle('_storageInt', storageExpressionInt);
+
+  for (const x of numberLocals) x._storageWrites = null;
+  numberLocals = [];
+  mayHaveBigInt = false;
 };
 
 const nearestEvalScope = () => {
@@ -797,9 +817,10 @@ const annotate = (node, parent = null, key = null) => {
       break;
 
     case 'UpdateExpression':
+      annotate(node.argument, node, 'argument');
       markWrite(node.argument);
       recordStorageWrite(node.argument, node);
-      break;
+      return;
 
     case 'BinaryExpression': {
       const op = node.operator;
@@ -1174,7 +1195,6 @@ const boxLoopBindings = variables => {
 
     node._boxed = true;
     node._writes = 0;
-    node._storageType = null;
     node._valueRefs = (node._valueRefs ?? 0) + (node._directCallRefs ?? 0);
     node._directCallRefs = 0;
     for (const [ ref, parent, key ] of variable.refs) {

@@ -10,7 +10,7 @@ import {
 } from './ir.js';
 import { BuiltinFuncs, BuiltinVars, fullPrototypes } from './builtins.js';
 import { TYPES, TYPE_FLAGS, TYPE_NAMES, TYPED_ARRAY_TYPES, ITERATOR_TYPES } from './types.js';
-import semantic, { knownValue, unknownValue, storageInt } from './semantic.js';
+import semantic, { knownValue, unknownValue, settleStorage } from './semantic.js';
 import parse from './parse.js';
 import { patternNames } from './modules.js';
 import temporalPolyfillSource from './intl/temporal.js';
@@ -1855,9 +1855,8 @@ const getNodeType = (scope, node) => {
     }
   }
   else if (node.type === 'UpdateExpression') {
-    // identifiers may hold BigInts (see generateUpdate)
     const argType = getNodeType(scope, node.argument);
-    ret = argType === TYPES.bigint ? TYPES.bigint : (argType == null && mayHaveBigInt && node.argument.type === 'Identifier' ? null : TYPES.number);
+    ret = argType === TYPES.bigint ? TYPES.bigint : (argType == null && mayHaveBigInt ? null : TYPES.number);
   }
   else if (node.type === 'MemberExpression' && constMember(node)) ret = getNodeType(scope, constMember(node));
   else if (node.type === 'MemberExpression') {
@@ -2326,6 +2325,7 @@ const generateCall = (scope, decl) => {
       let parsed;
       try {
         parsed = semantic(objectHack(parse(`(function(${fnArgs.join(',')}){${code}})`)), decl._semanticScopes);
+        settleStorage(mayHaveBigInt);
       } catch (e) {
         if (e.name === 'SyntaxError') return internalThrow(scope, 'SyntaxError', e.message);
         throw e;
@@ -3227,7 +3227,7 @@ const generateVarDstr = (scope, kind, pattern, init, defaultValue, global) => {
     // read before any write it can observe undefined, so no raw slot
     if (pattern._storageType != null && !(pattern._uninitialized && pattern._storageHazardRef)) {
       metadata.storageType = pattern._storageType;
-      if (storageInt(pattern)) metadata.storageInt = true;
+      if (pattern._storageInt) metadata.storageInt = true;
     }
     if (init?.type === 'ObjectExpression') {
       metadata.ownProperties = new Set();
@@ -6666,7 +6666,7 @@ const generateFunc = (scope, decl, forceNoExpr = false) => {
           if (variable.node?._storageType !== TYPES.number) continue;
           if (!variable.node._storageInitSeen || variable.node._storageHazardRef) continue;
           if (func.closureOwnLocals?.[localName] || func.closureCaptures?.[localName]) continue;
-          allocVar(func, localName, false, storageInt(variable.node) ? T.i32 : T.f64);
+          allocVar(func, localName, false, variable.node._storageInt ? T.i32 : T.f64);
         }
       }
 
@@ -7206,6 +7206,7 @@ export default (program, opts = {}) => {
   }
   mayHaveBigInt = globalThis.precompile || usesBigInt(program);
   if (mayHaveBigInt) usedTypes.add(TYPES.bigint);
+  settleStorage(mayHaveBigInt);
   definedKeys = collectDefinedKeys(program);
   globalObjectUsed = usesGlobalObject(program, !Prefs.module);
   dynamicScope = false, suspendAt = [];
