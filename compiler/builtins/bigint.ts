@@ -141,7 +141,7 @@ export const __Porffor_bigint_toString = (x: f64, radix: any): string|bytestring
 // 7.1.14 StringToBigInt (str)
 export const __Porffor_bigint_fromStringOrUndefined = (str: string|bytestring): any => {
   try {
-    return __ecma262_ToBigInt(str.trim());
+    return __ecma262_ToBigInt(str);
   } catch {
     return undefined;
   }
@@ -154,7 +154,7 @@ export const __ecma262_ToBigInt = (argument: any): bigint => {
   if (Porffor.type(argument) == Porffor.TYPES.bigint) return argument;
 
   // 1. Let prim be ? ToPrimitive(argument, number).
-  const prim: any = ecma262.ToPrimitive.Number(argument);
+  let prim: any = ecma262.ToPrimitive.Number(argument);
 
   // 2. Return the value that prim corresponds to in Table 12.
   // Table 12: BigInt Conversions
@@ -167,6 +167,7 @@ export const __ecma262_ToBigInt = (argument: any): bigint => {
   //     2. If n is undefined, throw a SyntaxError exception.
   //     3. Return n.
   if ((Porffor.type(prim) | 0b10000000) == Porffor.TYPES.bytestring) {
+    prim = prim.trim();
     // folded literals allow signed radix; StringToBigInt does not
     if ((prim[0] == '-' || prim[0] == '+') && prim.length >= 3 && prim[1] == '0') {
       const prefix: i32 = prim.charCodeAt(2) | 0x20;
