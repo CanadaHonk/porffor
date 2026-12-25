@@ -1158,120 +1158,10 @@ export const __Porffor_string_indexOfLike = (str: any, searchString: any, positi
   return Porffor.callThis(__String_prototype_indexOf, str, searchString, position);
 };
 
-export const __Porffor_string_emptyLike = (str: any) => __Porffor_string_substringLike(str, 0, 0);
-
-export const __Porffor_string_getSubstitution = (str: any, match: any[], position: number, replacement: any) => {
-  replacement = ecma262.ToString(replacement);
-
-  let out: any = __Porffor_string_emptyLike(replacement);
-  let i: i32 = 0;
-  const len: i32 = replacement.length;
-
-  while (i < len) {
-    if (replacement.charCodeAt(i) != 36 || i + 1 >= len) {
-      out = __Porffor_strcat(out, __Porffor_string_substringLike(replacement, i, i + 1));
-      i++;
-      continue;
-    }
-
-    const next: i32 = replacement.charCodeAt(i + 1);
-    if (next == 36) {
-      out = __Porffor_strcat(out, __Porffor_string_substringLike(replacement, i, i + 1));
-      i += 2;
-      continue;
-    }
-
-    if (next == 38) {
-      const matchValue: any = match[0];
-      out = __Porffor_strcat(out, matchValue);
-      i += 2;
-      continue;
-    }
-
-    if (next == 96) {
-      out = __Porffor_strcat(out, __Porffor_string_substringLike(str, 0, position));
-      i += 2;
-      continue;
-    }
-
-    if (next == 39) {
-      const matchValue: any = match[0];
-      const matchLen: i32 = matchValue.length;
-      const thisLen: i32 = str.length;
-      out = __Porffor_strcat(out, __Porffor_string_substringLike(str, position + matchLen, thisLen));
-      i += 2;
-      continue;
-    }
-
-    if (next == 60) { // $<name>
-      const groups: any = match.groups;
-      if (groups !== undefined) {
-        let gt: i32 = -1;
-        for (let j: i32 = i + 2; j < len; j++) {
-          if (replacement.charCodeAt(j) == 62) { gt = j; break; }
-        }
-        if (gt != -1) {
-          const name: any = __Porffor_string_substringLike(replacement, i + 2, gt);
-          const capture: any = Porffor.object.get(groups, name);
-          if (capture !== undefined) out = __Porffor_strcat(out, ecma262.ToString(capture));
-          i = gt + 1;
-          continue;
-        }
-      }
-    }
-
-    if (next >= 48 && next <= 57) {
-      let captureIndex: i32 = next - 48;
-      let consumed: i32 = 2;
-
-      if (i + 2 < len) {
-        const nextNext: i32 = replacement.charCodeAt(i + 2);
-        if (captureIndex != 0 && nextNext >= 48 && nextNext <= 57) {
-          const twoDigit: i32 = captureIndex * 10 + nextNext - 48;
-          if (twoDigit < match.length) {
-            captureIndex = twoDigit;
-            consumed = 3;
-          }
-        }
-      }
-
-      if (captureIndex > 0 && captureIndex < match.length) {
-        const capture: any = match[captureIndex];
-        if (capture !== undefined) out = __Porffor_strcat(out, capture);
-        i += consumed;
-        continue;
-      }
-    }
-
-    out = __Porffor_strcat(out, __Porffor_string_substringLike(replacement, i, i + 1));
-    i++;
-  }
-
-  return out;
-};
-
-export const __Porffor_array_getI32 = (arr: any[], index: i32): any => {
-  return arr[index];
-};
-
-export const __Porffor_string_applyReplacer = (str: any, match: any[], position: number, replaceValue: any) => {
-  if (Porffor.type(replaceValue) == Porffor.TYPES.function) {
-    const len: i32 = match.length;
-    const m0: any = __Porffor_array_getI32(match, 0);
-    if (len <= 1) return ecma262.ToString(replaceValue(m0, position, str));
-    const m1: any = __Porffor_array_getI32(match, 1);
-    if (len == 2) return ecma262.ToString(replaceValue(m0, m1, position, str));
-    const m2: any = __Porffor_array_getI32(match, 2);
-    if (len == 3) return ecma262.ToString(replaceValue(m0, m1, m2, position, str));
-    const m3: any = __Porffor_array_getI32(match, 3);
-    if (len == 4) return ecma262.ToString(replaceValue(m0, m1, m2, m3, position, str));
-    const m4: any = __Porffor_array_getI32(match, 4);
-    if (len == 5) return ecma262.ToString(replaceValue(m0, m1, m2, m3, m4, position, str));
-
-    throw new RangeError('String.prototype.replace callback supports up to 4 capture groups');
-  }
-
-  return __Porffor_string_getSubstitution(str, match, position, replaceValue);
+export const __Porffor_string_replacement = (str: any, matched: any, position: number, replaceValue: any): any => {
+  if (Porffor.type(replaceValue) == Porffor.TYPES.function) return ecma262.ToString(replaceValue(matched, position, str));
+  if (!__Porffor_regex_flagIn(replaceValue, 36)) return replaceValue; // no $
+  return __Porffor_regex_getSubstitution(matched, str, position, Porffor.array.new(0), undefined, replaceValue);
 };
 
 export const __Porffor_string_replace = (str: any, searchValue: any, replaceValue: any) => {
@@ -1291,14 +1181,7 @@ export const __Porffor_string_replace = (str: any, searchValue: any, replaceValu
   const matchIndex: i32 = searchLen == 0 ? 0 : __Porffor_string_indexOfLike(str, searchValue, 0);
   if (matchIndex == -1) return str;
 
-  const match: any[] = Porffor.array.new(1);
-  match[0] = searchValue;
-  match.index = matchIndex;
-  match.input = str;
-
-  let out: any = __Porffor_string_emptyLike(str);
-  out = __Porffor_strcat(out, __Porffor_string_substringLike(str, 0, matchIndex));
-  out = __Porffor_strcat(out, __Porffor_string_applyReplacer(str, match, matchIndex, replaceValue));
+  const out: any = __Porffor_strcat(__Porffor_string_substringLike(str, 0, matchIndex), __Porffor_string_replacement(str, searchValue, matchIndex, replaceValue));
   return __Porffor_strcat(out, __Porffor_string_substringLike(str, matchIndex + searchLen, thisLen));
 };
 
@@ -1331,11 +1214,8 @@ export const __Porffor_string_replaceAll = (str: any, searchValue: any, replaceV
   searchValue = ecma262.ToString(searchValue);
   if (Porffor.type(replaceValue) != Porffor.TYPES.function) replaceValue = ecma262.ToString(replaceValue);
   const searchLen: i32 = searchValue.length;
-  const match: any[] = Porffor.array.new(1);
-  match[0] = searchValue;
-  match.input = str;
 
-  let out: any = __Porffor_string_emptyLike(str);
+  let out: any = '';
   let appendIndex: i32 = 0;
   let searchIndex: i32 = 0;
   let matched: boolean = false;
@@ -1345,9 +1225,8 @@ export const __Porffor_string_replaceAll = (str: any, searchValue: any, replaceV
     if (matchIndex == -1) break;
 
     matched = true;
-    match.index = matchIndex;
     out = __Porffor_strappend(out, __Porffor_string_substringLike(str, appendIndex, matchIndex));
-    out = __Porffor_strappend(out, __Porffor_string_applyReplacer(str, match, matchIndex, replaceValue));
+    out = __Porffor_strappend(out, __Porffor_string_replacement(str, searchValue, matchIndex, replaceValue));
 
     appendIndex = matchIndex + searchLen;
     if (searchLen == 0) {
