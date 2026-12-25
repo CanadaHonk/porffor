@@ -39,10 +39,11 @@ export const __Porffor_object_ownKeys = (_obj: any, kind: i32): any[] => {
   const wantStrings: boolean = (kind & 1) != 0;
   const wantSymbols: boolean = (kind & 2) != 0;
   const enumerableOnly: boolean = (kind & 4) != 0;
+  const wantIndices: boolean = Porffor.fastAnd(wantStrings, (kind & 8) == 0);
 
   const indices: any[] = Porffor.array.new(4);
   let indicesLen: i32 = 0;
-  if (Porffor.fastAnd(wantStrings, Porffor.type(_obj) == Porffor.TYPES.array)) {
+  if (Porffor.fastAnd(wantIndices, Porffor.type(_obj) == Porffor.TYPES.array)) {
     const arrayLen: i32 = (_obj as any[]).length;
     for (let j: i32 = 0; j < arrayLen; j++) {
       if (__Porffor_array_has(_obj as any[], j)) indices[indicesLen++] = j;
@@ -50,7 +51,7 @@ export const __Porffor_object_ownKeys = (_obj: any, kind: i32): any[] => {
   }
 
   const taType: i32 = Porffor.type(_obj);
-  if (Porffor.fastAnd(wantStrings, taType >= Porffor.TYPES.uint8clampedarray, taType <= Porffor.TYPES.float64array)) {
+  if (Porffor.fastAnd(wantIndices, taType >= Porffor.TYPES.uint8clampedarray, taType <= Porffor.TYPES.float64array)) {
     const taLen: i32 = __Porffor_typedArray_length(_obj);
     for (let j: i32 = 0; j < taLen; j++) indices[indicesLen++] = j;
   }
@@ -60,7 +61,7 @@ export const __Porffor_object_ownKeys = (_obj: any, kind: i32): any[] => {
   if (Porffor.type(obj) == Porffor.TYPES.object) {
     const size: i32 = Porffor.IR.loadU16(obj, 0);
 
-    if (wantStrings) {
+    if (wantIndices) {
       for (let n: i32 = 0; n < size; n++) {
         const key: any = __Porffor_object_slotKey(obj, n);
         if (Porffor.type(key) == Porffor.TYPES.symbol) continue;

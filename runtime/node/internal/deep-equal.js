@@ -6,6 +6,7 @@ const isIndex = key => /^(0|[1-9][0-9]*)$/.test(key) && +key < 2 ** 32 - 1;
 const isPrimitive = x => x === null || (typeof x !== 'object' && typeof x !== 'function');
 
 const ownKeys = (obj, strict, skipIndices) => {
+  if (skipIndices && !types.isProxy(obj)) return __Porffor_object_ownKeys(obj, strict ? 0b1111 : 0b1101);
   const keys = skipIndices ? Object.keys(obj).filter(key => !isIndex(key)) : Object.keys(obj);
   if (strict) for (const key of Object.getOwnPropertySymbols(obj)) if (isEnumerable(obj, key)) keys.push(key);
   return keys;
@@ -95,7 +96,9 @@ const objectEqual = (a, b, strict, memos) => {
 
 const arrayEquiv = (a, b, strict, memos) => {
   for (let i = 0; i < a.length; i++) {
-    if (Object.hasOwn(a, i) !== Object.hasOwn(b, i) || !innerDeepEqual(a[i], b[i], strict, memos)) return false;
+    const x = a[i], y = b[i];
+    if ((x === undefined || y === undefined) && Object.hasOwn(a, i) !== Object.hasOwn(b, i)) return false;
+    if (!innerDeepEqual(x, y, strict, memos)) return false;
   }
   return true;
 };

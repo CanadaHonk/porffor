@@ -116,8 +116,7 @@ const getKeys = (value, showHidden) => {
   return [ ...Object.keys(value), ...symbols.filter(key => Object.prototype.propertyIsEnumerable.call(value, key)) ];
 };
 
-const isIndex = key => /^(0|[1-9][0-9]*)$/.test(key) && +key < 2 ** 32 - 1;
-const getOwnNonIndexProperties = (value, showHidden) => getKeys(value, showHidden).filter(key => typeof key === 'symbol' || !isIndex(key));
+const getOwnNonIndexProperties = (value, showHidden) => __Porffor_object_ownKeys(value, showHidden ? 0b1011 : 0b1111);
 
 const getClassBase = (value, constructor, tag) => {
   let base = `class ${(Object.hasOwn(value, 'name') && value.name) || '(anonymous)'}`;
