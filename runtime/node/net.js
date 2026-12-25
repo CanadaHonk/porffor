@@ -192,6 +192,11 @@ const lookupAndConnect = (socket, options) => {
   if (localAddress && !isIP(localAddress)) throw errInvalidIpAddress(localAddress);
   if (typeof options.port !== 'number' && typeof options.port !== 'string') throw errInvalidArgType('options.port', [ 'number', 'string' ], options.port);
   const port = validatePort(options.port);
+  let attemptTimeout = autoSelectFamilyAttemptTimeout;
+  if (options.autoSelectFamilyAttemptTimeout != null) {
+    validateInt32(options.autoSelectFamilyAttemptTimeout, 'options.autoSelectFamilyAttemptTimeout', 1);
+    attemptTimeout = Math.max(options.autoSelectFamilyAttemptTimeout, 10);
+  }
 
   const literal = isIP(host);
   if (literal) {
@@ -224,12 +229,12 @@ const lookupAndConnect = (socket, options) => {
       if (i < other.length) ordered.push(other[i]);
     }
     socket._unrefTimer();
-    connectAll(socket, ordered, port, localAddress, localPort);
+    connectAll(socket, ordered, port, localAddress, localPort, attemptTimeout);
   });
 };
 
 // one address at a time, moving on when one fails or takes too long
-const connectAll = (socket, addresses, port, localAddress, localPort) => {
+const connectAll = (socket, addresses, port, localAddress, localPort, attemptTimeout) => {
   const errors = [];
   const next = () => {
     const attempt = socket._connectAttempt;
@@ -267,7 +272,7 @@ const connectAll = (socket, addresses, port, localAddress, localPort) => {
       socket._connectAttempt.timer = startTimeout(() => {
         errors.push(connectException(uv.ETIMEDOUT, address, port));
         if (socket.connecting) next();
-      }, autoSelectFamilyAttemptTimeout);
+      }, attemptTimeout);
     }
   };
   next();
