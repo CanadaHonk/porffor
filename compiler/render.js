@@ -71,15 +71,15 @@ const RUNTIME_BUILTINS = { toStr: '__ecma262_ToString', iterClose: '__Porffor_it
 const MATH_UNARY = new Set([ 'abs', 'floor', 'ceil', 'trunc', 'sqrt', 'round', 'nearest', 'touint32' ]);
 const uniqueName = (name, used) => {
   if (cleanIdentRe.test(name)) name = name.replace(/\W/g, '_');
-  const prev = used[name];
-  if (prev === undefined) {
-    used[name] = name;
+  let n = used[name];
+  if (n === undefined) {
+    used[name] = 1;
     return name;
   }
-  let cur = prev + '_';
-  while (used[cur] !== undefined) cur += '_';
-  used[name] = cur;
-  used[cur] = cur;
+  let cur;
+  do cur = name + '_' + ++n; while (used[cur] !== undefined);
+  used[name] = n;
+  used[cur] = 1;
   return cur;
 };
 
