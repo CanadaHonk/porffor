@@ -644,7 +644,7 @@ export const connect = (...args) => {
   let options = typeof args[0] === 'object' ? { ...args[0] } : { port: args[0], ...(typeof args[1] === 'string' ? { host: args[1], ...args[2] } : args[1]) };
   options = { rejectUnauthorized: process.env.NODE_TLS_REJECT_UNAUTHORIZED !== '0', ...options, isServer: false };
   options.rejectUnauthorized = options.rejectUnauthorized !== false;
-  const socket = options.socket ?? net.connect(options.path ? { path: options.path } : { ...options, host: options.host ?? 'localhost' });
+  const socket = options.socket ?? net.connect(options.path ? { path: options.path } : { ...options, onread: undefined, host: options.host ?? 'localhost' });
   const tlsSocket = new TLSSocket(socket, options);
   if (callback) tlsSocket.once('secureConnect', callback);
   if (options.timeout) tlsSocket.setTimeout(options.timeout);

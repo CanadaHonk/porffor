@@ -76,6 +76,8 @@ export function Socket(options) {
   this._timer = null;
   this._connectAttempt = null;
   this._pendingData = null;
+  // onread's { callback, makeBuffer, buffer, paused, chunks not copied to it yet, null for the end }
+  this._onread = null;
   // set while idle (an http agent's free socket): anything read then calls it instead
   this._idleGuard = null;
   this._peername = null;
@@ -93,6 +95,12 @@ export function Socket(options) {
   this._noDelay = !!options.noDelay;
   this._keepAlive = !!options.keepAlive;
   this._keepAliveDelay = options.keepAliveInitialDelay > 0 ? ~~(options.keepAliveInitialDelay / 1000) : 0;
+
+  const { callback, buffer } = options.onread ?? {};
+  if (typeof callback === 'function' && (buffer instanceof Uint8Array || typeof buffer === 'function')) {
+    const makeBuffer = typeof buffer === 'function' ? buffer : null;
+    this._onread = { callback, makeBuffer, buffer: makeBuffer ? makeBuffer() : buffer, paused: false, chunks: [] };
+  }
 
   if (options.fd !== undefined) {
     const pipe = uv.guessHandle(options.fd) !== 'TCP';
@@ -121,13 +129,13 @@ S._onuv = function (kind, status, data) {
     this._unrefTimer();
     if (status > 0) {
       this._bytesRead += status;
-      if (!this.push(Object.setPrototypeOf(data, Buffer.prototype))) {
-        this._reading = false;
-        uv.readStop(this._handle);
-      }
+      if (this._onread) {
+        this._onread.chunks.push(data);
+        this._fillUserBuffer();
+      } else if (!this.push(Object.setPrototypeOf(data, Buffer.prototype))) this._stopReading();
     } else if (status === uv.EOF) {
-      this._reading = false;
-      uv.readStop(this._handle);
+      this._stopReading();
+      if (this._onread?.chunks.length > 0) return this._onread.chunks.push(null);
       this.push(null);
       this.read(0);
     } else this.destroy(uv.uvException(status, 'read'));
@@ -140,6 +148,45 @@ S._onuv = function (kind, status, data) {
     callback();
   } else if (kind === uv.CONNECT) this._afterConnect(status);
   else if (kind === uv.CLOSE) this._closeCallback?.();
+};
+
+// what doesn't fit waits for the next call
+S._fillUserBuffer = function () {
+  const onread = this._onread, chunks = onread.chunks;
+  while (!onread.paused && !this.destroyed && chunks.length > 0) {
+    const chunk = chunks.shift(), buffer = onread.buffer;
+    if (chunk === null) {
+      this.push(null);
+      this.read(0);
+      return;
+    }
+    const size = Math.min(chunk.length, buffer.length);
+    buffer.set(chunk.subarray(0, size));
+    if (size < chunk.length) chunks.unshift(chunk.subarray(size));
+    const more = onread.callback.call(this, size, buffer);
+    if (onread.makeBuffer) onread.buffer = onread.makeBuffer();
+    if (more === false) this._pauseOnread();
+  }
+};
+
+S._pauseOnread = function () {
+  this._onread.paused = true;
+  if (this._handle && this._reading) this._stopReading();
+};
+
+S.pause = function () {
+  if (this._onread) this._pauseOnread();
+  return Duplex.prototype.pause.call(this);
+};
+
+S.resume = function () {
+  const onread = this._onread;
+  if (onread?.paused) {
+    onread.paused = false;
+    if (!this._readableState.ended && onread.chunks.at(-1) !== null) this._startReading();
+    nextTick(() => this._fillUserBuffer());
+  }
+  return Duplex.prototype.resume.call(this);
 };
 
 S._unrefTimer = function () {
@@ -303,6 +350,11 @@ S._afterConnect = function (status) {
   this.emit('connect');
   this.emit('ready');
   if (!this.isPaused()) this.read(0);
+};
+
+S._stopReading = function () {
+  this._reading = false;
+  uv.readStop(this._handle);
 };
 
 S._startReading = function () {
