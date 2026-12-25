@@ -119,7 +119,7 @@ export const __Porffor_printNewline = (depth: number): void => {
 };
 
 export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleColors(), depth: number = 0): void => {
-  const __Porffor_printArray = (arg: any[]|Uint8Array|Int8Array|Uint8ClampedArray|Uint16Array|Int16Array|Uint32Array|Int32Array|Float16Array|Float32Array|Float64Array, colors: boolean, length: boolean = false) => {
+  const __Porffor_printArray = (arg: any[]|Uint8Array|Int8Array|Uint8ClampedArray|Uint16Array|Int16Array|Uint32Array|Int32Array|BigUint64Array|BigInt64Array|Float16Array|Float32Array|Float64Array, colors: boolean, length: boolean = false) => {
     const arrLen: i32 = arg.length;
     if (length) {
       Porffor.printStatic('(');
@@ -162,7 +162,6 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
       return;
 
     case Porffor.TYPES.boolean:
-    case Porffor.TYPES.booleanobject:
       if (colors) Porffor.printStatic('\x1b[33m'); // yellow
       if (Porffor.IR.ptr(arg) != 0) {
         Porffor.printStatic('true');
@@ -229,6 +228,12 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
       Porffor.printStatic(']');
       return;
 
+    case Porffor.TYPES.regexp:
+      if (colors) Porffor.printStatic('\x1b[31m'); // red
+      __Porffor_printString(Porffor.callThis(__RegExp_prototype_toString, arg));
+      if (colors) Porffor.printStatic('\x1b[0m');
+      return;
+
     case Porffor.TYPES.promise: {
       const state: i32 = __Porffor_promise_state(arg);
 
@@ -279,6 +284,8 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
     case Porffor.TYPES.int16array:
     case Porffor.TYPES.uint32array:
     case Porffor.TYPES.int32array:
+    case Porffor.TYPES.biguint64array:
+    case Porffor.TYPES.bigint64array:
     case Porffor.TYPES.float16array:
     case Porffor.TYPES.float32array:
     case Porffor.TYPES.float64array:
@@ -296,7 +303,7 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
       if (colors) Porffor.printStatic('\x1b[34m'); // blue
       Porffor.printStatic('[Uint8Contents]');
       if (colors) Porffor.printStatic('\x1b[0m');
-      Porffor.printStatic('): <');
+      Porffor.printStatic(': <');
 
       const bufferPtr: i32 = Porffor.IR.ptr(arg);
       const bufferLen: i32 = Porffor.IR.loadI32(bufferPtr, 0) - 1;
@@ -385,7 +392,34 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
       __Porffor_printString(Porffor.callThis(__Error_prototype_toString, arg));
       return;
 
+    // new String(x) and proxies don't mark their types used
     default: {
+      if (Porffor.comptime.flag`hasFunc.Proxy`) {
+        if (Porffor.type(arg) == Porffor.TYPES.proxy) {
+          Porffor.printStatic('Proxy(');
+          __Porffor_print(__Porffor_proxy_target(arg), colors, depth);
+          Porffor.printStatic(')');
+          return;
+        }
+      }
+
+      if (Porffor.fastOr(Porffor.type(arg) == Porffor.TYPES.stringobject, Porffor.type(arg) == Porffor.TYPES.numberobject, Porffor.type(arg) == Porffor.TYPES.booleanobject)) {
+        let value: any;
+        if (Porffor.type(arg) == Porffor.TYPES.stringobject) {
+          Porffor.printStatic('[String: ');
+          value = Porffor.callThis(__String_prototype_valueOf, arg);
+        } else if (Porffor.type(arg) == Porffor.TYPES.numberobject) {
+          Porffor.printStatic('[Number: ');
+          value = Porffor.callThis(__Number_prototype_valueOf, arg);
+        } else {
+          Porffor.printStatic('[Boolean: ');
+          value = Porffor.callThis(__Boolean_prototype_valueOf, arg);
+        }
+        __Porffor_print(value, colors);
+        Porffor.printStatic(']');
+        return;
+      }
+
       const tag: any = arg[Symbol.toStringTag];
       if (Porffor.fastOr(Porffor.type(tag) == Porffor.TYPES.bytestring, Porffor.type(tag) == Porffor.TYPES.string)) {
         Porffor.printStatic('Object [');
