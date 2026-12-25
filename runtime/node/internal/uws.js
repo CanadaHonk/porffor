@@ -22,7 +22,7 @@ void porf_uws_pause(int slot, int pause);
 int porf_uws_conn_write(int conn, const char *data, size_t len);
 double porf_uws_buffered(int conn);
 void porf_uws_conn_close(int conn, int end);
-int porf_uws_detach(int slot, const char **head, size_t *head_len);
+int porf_uws_detach(int slot, const char **head, size_t *head_len, void **ssl);
 double porf_uws_receiving(int conn);
 size_t porf_uws_address(int id, int which, char *buf, size_t cap, int *port);
 double porf_uws_bytes_read(int conn);
@@ -350,20 +350,22 @@ export const connClose = (conn, end) => {
   nested--;
 };
 
-// the connection's fd and what was read past the request, taken from uWebSockets (null for tls)
+// takes the fd, bytes past the request and SSL (0 without tls)
 export const detach = slot => {
   owners[slot] = undefined;
-  let fd = 0, ptr = 0, length = 0;
+  let fd = 0, ptr = 0, length = 0, ssl = 0;
   nested++;
   Porffor.c`{
   const char *head = NULL;
   size_t len = 0;
-  ${fd} = porf_uws_detach((int)porf_jv_val(${slot}), &head, &len);
+  void *tls = NULL;
+  ${fd} = porf_uws_detach((int)porf_jv_val(${slot}), &head, &len, &tls);
+  ${ssl} = (f64)(u64)tls;
   ${ptr} = (f64)(u64)head;
   ${length} = len;
 }`;
   nested--;
-  return fd < 0 ? null : { fd, head: copyBytes(ptr, length) };
+  return { fd, ssl, head: copyBytes(ptr, length) };
 };
 
 // ms since the connection's next request started arriving, or -1

@@ -833,16 +833,13 @@ S._uwsRequest = function (socket, slot, method, url, raw, flags) {
   this.emit('request', req, res);
 };
 
-// the connection leaves uWebSockets for a net socket of its own (tls ones can't, their session is uSockets')
+// moves the connection to a net or tls socket
 const upgrade = (server, socket, slot, req, event) => {
   const detached = uws.detach(slot);
-  if (detached === null) {
-    uws.release(slot);
-    return socket.destroy();
-  }
   server._sockets.delete(socket);
   socket._forget();
-  const raw = new net.Socket({ fd: detached.fd, allowHalfOpen: true });
+  let raw = new net.Socket({ fd: detached.fd, allowHalfOpen: detached.ssl === 0 });
+  if (detached.ssl !== 0) raw = server._adoptSecure(raw, detached.ssl, socket);
   raw.server = server;
   raw.parser = null;
   req.socket = raw;

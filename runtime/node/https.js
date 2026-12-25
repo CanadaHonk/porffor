@@ -128,6 +128,8 @@ Server.prototype._uwsRequest = function (socket, ...args) {
   http.Server.prototype._uwsRequest.call(this, socket, ...args);
 };
 
+Server.prototype._adoptSecure = tls._adopt;
+
 export const createServer = (options, requestListener) => new Server(options, requestListener);
 
 export default { Agent, globalAgent, Server, createServer, get, request };

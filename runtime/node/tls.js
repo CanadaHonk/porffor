@@ -361,6 +361,21 @@ const connNew = (ctx, server, requestCert, rejectUnauthorized, servername, alpn,
   return conn;
 };
 
+// a connection over an existing SSL
+const connAdopt = ssl => {
+  let conn = 0;
+  Porffor.c`{
+  porf_tls *t = calloc(1, sizeof(porf_tls));
+  t->ssl = (SSL*)(u64)porf_jv_val(${ssl});
+  SSL_set_app_data(t->ssl, t);
+  t->rbio = BIO_new(BIO_s_mem());
+  t->wbio = BIO_new(BIO_s_mem());
+  SSL_set_bio(t->ssl, t->rbio, t->wbio);
+  ${conn} = (f64)(u64)t;
+}`;
+  return conn;
+};
+
 const connSsl = conn => {
   let ssl = 0;
   Porffor.c`${ssl} = (f64)(u64)((porf_tls*)(u64)porf_jv_val(${conn}))->ssl;`;
@@ -630,13 +645,16 @@ export function TLSSocket(socket, options) {
   this._selecting = false;
   this._pendingWrite = null;
 
-  const given = options.context ?? options.secureContext?.context;
-  const ctx = given ?? contextOf(options, server);
-  this._conn = connNew(ctx, server ? 1 : 0, options.requestCert ? 1 : 0, options.rejectUnauthorized ? 1 : 0, server ? undefined : options.servername || undefined,
-    options.ALPNProtocols ? alpnWire(options.ALPNProtocols) : undefined, options.SNICallback ? 1 : 0);
+  if (options.ssl) this._conn = connAdopt(options.ssl);
+  else {
+    const given = options.context ?? options.secureContext?.context;
+    const ctx = given ?? contextOf(options, server);
+    this._conn = connNew(ctx, server ? 1 : 0, options.requestCert ? 1 : 0, options.rejectUnauthorized ? 1 : 0, server ? undefined : options.servername || undefined,
+      options.ALPNProtocols ? alpnWire(options.ALPNProtocols) : undefined, options.SNICallback ? 1 : 0);
+    if (given === undefined) ctxFree(ctx);
+      else checkSupported(options);
+  }
   this._ssl = connSsl(this._conn);
-  if (given === undefined) ctxFree(ctx);
-    else checkSupported(options);
   if (options.session) this.setSession(options.session);
   // node's server sockets always have an error listener, so their errors never go uncaught
   if (server) this.on('error', () => {});
@@ -834,6 +852,15 @@ T.address = function () {
 for (const name of [ 'remoteAddress', 'remoteFamily', 'remotePort', 'localAddress', 'localPort', 'localFamily' ]) {
   Object.defineProperty(T, name, { get() { return this._parent[name]; }, configurable: true });
 }
+
+// an https connection's ssl over its raw socket
+export const _adopt = (raw, ssl, from) => {
+  const socket = new TLSSocket(raw, { isServer: true, server: from.server, ssl });
+  socket._secureEstablished = true;
+  socket.secureConnecting = false;
+  for (const name of [ 'authorized', 'authorizationError', 'alpnProtocol', 'servername' ]) socket[name] = from[name];
+  return socket;
+};
 
 function onClientSecure(socket) {
   const options = socket._tlsOptions;

@@ -683,12 +683,21 @@ double porf_uws_receiving(int conn) {
   return c.started ? (double)(uv_now(loop) - c.started) : -1;
 }
 
-// hands the connection to a node socket (upgrade, connect): dup'd fd and bytes read past the request, -1 for tls
-int porf_uws_detach(int slot, const char **head, size_t *head_len) {
+// hands the connection to a node socket: dup'd fd, bytes past the request, SSL or NULL
+int porf_uws_detach(int slot, const char **head, size_t *head_len, void **ssl) {
   Slot &s = slots[slot];
   const int conn = s.conn;
   us_socket_t *socket = conns[conn].s;
-  if (conns[conn].ssl) return -1;
+  const bool secure = conns[conn].ssl;
+#ifdef PORF_UWS_SSL
+  if (secure) {
+    ((Socket<true> *)socket)->uncork();
+    *ssl = us_socket_get_native_handle(1, socket);
+    SSL_up_ref((::SSL *)*ssl);
+  }
+#endif
+  // flush what earlier responses corked first
+  if (!secure) ((Socket<false> *)socket)->uncork();
   *head = uWS::httpRemaining.data();
   *head_len = uWS::httpRemaining.size();
   const int fd = dup(us_poll_fd((us_poll_t *)socket));
@@ -698,7 +707,7 @@ int porf_uws_detach(int slot, const char **head, size_t *head_len) {
   conn_ids.erase(socket);
   conns[conn].s = nullptr;
   free_conns.push_back(conn);
-  us_socket_close(0, socket, 0, nullptr);
+  us_socket_close(secure, socket, 0, nullptr);
   return fd;
 }
 
