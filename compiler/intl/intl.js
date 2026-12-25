@@ -3328,32 +3328,29 @@ const I$cpAt = (s, i) => {
   }
   return c;
 };
-const I$graphemeBreaks = s => {
-  let out = [ 0 ], i = 0, n = s.length;
-  while (i < n) {
-    let c = I$cpAt(s, i), j = i + (c > 0xffff ? 2 : 1);
-    if (c === 13 && s.charCodeAt(j) === 10) j++;
-    else if (c !== 10 && c !== 13) {
-      let prev = c, ri = c >= 0x1f1e6 && c <= 0x1f1ff ? 1 : 0;
-      while (j < n) {
-        const d = I$cpAt(s, j), w = d > 0xffff ? 2 : 1;
-        const hp = I$hangulType(prev), hd = I$hangulType(d);
-        const join = I$isExtendCp(d) ||
-          (prev === 0x200d && I$isPictographic(d)) ||
-          (ri === 1 && d >= 0x1f1e6 && d <= 0x1f1ff) ||
-          (hp === 'L' && (hd === 'L' || hd === 'V' || hd === 'LV' || hd === 'LVT')) ||
-          ((hp === 'LV' || hp === 'V') && (hd === 'V' || hd === 'T')) ||
-          ((hp === 'LVT' || hp === 'T') && hd === 'T');
-        if (!join) break;
-        if (ri === 1 && d >= 0x1f1e6 && d <= 0x1f1ff) ri = 2;
-        prev = d;
-        j += w;
-      }
-    }
-    I$push(out, j);
-    i = j;
+// where the segment starting at i ends
+const I$graphemeEnd = (s, i) => {
+  const n = s.length, c = I$cpAt(s, i);
+  let j = i + (c > 0xffff ? 2 : 1);
+  if (c === 10) return j;
+  if (c === 13) return s.charCodeAt(j) === 10 ? j + 1 : j;
+
+  let prev = c, ri = c >= 0x1f1e6 && c <= 0x1f1ff ? 1 : 0;
+  while (j < n) {
+    const d = I$cpAt(s, j);
+    const hp = I$hangulType(prev), hd = I$hangulType(d);
+    const join = I$isExtendCp(d) ||
+      (prev === 0x200d && I$isPictographic(d)) ||
+      (ri === 1 && d >= 0x1f1e6 && d <= 0x1f1ff) ||
+      (hp === 'L' && (hd === 'L' || hd === 'V' || hd === 'LV' || hd === 'LVT')) ||
+      ((hp === 'LV' || hp === 'V') && (hd === 'V' || hd === 'T')) ||
+      ((hp === 'LVT' || hp === 'T') && hd === 'T');
+    if (!join) break;
+    if (ri === 1 && d >= 0x1f1e6 && d <= 0x1f1ff) ri = 2;
+    prev = d;
+    j += d > 0xffff ? 2 : 1;
   }
-  return out;
+  return j;
 };
 const I$wordClass = c => {
   if (c === 32 || c === 9 || c === 10 || c === 13 || c === 11 || c === 12 || I$isWS(c)) return 's';
@@ -3363,38 +3360,31 @@ const I$wordClass = c => {
   if (c >= 0xd800 && c <= 0xdfff) return 'p';
   return 'w';
 };
-const I$wordBreaks = s => {
-  const g = I$graphemeBreaks(s), out = [ 0 ], like = [];
-  let k = 0;
-  while (k < g.length - 1) {
-    let start = g[k], cls = I$wordClass(I$cpAt(s, start)), m = k + 1;
-    if (cls === 'w' || cls === 's') {
-      while (m < g.length - 1) {
-        const c = I$cpAt(s, g[m]), mc = I$wordClass(c);
-        if (mc === cls) {
-          m++;
-          continue;
-        }
-        // letters joined by apostrophe/period/colon, digits by comma/period
-        if (cls === 'w' && (c === 39 || c === 0x2019 || c === 46 || c === 44) && m + 1 < g.length - 1 && I$wordClass(I$cpAt(s, g[m + 1])) === 'w') {
-          const before = I$cpAt(s, g[m - 1]), after = I$cpAt(s, g[m + 1]);
-          const digits = before >= 48 && before <= 57 && after >= 48 && after <= 57;
-          if (digits || c === 39 || c === 0x2019 || (c === 46 && !(after >= 48 && after <= 57))) {
-            m += 2;
-            continue;
-          }
-        }
-        break;
-      }
+const I$wordEnd = (s, i) => {
+  const n = s.length, cls = I$wordClass(I$cpAt(s, i));
+  let last = i, end = I$graphemeEnd(s, i);
+  if (cls === 'p') return end;
+  while (end < n) {
+    const c = I$cpAt(s, end);
+    if (I$wordClass(c) === cls) {
+      last = end;
+      end = I$graphemeEnd(s, end);
+      continue;
     }
-    I$push(out, g[m]);
-    I$push(like, cls === 'w');
-    k = m;
+    // letters joined by apostrophe/period/colon, digits by comma/period
+    if (cls !== 'w' || (c !== 39 && c !== 0x2019 && c !== 46 && c !== 44)) break;
+    const next = I$graphemeEnd(s, end);
+    if (next >= n || I$wordClass(I$cpAt(s, next)) !== 'w') break;
+    const before = I$cpAt(s, last), after = I$cpAt(s, next);
+    const digits = before >= 48 && before <= 57 && after >= 48 && after <= 57;
+    if (!digits && c !== 39 && c !== 0x2019 && (c !== 46 || (after >= 48 && after <= 57))) break;
+    last = next;
+    end = I$graphemeEnd(s, next);
   }
-  return [ out, like ];
+  return end;
 };
-const I$sentenceBreaks = s => {
-  let out = [ 0 ], i = 0, n = s.length;
+const I$sentenceEnd = (s, i) => {
+  const n = s.length;
   while (i < n) {
     const c = s.charCodeAt(i);
     i++;
@@ -3408,29 +3398,22 @@ const I$sentenceBreaks = s => {
         const nc = s.charCodeAt(j);
         if (nc >= 97 && nc <= 122) continue;
       }
-      i = j;
-      if (i < n) I$push(out, i);
+      return j;
     }
   }
-  I$push(out, n);
-  return out;
+  return n;
 };
-const I$computeSegments = (granularity, s) => {
-  if (granularity === 'grapheme') return [ I$graphemeBreaks(s), null ];
-  if (granularity === 'word') return I$wordBreaks(s);
-  return [ s.length ? I$sentenceBreaks(s) : [ 0 ], null ];
-};
+const I$SEGMENT_END = { grapheme: I$graphemeEnd, word: I$wordEnd, sentence: I$sentenceEnd };
 const I$SegmentsPrototype = {};
 const I$SegmentIteratorPrototype = I$objCreate(I$getProto(I$getProto([][Symbol.iterator]())));
-const I$segmentData = (seg, k) => {
-  const b = seg.breaks, text = seg.string.slice(b[k], b[k + 1]);
-  if (seg.granularity === 'word') return { segment: text, index: b[k], input: seg.string, isWordLike: seg.like[k] };
-  return { segment: text, index: b[k], input: seg.string };
+const I$segmentData = (seg, start, end) => {
+  const text = seg.string.slice(start, end);
+  if (seg.granularity === 'word') return { segment: text, index: start, input: seg.string, isWordLike: I$wordClass(I$cpAt(seg.string, start)) === 'w' };
+  return { segment: text, index: start, input: seg.string };
 };
 const I$createSegments = (o, string) => {
   const segs = I$objCreate(I$SegmentsPrototype);
-  const c = I$computeSegments(o.granularity, string);
-  I$setSlots(segs, 'a Segments object', { string, granularity: o.granularity, breaks: c[0], like: c[1] });
+  I$setSlots(segs, 'a Segments object', { string, granularity: o.granularity, end: I$SEGMENT_END[o.granularity], breaks: [ 0 ] });
   return segs;
 };
 I$install(I$SegmentsPrototype, {
@@ -3439,24 +3422,31 @@ I$install(I$SegmentsPrototype, {
     let n = I$toNum(index);
     n = n !== n ? 0 : Math.trunc(n);
     if (n < 0 || n >= seg.string.length) return undefined;
-    const b = seg.breaks;
-    for (let k = 0; k < b.length - 1; k++) if (n >= b[k] && n < b[k + 1]) return I$segmentData(seg, k);
-    return undefined;
+
+    // breaks are found lazily
+    const breaks = seg.breaks;
+    while (breaks[breaks.length - 1] <= n) I$push(breaks, seg.end(seg.string, breaks[breaks.length - 1]));
+    let low = 0, high = breaks.length - 1;
+    while (high - low > 1) {
+      const mid = (low + high) >> 1;
+      if (breaks[mid] <= n) low = mid;
+      else high = mid;
+    }
+    return I$segmentData(seg, breaks[low], breaks[high]);
   },
   [Symbol.iterator]() {
     const seg = I$thisSlots(this, 'a Segments object');
     const it = I$objCreate(I$SegmentIteratorPrototype);
-    I$setSlots(it, 'a Segment Iterator', { seg, k: 0 });
+    I$setSlots(it, 'a Segment Iterator', { seg, at: 0 });
     return it;
   }
 });
 I$install(I$SegmentIteratorPrototype, {
   next() {
-    const st = I$thisSlots(this, 'a Segment Iterator');
-    if (st.k >= st.seg.breaks.length - 1) return { value: undefined, done: true };
-    const res = { value: I$segmentData(st.seg, st.k), done: false };
-    st.k++;
-    return res;
+    const st = I$thisSlots(this, 'a Segment Iterator'), seg = st.seg, start = st.at;
+    if (start >= seg.string.length) return { value: undefined, done: true };
+    st.at = seg.end(seg.string, start);
+    return { value: I$segmentData(seg, start, st.at), done: false };
   }
 });
 I$setTag(I$SegmentIteratorPrototype, 'Segmenter String Iterator');
