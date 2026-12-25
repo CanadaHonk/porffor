@@ -1418,15 +1418,35 @@ export const generateKey = (type, options, callback) => {
   });
 };
 
+// the last keys used stay parsed
+const parsedKeys = new Array(16).fill(null);
+let nextParsed = 0;
+
+const parsedKey = handle => {
+  if (handle.parsed) return handle.parsed;
+  const der = handle.data, priv = handle.type === 'private' ? 1 : 0, oldest = parsedKeys[nextParsed];
+  if (oldest) {
+    const old = oldest.parsed;
+    Porffor.c`EVP_PKEY_free((EVP_PKEY*)(u64)porf_jv_val(${old}));`;
+    oldest.parsed = 0;
+  }
+  parsedKeys[nextParsed] = handle;
+  nextParsed = (nextParsed + 1) % parsedKeys.length;
+  let key = 0;
+  Porffor.c`${key} = (f64)(u64)porf_crypto_key(${der}, (i32)porf_jv_val(${priv}));`;
+  return handle.parsed = key;
+};
+
 // signs, or verifies when given a signature
 const signJob = (handle, digest, hashed, data, signature, options, callback, queue, convert) => {
-  const der = handle.data, priv = handle.type === 'private' ? 1 : 0, copy = callback === undefined ? 0 : 1, [ padding, saltLength ] = signOptions(options);
+  const key = parsedKey(handle), copy = callback === undefined ? 0 : 1, [ padding, saltLength ] = signOptions(options);
   let job = 0;
   Porffor.c`{
   EVP_MD *md = porf_jv_type(${digest}) == 0 ? NULL : porf_crypto_md(${digest});
   if (md || porf_jv_type(${digest}) == 0) {
     porf_crypto_job *j = calloc(1, sizeof(*j));
-    j->key = porf_crypto_key(${der}, (i32)porf_jv_val(${priv}));
+    j->key = (EVP_PKEY*)(u64)porf_jv_val(${key});
+    EVP_PKEY_up_ref(j->key);
     j->md = md;
     j->hashed = porf_jv_val(${hashed}) != 0;
     j->padding = porf_jv_type(${padding}) == 0 ? 0 : (i32)porf_jv_val(${padding});
