@@ -314,9 +314,13 @@ const contextOf = (options, server) => {
   return ctx;
 };
 
+// connections keep references of their own
+const secureContexts = new FinalizationRegistry(ctxFree);
+
 class SecureContext {
   constructor(options) {
     this.context = contextOf(options, false);
+    secureContexts.register(this, this.context);
   }
 }
 
