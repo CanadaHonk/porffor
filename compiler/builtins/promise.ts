@@ -707,33 +707,31 @@ export const __Porffor_fatal = (e: any): any => {
   return undefined;
 };
 
-export const __Porffor_promise_awaitSync = (value: any): any => {
-  if (Porffor.type(value) != Porffor.TYPES.promise) return value;
-
-  __Porffor_promise_setHandled(value);
-
-  let state: i32 = __Porffor_promise_state(value);
-  if (state == 0) {
-    while (__Porffor_promise_state(value) == 0) {
-      const reaction: i32 = __Porffor_promise_dequeueReaction();
-      if (reaction == 0) {
-        if (Porffor.type(idleHook) == Porffor.TYPES.function && idleHook()) continue;
-        throw new TypeError('Deadlock: awaited pending promise with no pending jobs');
-      }
-      __Porffor_promise_runOne(reaction);
-    }
-    state = __Porffor_promise_state(value);
-  }
-
-  const result: any = __Porffor_promise_result(value);
-  if (state == 1) return result;
-  throw result;
-};
-
 export const __Porffor_promise_awaitValue = (value: any): any => {
   if (__ecma262_IsPromise(value) && value.constructor === Promise) return value;
 
   const obj: Promise = __Porffor_promise_create();
   __Porffor_promise_resolve(value, obj);
   return obj;
+};
+
+export const __Porffor_promise_awaitSync = (value: any): any => {
+  const promise: any = __Porffor_promise_awaitValue(value);
+
+  // jobs queued before ours run first
+  const resumed: Promise = __Porffor_promise_create();
+  __Porffor_promise_setHandled(resumed);
+  __Porffor_then(promise, __Porffor_promise_newReaction(undefined, resumed, 0), __Porffor_promise_newReaction(undefined, resumed, 1));
+  while (__Porffor_promise_state(resumed) == 0) {
+    const reaction: i32 = __Porffor_promise_dequeueReaction();
+    if (reaction == 0) {
+      if (Porffor.type(idleHook) == Porffor.TYPES.function && idleHook()) continue;
+      throw new TypeError('Deadlock: awaited pending promise with no pending jobs');
+    }
+    __Porffor_promise_runOne(reaction);
+  }
+
+  const result: any = __Porffor_promise_result(promise);
+  if (__Porffor_promise_state(promise) == 1) return result;
+  throw result;
 };
