@@ -1757,7 +1757,7 @@ const setType = (scope, name, type, noInfer = false) => {
 };
 
 // top-level `this` is undefined in modules, scripts get the global object even if strict
-const moduleThis = scope => scope.ast?.type === 'Program' && (Prefs.module || scope.ast._module);
+const moduleThis = scope => scope.ast?.type === 'Program' && !scope.ast._script && (Prefs.module || scope.ast._module);
 
 const getNodeType = (scope, node) => {
   if (node._type != null) return knownType(scope, node._type);
@@ -6680,7 +6680,7 @@ const generateFunc = (scope, decl, forceNoExpr = false) => {
     index: currentFuncIndex++,
     arrow,
     topLevel,
-    isModule: !!decl._module,
+    isModule: !!decl._module && decl._unit != null,
     constr: !directCallOnly && !arrow && !decl.generator && !decl.async && !decl._method && !decl._builtinShadow,
     method: !arrow && (decl._method || decl._builtinShadow || decl.generator || decl.async),
     async: decl.async,
@@ -6691,6 +6691,7 @@ const generateFunc = (scope, decl, forceNoExpr = false) => {
     ast: decl,
     unit: decl._unit ?? decl._hoistedUnit ?? scope.unit,
     parentFunc: scope.name ? scope : null,
+    namedFuncBindings: decl._bindings ?? null,
     selfAware: !!decl._selfAware,
     directCallOnly,
     inEval: decl._evalBody ? '#completion' : null,
@@ -6852,7 +6853,7 @@ const generateFunc = (scope, decl, forceNoExpr = false) => {
 
       if (decl._baseClassFieldInit) stmt(func, CLASS_FIELD_INIT_MARKER);
 
-      if (moduleInits) generateModules(func, body.body);
+      if (moduleInits || (decl.type === 'Program' && !decl._module && !globalThis.precompile && body.body.length > INIT_STATEMENTS)) generateModules(func, body.body);
       else genStmt(func, body);
 
       if (func.topLevel && !decl._module) {
@@ -6980,24 +6981,45 @@ const generateFunc = (scope, decl, forceNoExpr = false) => {
   return [ func, out ];
 };
 
-// each module's top level becomes an init function in its unit, unitless statements stay in #main
+// c compilers take quadratic time on huge functions
+const INIT_STATEMENTS = 128;
+// each module's top level becomes init functions, short unitless code stays in #main
 const generateModules = (scope, body) => {
   let unit = null, group = [];
   const flush = () => {
-    if (group.length === 0) return;
-    const [ func ] = generateFunc(scope, {
-      type: 'Program', id: { name: `#mod_${unit}` }, _module: true, _unit: unit, strict: scope.strict,
-      _capturedVars: scope.ast._capturedVars, _capturedThis: scope.ast._capturedThis, _variables: scope.ast._variables,
-      body: { type: 'BlockStatement', body: group }
-    });
-    exprStmt(scope, Call(func.index, [], T.none));
+    if (unit == null && group.length <= INIT_STATEMENTS) {
+      for (const x of group) genStmt(scope, x);
+      group = [];
+      return;
+    }
+
+    let parts = [ group ];
+    if (group.length > INIT_STATEMENTS) {
+      const funcs = group.filter(x => x.type === 'FunctionDeclaration'), rest = group.filter(x => x.type !== 'FunctionDeclaration');
+      parts = [ funcs.concat(rest.splice(0, INIT_STATEMENTS)) ];
+      while (rest.length > 0) parts.push(rest.splice(0, INIT_STATEMENTS));
+    }
+
+    const strict = scope.strict || group[0].directive === 'use strict';
+    // later parts call functions the first declares
+    const bindings = unit == null ? scope.namedFuncBindings ??= Object.create(null) : Object.create(null);
+    for (const part of parts) {
+      const [ func ] = generateFunc(scope, {
+        type: 'Program', id: { name: unit == null ? '#main_part' : `#mod_${unit}` }, _module: true, _script: unit == null && !Prefs.module, _unit: unit, strict, _bindings: bindings,
+        _capturedVars: scope.ast._capturedVars, _capturedThis: scope.ast._capturedThis, _variables: scope.ast._variables,
+        body: { type: 'BlockStatement', body: part }
+      });
+      exprStmt(scope, Call(func.index, [], T.none));
+    }
     group = [];
   };
   for (let i = 0; i < body.length; i++) {
     const x = body[i];
     if (!globalThis.precompile) body[i] = null;
-    if (x._unit == null) { flush(); genStmt(scope, x); continue; }
-    if (x._unit !== unit) { flush(); unit = x._unit; }
+    if (x._unit != unit) {
+      flush();
+      unit = x._unit;
+    }
     group.push(x);
   }
   flush();
