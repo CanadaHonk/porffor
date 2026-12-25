@@ -1,4 +1,4 @@
-import { encodeUtf8, encodeLatin1, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes, compareAt, readIntAt, writeIntAt } from './internal/bytes.js';
+import { encodeUtf8, encodeLatin1, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes, compareAt, readIntAt, writeIntAt, readFloatAt, writeFloatAt } from './internal/bytes.js';
 import { errBufferOutOfBounds, errInvalidArgType, errInvalidBufferSize, errInvalidArgValue, errOutOfRange, errStringTooLong, errUnknownEncoding } from './internal/errors.js';
 import { validateInteger, validateNumber, validateString } from './internal/validators.js';
 import { Blob, File } from './internal/blob.js';
@@ -571,22 +571,22 @@ for (const [ suffix, little ] of [ [ 'LE', true ], [ 'BE', false ] ]) {
 
   proto['readFloat' + suffix] = function (offset = 0) {
     checkBounds(this, offset, 4);
-    return view(this).getFloat32(offset, little);
+    return readFloatAt(this, offset, 4, little);
   };
   proto['readDouble' + suffix] = function (offset = 0) {
     checkBounds(this, offset, 8);
-    return view(this).getFloat64(offset, little);
+    return readFloatAt(this, offset, 8, little);
   };
   proto['writeFloat' + suffix] = function (value, offset = 0) {
     value = +value;
     checkBounds(this, offset, 4);
-    view(this).setFloat32(offset, value, little);
+    writeFloatAt(this, value, offset, 4, little);
     return offset + 4;
   };
   proto['writeDouble' + suffix] = function (value, offset = 0) {
     value = +value;
     checkBounds(this, offset, 8);
-    view(this).setFloat64(offset, value, little);
+    writeFloatAt(this, value, offset, 8, little);
     return offset + 8;
   };
 

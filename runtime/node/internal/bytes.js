@@ -263,6 +263,30 @@ export const writeIntAt = (view, value, at, size, little) => {
 }`;
 };
 
+// 4 or 8 byte floats, hosts are little endian
+export const readFloatAt = (view, at, size, little) => {
+  let out = 0;
+  Porffor.c`{
+  const char *p = porf_node_u8(${view}) + (size_t)porf_jv_val(${at});
+  const i32 size = (i32)porf_jv_val(${size}), little = porf_jv_val(${little}) != 0;
+  union { float narrow; f64 wide; char bytes[8]; } value;
+  for (i32 i = 0; i < size; i++) value.bytes[i] = p[little ? i : size - 1 - i];
+  ${out} = size == 4 ? value.narrow : value.wide;
+}`;
+  return out;
+};
+
+export const writeFloatAt = (view, value, at, size, little) => {
+  Porffor.c`{
+  char *p = porf_node_u8(${view}) + (size_t)porf_jv_val(${at});
+  const i32 size = (i32)porf_jv_val(${size}), little = porf_jv_val(${little}) != 0;
+  union { float narrow; f64 wide; char bytes[8]; } value;
+  if (size == 4) value.narrow = (float)porf_jv_val(${value});
+    else value.wide = porf_jv_val(${value});
+  for (i32 i = 0; i < size; i++) p[little ? i : size - 1 - i] = value.bytes[i];
+}`;
+};
+
 // memcmp of n bytes at each offset
 export const compareAt = (a, aStart, b, bStart, n) => {
   let out = 0;
