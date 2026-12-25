@@ -1,37 +1,39 @@
 import { createBrotliCompress, createBrotliDecompress, createDeflate, createDeflateRaw, createGunzip, createGzip, createInflate, createInflateRaw } from '../../zlib.js';
 import { errInvalidArgValue } from '../errors.js';
-import { TransformStream } from './transformstream.js';
+import { newReadableStreamFromStreamReadable } from './adapters.js';
+import { WritableStream } from './writablestream.js';
 
 const compressors = { __proto__: null, deflate: createDeflate, 'deflate-raw': createDeflateRaw, gzip: createGzip, brotli: createBrotliCompress };
 const decompressors = { __proto__: null, deflate: createInflate, 'deflate-raw': createInflateRaw, gzip: createGunzip, brotli: createBrotliDecompress };
 
 class ZlibStream {
-  #pair;
+  #readable;
+  #writable;
 
   constructor(zlib) {
-    this.#pair = new TransformStream({
+    this.#readable = newReadableStreamFromStreamReadable(zlib);
+    this.#writable = new WritableStream({
       start(controller) {
-        zlib.on('data', chunk => controller.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)));
         zlib.on('error', e => controller.error(e));
       },
-      transform(chunk) {
-        return new Promise((resolve, reject) => zlib.write(ArrayBuffer.isView(chunk) ? chunk : new Uint8Array(chunk), e => e ? reject(e) : resolve()));
+      write(chunk) {
+        return new Promise((resolve, reject) => zlib.write(chunk instanceof ArrayBuffer ? new Uint8Array(chunk) : chunk, e => e ? reject(e) : resolve()));
       },
-      flush() {
-        return new Promise((resolve, reject) => zlib.once('error', reject).once('end', resolve).end());
+      close() {
+        return new Promise((resolve, reject) => zlib.end(e => e ? reject(e) : resolve()));
       },
-      cancel(reason) {
+      abort(reason) {
         zlib.destroy(reason);
       }
     });
   }
 
   get readable() {
-    return this.#pair.readable;
+    return this.#readable;
   }
 
   get writable() {
-    return this.#pair.writable;
+    return this.#writable;
   }
 }
 
