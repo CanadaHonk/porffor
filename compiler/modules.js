@@ -2178,8 +2178,18 @@ export default (entrySource, entryFile, opts = {}) => {
     for (const d of sideDeps.get(u) ?? []) liveUnit(d);
   };
 
-  const shakeable = x => x.key && !x.computed && !x.decorators?.length && (x.type === 'MethodDefinition' ? x.kind !== 'constructor' :
-    x.type === 'Property' && (isFunc(x.value) || x.value.type === 'Identifier' || (x.value.type === 'ObjectExpression' && pure(x.value, ''))));
+  // objects only lose code, data can be read dynamically. default exports are found by name
+  const codeIds = new Set();
+  for (const x of body) {
+    if (x.type === 'FunctionDeclaration' || x.type === 'ClassDeclaration') codeIds.add(x.id.name);
+    if (x.type !== 'VariableDeclaration') continue;
+    for (const { id, init } of x.declarations) {
+      if (id.name?.startsWith('#ns#') || (init && (isFunc(init) || init.type === 'ClassExpression'))) codeIds.add(id.name);
+      if (id.name?.startsWith('default#m') && init?.type === 'ObjectExpression') for (const p of init.properties) p._binding = p.value?.type === 'Identifier';
+    }
+  }
+  const isCode = x => isFunc(x) || codeIds.has(x.name) || (x.type === 'ObjectExpression' && x.properties.length > 0 && x.properties.every(shakeable));
+  const shakeable = x => x.key && !x.computed && !x.decorators?.length && (x.type === 'MethodDefinition' ? x.kind !== 'constructor' : x.type === 'Property' && (x._binding || isCode(x.value)));
   // C.prototype: defining members on it makes no instances of C, reading them or passing it on may
   const protoOf = x => x?.type === 'MemberExpression' && !x.computed && x.property.name === 'prototype' && x.object.type === 'Identifier' ? x : null;
   const setup = x => x.callee.type === 'MemberExpression' && x.callee.object.name === 'Object' && [ 'defineProperty', 'defineProperties', 'assign' ].includes(x.callee.property.name);
