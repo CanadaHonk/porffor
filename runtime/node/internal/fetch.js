@@ -346,6 +346,7 @@ export class Request {
       this._body = init.body !== undefined ? extractBody(init.body)[0] : input._body;
       this._signal = init.signal ?? input._signal;
       this._redirect = init.redirect ?? input._redirect;
+      this._integrity = init.integrity ?? input._integrity;
     } else {
       this._url = String(input instanceof URL ? input.href : input);
       this._method = 'GET';
@@ -355,6 +356,7 @@ export class Request {
       if (type !== null && !this.headers._has('content-type')) this.headers._entries().push('content-type', type);
       this._signal = init.signal;
       this._redirect = init.redirect ?? 'follow';
+      this._integrity = init.integrity ?? '';
     }
     if (init.method !== undefined) this._method = String(init.method).toUpperCase();
     if (this._body !== null && (this.method === 'GET' || this.method === 'HEAD')) throw new TypeError('Request with GET/HEAD method cannot have body');
@@ -372,6 +374,10 @@ export class Request {
 
   get redirect() {
     return this._redirect;
+  }
+
+  get integrity() {
+    return this._integrity;
   }
 
   // a stream of a kept body, made when first read as one
@@ -395,6 +401,7 @@ export const incomingRequest = (method, url, raw, body) => {
   request._body = body;
   request._signal = undefined;
   request._redirect = 'follow';
+  request._integrity = '';
   request.bodyUsed = false;
   return request;
 };

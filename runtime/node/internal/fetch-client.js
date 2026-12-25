@@ -2,6 +2,7 @@
 import http from '../http.js';
 import https from '../https.js';
 import { Buffer } from '../buffer.js';
+import { hash } from '../crypto.js';
 import { URL } from '../url.js';
 import { Headers, Request, Response } from './fetch.js';
 import { Transform, finished, pipeline } from '../stream.js';
@@ -73,6 +74,23 @@ const decodeBody = (res, encoding) => {
   if (codings.length > 5) throw new Error(`too many content-encodings in response: ${codings.length}, maximum allowed is 5`);
   if (codings.length === 0 || codings.some(x => !decoders[x])) return res;
   return pipeline(res, ...codings.reverse().map(x => decoders[x]()), () => {});
+};
+
+// one of the strongest algorithm's hashes has to match
+const integrityMatches = (bytes, integrity) => {
+  const hashes = integrity.split(' ').map(x => /^(sha256|sha384|sha512)-([^?]*)/.exec(x)).filter(Boolean);
+  if (hashes.length === 0) return true;
+  const strongest = hashes.map(x => x[1]).sort().at(-1), actual = hash(strongest, bytes, 'base64url');
+  return hashes.some(x => x[1] === strongest && x[2].replaceAll('+', '-').replaceAll('/', '_').replace(/={1,2}$/, '') === actual);
+};
+
+// checked before any is handed out
+const checkIntegrity = async (response, integrity) => {
+  const bytes = response.body === null ? null : await response.bytes();
+  if (bytes === null || !integrityMatches(bytes, integrity)) throw fetchFailed(new Error('integrity mismatch'));
+  response._body = bytes;
+  response.bodyUsed = false;
+  return response;
 };
 
 const send = (request, url, redirects, resolve, reject) => {
@@ -177,6 +195,6 @@ export function fetch(input, init = undefined) {
       throw Object.assign(new TypeError(`Failed to parse URL from ${request.url}`), { cause: err });
     }
     if (request._signal?.aborted) throw request._signal.reason;
-    send(request, url, 0, resolve, reject);
+    send(request, url, 0, request.integrity ? response => resolve(checkIntegrity(response, request.integrity)) : resolve, reject);
   });
 }
