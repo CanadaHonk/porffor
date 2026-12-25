@@ -55,6 +55,10 @@ export const __Porffor_object_ownKeys = (_obj: any, kind: i32): any[] => {
     const taLen: i32 = __Porffor_typedArray_length(_obj);
     for (let j: i32 = 0; j < taLen; j++) indices[indicesLen++] = j;
   }
+  if (Porffor.fastAnd(wantStrings, __Porffor_object_isStringType(taType))) {
+    const stringLen: i32 = Porffor.IR.loadI32(_obj, 0);
+    for (let j: i32 = 0; j < stringLen; j++) indices[indicesLen++] = j;
+  }
   const denseLen: i32 = indicesLen;
 
   const obj: any = __Porffor_object_underlying(_obj);
@@ -194,6 +198,8 @@ export const __Object_prototype_hasOwnProperty = function (this: any, prop: any)
       return __Porffor_array_has(this as any[], idx);
     }
   }
+
+  if (__Porffor_object_isStringType(Porffor.type(this))) if (__Porffor_string_ownGet(this, p) !== undefined) return true;
 
   const obj: any = __Porffor_object_underlying(this);
   if (Porffor.type(obj) == Porffor.TYPES.object) {
@@ -340,6 +346,11 @@ export const __Object_assign = (target: any, ...sources: any[]): any => {
       }
     }
 
+    if (__Porffor_object_isStringType(Porffor.type(src))) {
+      for (const key of __Porffor_object_ownKeys(src, 0b111)) target[key] = src[key];
+      continue;
+    }
+
     src = __Porffor_object_underlying(src);
     if (Porffor.type(src) == Porffor.TYPES.object) {
       const size: i32 = __Porffor_object_size(src);
@@ -398,6 +409,8 @@ export const __Object_prototype_propertyIsEnumerable = function (this: any, prop
       return __Porffor_array_has(this as any[], idx);
     }
   }
+
+  if (__Porffor_object_isStringType(Porffor.type(this))) if (__Porffor_string_ownGet(this, p) !== undefined) return p != 'length';
 
   const obj: any = __Porffor_object_underlying(this);
   if (Porffor.type(obj) == Porffor.TYPES.object) {
@@ -520,6 +533,17 @@ export const __Object_getOwnPropertyDescriptor = (obj: any, prop: any): object|u
   }
 
   if (Porffor.type(obj) == Porffor.TYPES.array) if (__Porffor_array_isLengthKey(p)) __Porffor_array_lengthEntry(arr);
+  if (__Porffor_object_isStringType(Porffor.type(obj))) {
+    const own: any = __Porffor_string_ownGet(obj, p);
+    if (own !== undefined) {
+      const out: object = {};
+      out.value = own;
+      out.writable = false;
+      out.enumerable = Porffor.type(own) != Porffor.TYPES.number;
+      out.configurable = false;
+      return out;
+    }
+  }
   obj = __Porffor_object_underlying(obj);
   const slot: i32 = Porffor.type(obj) == Porffor.TYPES.object ? __Porffor_object_find(obj, p, __Porffor_object_hash(p)) : 0;
   if (slot == 0) {
@@ -555,12 +579,7 @@ export const __Object_getOwnPropertyDescriptors = (obj: any): object => {
   if (obj == null) throw new TypeError('Argument is nullish, expected object');
   const out: object = {};
 
-  if (Porffor.fastAnd(Porffor.type(obj) != Porffor.TYPES.object, Porffor.type(obj) != Porffor.TYPES.proxy)) {
-    obj = __Porffor_object_underlying(obj);
-    if (Porffor.type(obj) != Porffor.TYPES.object) return out;
-  }
-
-  const keys: any[] = Reflect.ownKeys(obj);
+  const keys: any[] = Porffor.object.isObject(obj) ? Reflect.ownKeys(obj) : __Porffor_object_ownKeys(obj, 0b011);
   for (const x of keys) {
     out[x] = __Object_getOwnPropertyDescriptor(obj, x);
   }
@@ -1027,6 +1046,11 @@ export const __Porffor_object_spread = (dst: object, src: any): object => {
     }
   }
 
+  if (__Porffor_object_isStringType(Porffor.type(src))) {
+    for (const key of __Porffor_object_ownKeys(src, 0b111)) Porffor.object.expr.init(dst, key, src[key]);
+    return dst;
+  }
+
   src = __Porffor_object_underlying(src);
   if (Porffor.type(src) == Porffor.TYPES.object) {
     const size: i32 = __Porffor_object_size(src);
@@ -1062,6 +1086,13 @@ export const __Porffor_object_rest = (dst: object, src: any, ...blocklist: any[]
       if (Porffor.callThis(__Array_prototype_includes, blocklist, indexKey)) continue;
       Porffor.object.expr.init(dst, indexKey, (src as any[])[j]);
     }
+  }
+
+  if (__Porffor_object_isStringType(Porffor.type(src))) {
+    for (const key of __Porffor_object_ownKeys(src, 0b111)) {
+      if (!Porffor.callThis(__Array_prototype_includes, blocklist, key)) Porffor.object.expr.init(dst, key, src[key]);
+    }
+    return dst;
   }
 
   // todo: use ToPropertyKey on blocklist?

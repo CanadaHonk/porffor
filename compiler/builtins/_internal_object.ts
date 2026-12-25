@@ -790,7 +790,6 @@ export const __Porffor_object_underlyingPtr = (_obj: any): i32 => {
 export const __Porffor_object_underlyingToRead = (_obj: any, t: i32): any => {
   if (Porffor.fastOr(
     t == Porffor.TYPES.function, t == Porffor.TYPES.regexp,
-    t == Porffor.TYPES.string, t == Porffor.TYPES.stringobject, t == Porffor.TYPES.bytestring,
     Porffor.fastAnd(t >= Porffor.TYPES.error, t <= Porffor.TYPES.suppressederror),
     t == Porffor.TYPES.__porffor_generator, t == Porffor.TYPES.__porffor_asyncgenerator
   )) return __Porffor_object_underlying(_obj);
@@ -805,6 +804,21 @@ export const __Porffor_object_underlyingIfAny = (_obj: any): any => {
   const ptr: i32 = __Porffor_object_underlyingPtr(_obj);
   if (ptr == 0) return null;
   return ptr as object;
+};
+
+export const __Porffor_object_isStringType = (t: i32): boolean => Porffor.fastOr(t == Porffor.TYPES.string, t == Porffor.TYPES.bytestring, t == Porffor.TYPES.stringobject);
+
+// a string's own chars and length, undefined for other keys
+export const __Porffor_string_ownGet = (str: any, key: any): any => {
+  const len: i32 = Porffor.IR.loadI32(str, 0);
+  const index: i32 = __Porffor_array_propertyKeyIndex(key);
+  if (index != -1) {
+    if (index >= len) return undefined;
+    if (Porffor.type(str) == Porffor.TYPES.bytestring) return (str as bytestring)[index];
+    return (str as string)[index];
+  }
+  if (__Porffor_array_isLengthKey(key)) return len;
+  return undefined;
 };
 
 export const __Porffor_object_coroutinePrototype = (gen: any, underlying: object): void => {
@@ -897,19 +911,7 @@ export const __Porffor_object_underlying = (_obj: any): any => {
 
     let obj: any = _obj;
 
-    let underlyingCapacity: i32 = 4;
-    if (Porffor.fastOr(
-      objType == Porffor.TYPES.string,
-      objType == Porffor.TYPES.stringobject
-    )) {
-      underlyingCapacity = (obj as string).length + 1;
-      if (underlyingCapacity > 4097) underlyingCapacity = 4;
-    } else if (objType == Porffor.TYPES.bytestring) {
-      underlyingCapacity = (obj as bytestring).length + 1;
-      if (underlyingCapacity > 4097) underlyingCapacity = 4;
-    }
-
-    const underlying: object = __Porffor_object_new(underlyingCapacity);
+    const underlying: object = __Porffor_object_new(4);
 
     // publish before initialization can allocate, so the GC's underlying-store scanner sees both
     underlyingLength = Porffor.IR.loadI32(underlyingStore, 0);
@@ -972,34 +974,10 @@ export const __Porffor_object_underlying = (_obj: any): any => {
       __Porffor_object_fastAdd(underlying, 'length', len, 0b1000);
     }
 
-    if (Porffor.fastOr(
-      objType == Porffor.TYPES.string,
-      objType == Porffor.TYPES.stringobject
-    )) {
-      const len: i32 = (obj as string).length;
+    if (__Porffor_object_isStringType(objType)) {
+      const len: i32 = Porffor.IR.loadI32(obj, 0);
       __Porffor_object_fastAdd(underlying, 'length', len, 0b0000);
-
-      // size/capacity are u16: skip per-index props for huge strings
-      const matLen: i32 = len > 4096 ? 0 : len;
-      for (let i: i32 = 0; i < matLen; i++) {
-        __Porffor_object_fastAdd(underlying, Porffor.callThis(__Number_prototype_toString, i), (obj as string)[i], 0b0100);
-      }
-
-      if (objType == Porffor.TYPES.string) {
-        Porffor.IR.storeU8(underlying, 4, Porffor.IR.loadU8(underlying, 4) | 0b0001);
-      }
-    }
-
-    if (objType == Porffor.TYPES.bytestring) {
-      const len: i32 = (obj as bytestring).length;
-      __Porffor_object_fastAdd(underlying, 'length', len, 0b0000);
-
-      const matLen: i32 = len > 4096 ? 0 : len;
-      for (let i: i32 = 0; i < matLen; i++) {
-        __Porffor_object_fastAdd(underlying, Porffor.callThis(__Number_prototype_toString, i), (obj as bytestring)[i], 0b0100);
-      }
-
-      Porffor.IR.storeU8(underlying, 4, Porffor.IR.loadU8(underlying, 4) | 0b0001);
+      if (objType != Porffor.TYPES.stringobject) Porffor.IR.storeU8(underlying, 4, Porffor.IR.loadU8(underlying, 4) | 0b0001);
     }
 
     if (objType == Porffor.TYPES.array) Porffor.IR.storeI32(obj, 12, Porffor.IR.ptr(underlying));
@@ -1344,6 +1322,10 @@ export const __Porffor_object_get = (_obj: any, key: any): any => {
       if (__Porffor_array_has(_obj as any[], index)) return (_obj as any[])[index];
     } else if (__Porffor_array_isLengthKey(key)) return (_obj as any[]).length;
   }
+  if (__Porffor_object_isStringType(trueType)) {
+    const own: any = __Porffor_string_ownGet(_obj, key);
+    if (own !== undefined) return own;
+  }
 
   const hash: i32 = __Porffor_object_hash(key);
   let slot: i32 = 0;
@@ -1376,6 +1358,10 @@ export const __Porffor_object_get = (_obj: any, key: any): any => {
           if (index != -1) {
             if (__Porffor_array_has(obj as any[], index)) return (obj as any[])[index];
           } else if (__Porffor_array_isLengthKey(key)) return (obj as any[]).length;
+        }
+        if (Porffor.type(obj) == Porffor.TYPES.stringobject) {
+          const own: any = __Porffor_string_ownGet(obj, key);
+          if (own !== undefined) return own;
         }
         obj = __Porffor_object_underlying(obj);
       }
@@ -1718,7 +1704,8 @@ export const __Porffor_object_get_withHash = (_obj: any, key: any, hash: i32): a
   } else {
     if (trueType == Porffor.TYPES.undefined) throw new TypeError('Cannot get property of null');
     if (trueType == Porffor.TYPES.regexp) if (__Porffor_object_regexLiKey(_obj, key)) return Porffor.IR.loadI32(_obj, 8);
-    if (Porffor.fastOr(trueType == Porffor.TYPES.array, Porffor.fastAnd(trueType >= Porffor.TYPES.uint8clampedarray, trueType <= Porffor.TYPES.float64array))) return __Porffor_object_get(_obj, key);
+    // own elements are not in the underlying object
+    if (Porffor.fastOr(trueType == Porffor.TYPES.array, __Porffor_object_isStringType(trueType), Porffor.fastAnd(trueType >= Porffor.TYPES.uint8clampedarray, trueType <= Porffor.TYPES.float64array))) return __Porffor_object_get(_obj, key);
     obj = __Porffor_object_underlyingToRead(obj, trueType);
   }
 
@@ -1745,6 +1732,10 @@ export const __Porffor_object_get_withHash = (_obj: any, key: any, hash: i32): a
           if (index != -1) {
             if (__Porffor_array_has(obj as any[], index)) return (obj as any[])[index];
           } else if (__Porffor_array_isLengthKey(key)) return (obj as any[]).length;
+        }
+        if (Porffor.type(obj) == Porffor.TYPES.stringobject) {
+          const own: any = __Porffor_string_ownGet(obj, key);
+          if (own !== undefined) return own;
         }
         obj = __Porffor_object_underlying(obj);
       }
@@ -1793,6 +1784,7 @@ export const __Porffor_object_set = (_obj: any, key: any, value: any): any => {
   if (Porffor.IR.ptr(obj) == 0) throw new TypeError('Cannot set property of null');
 
   key = ecma262.ToPropertyKey(key);
+  if (trueType == Porffor.TYPES.stringobject) if (__Porffor_string_ownGet(_obj, key) !== undefined) return value;
   const hash: i32 = __Porffor_object_hash(key);
   if (trueType == Porffor.TYPES.array) {
     if (__Porffor_array_isLengthKey(key)) {
@@ -1919,6 +1911,7 @@ export const __Porffor_object_set_withHash = (_obj: any, key: any, value: any, h
   if (Porffor.type(obj) != Porffor.TYPES.object) {
     // integer-indexed exotic objects take numeric keys without the prototype chain
     if (Porffor.fastAnd(trueType >= Porffor.TYPES.uint8clampedarray, trueType <= Porffor.TYPES.float64array)) return __Porffor_object_set(_obj, key, value);
+    if (trueType == Porffor.TYPES.stringobject) if (__Porffor_string_ownGet(_obj, key) !== undefined) return value;
     obj = __Porffor_object_underlying(obj);
     if (Porffor.type(obj) != Porffor.TYPES.object) return value;
   }
@@ -2073,6 +2066,7 @@ export const __Porffor_object_setStrict = (_obj: any, key: any, value: any): any
   if (Porffor.IR.ptr(obj) == 0) throw new TypeError('Cannot set property of null');
 
   key = ecma262.ToPropertyKey(key);
+  if (trueType == Porffor.TYPES.stringobject) if (__Porffor_string_ownGet(_obj, key) !== undefined) throw new TypeError('Cannot modify read-only property of object');
   const hash: i32 = __Porffor_object_hash(key);
   if (trueType == Porffor.TYPES.array) {
     if (__Porffor_array_isLengthKey(key)) {
@@ -2213,6 +2207,7 @@ export const __Porffor_object_setStrict_withHash = (_obj: any, key: any, value: 
   if (Porffor.type(obj) != Porffor.TYPES.object) {
     // integer-indexed exotic objects take numeric keys without the prototype chain
     if (Porffor.fastAnd(trueType >= Porffor.TYPES.uint8clampedarray, trueType <= Porffor.TYPES.float64array)) return __Porffor_object_setStrict(_obj, key, value);
+    if (trueType == Porffor.TYPES.stringobject) if (__Porffor_string_ownGet(_obj, key) !== undefined) throw new TypeError('Cannot modify read-only property of object');
     obj = __Porffor_object_underlying(obj);
     if (Porffor.type(obj) != Porffor.TYPES.object) return value;
   }
@@ -2307,6 +2302,7 @@ export const __Porffor_object_setWithReceiver = (obj: any, key: any, value: any,
       if (Porffor.type(proto) == Porffor.TYPES.proxy) return __Porffor_proxy_set(proto, key, value, receiver);
     }
 
+    if (Porffor.type(proto) == Porffor.TYPES.stringobject) if (__Porffor_string_ownGet(proto, key) !== undefined) return false;
     const holder: any = __Porffor_object_underlying(proto);
     const slot: i32 = __Porffor_object_find(holder, key, hash);
     if (slot != 0) {
@@ -2429,6 +2425,14 @@ export const __Porffor_object_set_icMiss = (_obj: any, key: any, value: any, has
 
 export const __Porffor_object_define = (obj: any, key: any, value: any, flags: i32): void => {
   if (Porffor.type(obj) != Porffor.TYPES.object) {
+    if (Porffor.type(obj) == Porffor.TYPES.stringobject) {
+      const own: any = __Porffor_string_ownGet(obj, key);
+      if (own !== undefined) {
+        // chars are enumerable, length is not
+        if (own !== value || flags != (Porffor.type(own) == Porffor.TYPES.number ? 0b0000 : 0b0100)) throw new TypeError('Cannot redefine property');
+        return;
+      }
+    }
     obj = __Porffor_object_underlying(obj);
     if (Porffor.type(obj) != Porffor.TYPES.object) return;
   }
@@ -2476,6 +2480,7 @@ export const __Porffor_object_define = (obj: any, key: any, value: any, flags: i
 
 export const __Porffor_object_defineAccessor = (obj: any, key: any, get: any, set: any, flags: i32): void => {
   if (Porffor.type(obj) != Porffor.TYPES.object) {
+    if (Porffor.type(obj) == Porffor.TYPES.stringobject) if (__Porffor_string_ownGet(obj, key) !== undefined) throw new TypeError('Cannot redefine property');
     obj = __Porffor_object_underlying(obj);
     if (Porffor.type(obj) != Porffor.TYPES.object) return;
   }
@@ -2547,6 +2552,7 @@ export const __Porffor_object_delete = (obj: any, key: any): boolean => {
   }
 
   if (Porffor.type(obj) != Porffor.TYPES.object) {
+    if (__Porffor_object_isStringType(trueType)) if (__Porffor_string_ownGet(obj, key) !== undefined) return false;
     obj = __Porffor_object_underlying(obj);
     if (Porffor.type(obj) != Porffor.TYPES.object) return true;
   }
@@ -2599,6 +2605,7 @@ export const __Porffor_object_deleteStrict = (obj: any, key: any): boolean => {
   }
 
   if (Porffor.type(obj) != Porffor.TYPES.object) {
+    if (__Porffor_object_isStringType(trueType)) if (__Porffor_string_ownGet(obj, key) !== undefined) throw new TypeError('Cannot delete non-configurable property of object');
     obj = __Porffor_object_underlying(obj);
     if (Porffor.type(obj) != Porffor.TYPES.object) return true;
   }
