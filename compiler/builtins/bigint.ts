@@ -261,34 +261,40 @@ export const BigInt = (value: any): bigint => {
   return __ecma262_ToBigInt(prim);
 };
 
+// low bits of x in two's complement
+export const __Porffor_bigint_truncate = (bits: number, x: bigint, signed: boolean): bigint => {
+  const negative: boolean = __Porffor_bigint_isNegative(x);
+  const mag: number[] = __Porffor_bigint_mag(x);
+  // already in range
+  if (bits > mag.length * 16 && (signed || !negative)) return x;
+
+  const len: number = Math.ceil(bits / 16);
+  if (len > 32766) throw new RangeError('Maximum BigInt size exceeded');
+  const t: number[] = __Porffor_bigint_twos(mag, negative, len);
+  const top: number = 2 ** (bits - (len - 1) * 16);
+  t[len - 1] = t[len - 1] % top;
+
+  if (signed && t[len - 1] >= top / 2) {
+    t[len - 1] += 65536 - top;
+    return __Porffor_bigint_fromTwos(t, true);
+  }
+  return __Porffor_bigint_fromTwos(t, false);
+};
+
 export const __BigInt_asIntN = (bits: any, bigint: any): bigint => {
   bits = ecma262.ToIndex(bits);
   bigint = __ecma262_ToBigInt(bigint);
   if (bits == 0) return 0n;
-  if (bits == 64) {
-    return __Porffor_bigint_fromS64(__Porffor_bigint_toI64(bigint));
-  }
-
-  const mod: number = 2 ** bits;
-  const sign: number = 2 ** (bits - 1);
-  let n: number = __Porffor_bigint_toNumber(bigint) % mod;
-  if (n < 0) n += mod;
-  if (n >= sign) n -= mod;
-  return __Porffor_bigint_fromNumber(n);
+  if (bits == 64) return __Porffor_bigint_fromS64(__Porffor_bigint_toI64(bigint));
+  return __Porffor_bigint_truncate(bits, bigint, true);
 };
 
 export const __BigInt_asUintN = (bits: any, bigint: any): bigint => {
   bits = ecma262.ToIndex(bits);
   bigint = __ecma262_ToBigInt(bigint);
   if (bits == 0) return 0n;
-  if (bits == 64) {
-    return __Porffor_bigint_fromU64(__Porffor_bigint_toI64(bigint));
-  }
-
-  const mod: number = 2 ** bits;
-  let n: number = __Porffor_bigint_toNumber(bigint) % mod;
-  if (n < 0) n += mod;
-  return __Porffor_bigint_fromNumber(n);
+  if (bits == 64) return __Porffor_bigint_fromU64(__Porffor_bigint_toI64(bigint));
+  return __Porffor_bigint_truncate(bits, bigint, false);
 };
 
 export const __BigInt_prototype_toString = function (this: bigint, radix: any) {
