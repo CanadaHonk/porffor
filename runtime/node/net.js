@@ -6,7 +6,7 @@ import { nextTick } from './internal/loop.js';
 import { setTimeout as startTimeout, clearTimeout } from './timers.js';
 import {
   errSocketClosed, errServerNotRunning, errServerAlreadyListen, errMissingArgs, errInvalidIpAddress, errInvalidArgType, errOutOfRange, validatePort,
-  errSocketClosedBeforeConnection
+  errSocketClosedBeforeConnection, errIpBlocked
 } from './internal/errors.js';
 import { validateNumber, validateInteger, validateInt32, validateString, validateFunction } from './internal/validators.js';
 import { isIP, isIPv4, isIPv6 } from './internal/ip.js';
@@ -39,6 +39,11 @@ const openHandle = (owner, pipe) => {
   });
   handle = pipe ? uv.pipeNew(id, 0) : uv.tcpNew(id);
   return handle;
+};
+
+const validateBlockList = options => {
+  if (options.blockList && !(options.blockList instanceof BlockList)) throw errInvalidArgType('options.blockList', 'net.BlockList', options.blockList);
+  return options.blockList;
 };
 
 // node's ExceptionWithHostPort
@@ -81,6 +86,7 @@ export function Socket(options) {
   this.timeout = undefined;
   this.server = null;
   this._server = null;
+  this.blockList = validateBlockList(options);
 
   Duplex.call(this, { ...options, allowHalfOpen: !!options.allowHalfOpen, emitClose: false, autoDestroy: true, decodeStrings: false });
 
@@ -240,6 +246,10 @@ const connectAll = (socket, addresses, port, localAddress, localPort) => {
       socket._handle = null;
     }
     const { address, family } = addresses[errors.length];
+    if (socket.blockList?.check(address, `ipv${family}`)) {
+      errors.push(errIpBlocked(address));
+      return next();
+    }
     socket._handle = openHandle(socket, false);
     socket._connectAttempt = { address, port, next, errors, timer: null };
     let err = 0;
@@ -509,6 +519,7 @@ export function Server(options, listener) {
   this.keepAlive = !!options.keepAlive;
   this.keepAliveInitialDelay = options.keepAliveInitialDelay > 0 ? ~~(options.keepAliveInitialDelay / 1000) : 0;
   this.highWaterMark = options.highWaterMark;
+  this.blockList = validateBlockList(options);
 }
 Object.setPrototypeOf(Server.prototype, EventEmitter.prototype);
 Object.setPrototypeOf(Server, EventEmitter);
@@ -523,6 +534,11 @@ V._onuv = function (kind, status) {
   socket._handle = handle;
   socket._pipe = this._pipe;
   if (uv.accept(this._handle, handle)) return socket.destroy();
+  if (this.blockList && !this._pipe) {
+    // a peer that is already gone has no address to check
+    const remote = uv.address(handle, 1);
+    if (!remote || this.blockList.check(remote.address, remote.family)) return uv.close(handle);
+  }
   if (this.noDelay) socket.setNoDelay(true);
   if (this.keepAlive) socket.setKeepAlive(true, this.keepAliveInitialDelay * 1000);
   this._connections++;

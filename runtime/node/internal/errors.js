@@ -159,6 +159,7 @@ export const errParseArgsUnexpectedPositional = value => make(TypeError, 'ERR_PA
 export const errParseArgsUnknownOption = (option, allowPositionals) => make(TypeError, 'ERR_PARSE_ARGS_UNKNOWN_OPTION',
   `Unknown option '${option}'${allowPositionals ? `. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- ${JSON.stringify(option)}` : ''}`);
 export const errUseAfterClose = name => make(Error, 'ERR_USE_AFTER_CLOSE', `${name} was closed`);
+export const errIpBlocked = ip => make(Error, 'ERR_IP_BLOCKED', `IP(${ip}) is blocked by net.BlockList`);
 export const errSocketClosedBeforeConnection = () => make(Error, 'ERR_SOCKET_CLOSED_BEFORE_CONNECTION', 'Socket closed before the connection was established');
 export const errUnhandledRejection = reason => make(Error, 'ERR_UNHANDLED_REJECTION', `This error originated either by throwing inside of an async function without a catch block, or by rejecting a promise which was not handled with .catch(). The promise rejected with the reason "${reason}".`);
 export const errWorkerUnserializableError = () => make(Error, 'ERR_WORKER_UNSERIALIZABLE_ERROR', 'Serializing an uncaught exception failed');
