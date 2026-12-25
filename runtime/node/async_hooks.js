@@ -16,14 +16,20 @@ const withContext = (context, fn, thisArg, args) => {
 
 const withEntry = (key, value) => {
   const next = new Map(getContext());
-  if (value === undefined) next.delete(key);
-    else next.set(key, value);
+  next.set(key, value);
   return next;
 };
 
 export class AsyncLocalStorage {
+  constructor({ defaultValue, name = '' } = {}) {
+    this._defaultValue = defaultValue;
+    this.name = `${name}`;
+  }
+
   getStore() {
-    return getContext()?.get(this);
+    const context = getContext();
+    const store = context?.get(this);
+    return store === undefined && !context?.has(this) ? this._defaultValue : store;
   }
 
   run(store, callback, ...args) {
