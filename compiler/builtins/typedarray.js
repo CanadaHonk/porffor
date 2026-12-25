@@ -464,7 +464,16 @@ export const __TypedArray_prototype_fill = function (this: any, value: any, star
   const newLen: i32 = __Porffor_typedArray_validate(this);
   if (final > newLen) final = newLen;
 
-  for (let i: i32 = k; i < final; i++) this[i] = v;
+  if (k >= final) return this;
+  this[k] = v;
+
+  // double the filled part
+  const count: i32 = final - k;
+  const bpe: i32 = __Porffor_typedArray_bpe(Porffor.type(this));
+  const data: i32 = Porffor.IR.loadI32(this, 4) + 4 + k * bpe;
+  for (let done: i32 = 1; done < count; done *= 2) {
+    Porffor.IR.copy(data + done * bpe, data, (done * 2 > count ? count - done : done) * bpe);
+  }
   return this;
 };
 
