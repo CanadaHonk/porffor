@@ -126,7 +126,7 @@ typedef struct {
   i32 bits, safe;
   EVP_PKEY *key;
   EVP_MD *md;
-  i32 padding, has_salt, salt;
+  i32 hashed, padding, has_salt, salt;
   unsigned char *sig, *copy;
   const unsigned char *in;
   size_t sig_len, in_len;
@@ -164,23 +164,32 @@ static porf_crypto_job *porf_crypto_kdf(const char *name, OSSL_PARAM *params, si
 }
 
 static void porf_crypto_sign(porf_crypto_job *j) {
-  EVP_MD_CTX *mc = EVP_MD_CTX_new();
-  EVP_PKEY_CTX *c = NULL;
-  const char *md = j->md ? EVP_MD_get0_name(j->md) : NULL;
-  if ((j->sig ? EVP_DigestVerifyInit_ex(mc, &c, md, NULL, NULL, j->key, NULL) : EVP_DigestSignInit_ex(mc, &c, md, NULL, NULL, j->key, NULL)) > 0 &&
-    (!j->padding || EVP_PKEY_CTX_set_rsa_padding(c, j->padding) > 0) && (!j->has_salt || EVP_PKEY_CTX_set_rsa_pss_saltlen(c, j->salt) > 0)) {
+  EVP_MD_CTX *mc = NULL;
+  EVP_PKEY_CTX *c;
+  i32 ok;
+  if (j->hashed) {
+    c = EVP_PKEY_CTX_new_from_pkey(NULL, j->key, NULL);
+    ok = (j->sig ? EVP_PKEY_verify_init(c) : EVP_PKEY_sign_init(c)) > 0 && EVP_PKEY_CTX_set_signature_md(c, j->md) > 0;
+  } else {
+    const char *md = j->md ? EVP_MD_get0_name(j->md) : NULL;
+    mc = EVP_MD_CTX_new();
+    ok = (j->sig ? EVP_DigestVerifyInit_ex(mc, &c, md, NULL, NULL, j->key, NULL) : EVP_DigestSignInit_ex(mc, &c, md, NULL, NULL, j->key, NULL)) > 0;
+  }
+  if (ok && (!j->padding || EVP_PKEY_CTX_set_rsa_padding(c, j->padding) > 0) && (!j->has_salt || EVP_PKEY_CTX_set_rsa_pss_saltlen(c, j->salt) > 0)) {
     if (j->sig) {
-      j->result = EVP_DigestVerify(mc, j->sig, j->sig_len, j->in, j->in_len) == 1;
+      j->result = (mc ? EVP_DigestVerify(mc, j->sig, j->sig_len, j->in, j->in_len) : EVP_PKEY_verify(c, j->sig, j->sig_len, j->in, j->in_len)) == 1;
       ERR_clear_error();
-    } else if (EVP_DigestSign(mc, NULL, &j->len, j->in, j->in_len) > 0) {
+    } else {
+      j->len = EVP_PKEY_get_size(j->key);
       j->data = malloc(j->len);
-      if (EVP_DigestSign(mc, j->data, &j->len, j->in, j->in_len) <= 0) {
+      if ((mc ? EVP_DigestSign(mc, j->data, &j->len, j->in, j->in_len) : EVP_PKEY_sign(c, j->data, &j->len, j->in, j->in_len)) <= 0) {
         free(j->data);
         j->data = NULL;
       }
     }
   }
-  EVP_MD_CTX_free(mc);
+  if (mc) EVP_MD_CTX_free(mc);
+    else EVP_PKEY_CTX_free(c);
 }
 
 // aes-gcm with the tag appended to the ciphertext
@@ -416,6 +425,7 @@ const hashFinal = (ctx, length) => {
 
 const errFinalized = () => codedError(Error, 'ERR_CRYPTO_HASH_FINALIZED', 'Digest already called');
 const errInvalidDigest = name => codedError(TypeError, 'ERR_CRYPTO_INVALID_DIGEST', `Invalid digest: ${name}`);
+const errNotInitialised = () => codedError(Error, 'ERR_CRYPTO_INVALID_STATE', 'Not initialised');
 const errUpdate = () => codedError(Error, 'ERR_CRYPTO_HASH_UPDATE_FAILED', 'Hash update failed');
 
 export class Hash extends LazyTransform {
@@ -1409,18 +1419,8 @@ export const generateKey = (type, options, callback) => {
   });
 };
 
-const isDigest = name => {
-  let ok = 0;
-  Porffor.c`{
-  EVP_MD *md = porf_crypto_md(${name});
-  ${ok} = md != NULL;
-  EVP_MD_free(md);
-}`;
-  return ok === 1;
-};
-
-// signs data, or given a signature verifies it
-const signJob = (handle, digest, data, signature, options, callback, queue, convert) => {
+// signs, or verifies when given a signature
+const signJob = (handle, digest, hashed, data, signature, options, callback, queue, convert) => {
   const der = handle.data, priv = handle.type === 'private' ? 1 : 0, copy = callback === undefined ? 0 : 1, [ padding, saltLength ] = signOptions(options);
   let job = 0;
   Porffor.c`{
@@ -1429,6 +1429,7 @@ const signJob = (handle, digest, data, signature, options, callback, queue, conv
     porf_crypto_job *j = calloc(1, sizeof(*j));
     j->key = porf_crypto_key(${der}, (i32)porf_jv_val(${priv}));
     j->md = md;
+    j->hashed = porf_jv_val(${hashed}) != 0;
     j->padding = porf_jv_type(${padding}) == 0 ? 0 : (i32)porf_jv_val(${padding});
     j->has_salt = porf_jv_type(${saltLength}) != 0;
     if (j->has_salt) j->salt = (i32)porf_jv_val(${saltLength});
@@ -1485,20 +1486,20 @@ const signOptions = options => {
   return [ padding, saltLength ?? (padding === 6 ? -2 : undefined) ];
 };
 
-const signData = (algorithm, data, key, callback, queue) => {
+const signData = (algorithm, hashed, data, key, callback, queue) => {
   if (algorithm != null) validateString(algorithm, 'algorithm');
   data = bytesOf(data, 'data');
   const handle = privateHandle(key), size = p1363Size(handle, key);
-  return signJob(handle, algorithm ?? undefined, data, undefined, key, callback, queue, size ? out => convertP1363(out, size, 1) : undefined);
+  return signJob(handle, algorithm ?? undefined, hashed, data, undefined, key, callback, queue, size ? out => convertP1363(out, size, 1) : undefined);
 };
 
 export const sign = (algorithm, data, key, callback) => {
-  if (callback === undefined) return signData(algorithm, data, key);
+  if (callback === undefined) return signData(algorithm, 0, data, key);
   validateFunction(callback, 'callback');
-  signData(algorithm, data, key, callback, queueWork);
+  signData(algorithm, 0, data, key, callback, queueWork);
 };
 
-const verifyData = (algorithm, data, key, signature, callback, queue) => {
+const verifyData = (algorithm, hashed, data, key, signature, callback, queue) => {
   if (algorithm != null) validateString(algorithm, 'algorithm');
   data = bytesOf(data, 'data');
   signature = bytesOf(signature, 'signature');
@@ -1507,37 +1508,46 @@ const verifyData = (algorithm, data, key, signature, callback, queue) => {
     signature = convertP1363(signature, size, 0);
     if (!signature) return callback === undefined ? false : nextTick(callback, null, false);
   }
-  return signJob(handle, algorithm ?? undefined, data, signature, key, callback, queue);
+  return signJob(handle, algorithm ?? undefined, hashed, data, signature, key, callback, queue);
 };
 
 export const verify = (algorithm, data, key, signature, callback) => {
-  if (callback === undefined) return verifyData(algorithm, data, key, signature);
+  if (callback === undefined) return verifyData(algorithm, 0, data, key, signature);
   validateFunction(callback, 'callback');
-  verifyData(algorithm, data, key, signature, callback, queueWork);
+  verifyData(algorithm, 0, data, key, signature, callback, queueWork);
 };
 
-// signs and verifies everything written to it in one go
 export class Sign {
   #algorithm;
-  #chunks = [];
+  #ctx;
 
   constructor(algorithm) {
     validateString(algorithm, 'algorithm');
-    if (!isDigest(algorithm)) throw errInvalidDigest(algorithm);
     this.#algorithm = algorithm;
+    this.#ctx = hashNew(algorithm);
+    if (!this.#ctx) throw errInvalidDigest(algorithm);
+  }
+
+  // signing or verifying finishes the context
+  #digest() {
+    const ctx = this.#ctx;
+    if (!ctx) throw errNotInitialised();
+    this.#ctx = 0;
+    return hashFinal(ctx);
   }
 
   update(data, encoding) {
-    this.#chunks.push(bytesOf(data, 'data', encoding));
+    if (!this.#ctx) throw errNotInitialised();
+    hashUpdate(this.#ctx, bytesOf(data, 'data', encoding));
     return this;
   }
 
   sign(privateKey, encoding) {
-    return encode(sign(this.#algorithm, Buffer.concat(this.#chunks), privateKey), encoding);
+    return encode(signData(this.#algorithm, 1, this.#digest(), privateKey), encoding);
   }
 
   verify(key, signature, encoding) {
-    return verify(this.#algorithm, Buffer.concat(this.#chunks), key, bytesOf(signature, 'signature', encoding));
+    return verifyData(this.#algorithm, 1, this.#digest(), key, bytesOf(signature, 'signature', encoding));
   }
 }
 
