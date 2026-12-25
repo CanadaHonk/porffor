@@ -6292,6 +6292,7 @@ const collectDefinedKeys = program => {
     if (node.name === '__Symbol_hasInstance') out.add('#hasInstance');
     if (node.name === 'Proxy' || node.name === '__Proxy_revocable' || node.value === 'Proxy') out.add('Proxy');
     if (node._evalParsed) walk(node._evalParsed);
+    if (node.type === 'Identifier' || node.type === 'Literal') return;
     for (const k in node) if (k[0] !== '_' && k !== 'start' && k !== 'end') walk(node[k], node.type === 'CallExpression' && k === 'callee');
   };
   walk(program);

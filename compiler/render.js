@@ -248,8 +248,10 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
     funcsByUnit.get(unitOf(f)).push(f);
   }
   const unitOrder = [ 'builtins', ...(units ?? []).map(u => u.id) ];
-  for (const u of funcsByUnit.keys()) if (u !== 'main' && !unitOrder.includes(u)) unitOrder.push(u);
-  for (const u of dataUnits) if (u !== 'main' && !unitOrder.includes(u)) unitOrder.push(u);
+  const ordered = new Set(unitOrder);
+  ordered.add('main');
+  for (const u of funcsByUnit.keys()) if (!ordered.has(u)) { ordered.add(u); unitOrder.push(u); }
+  for (const u of dataUnits) if (!ordered.has(u)) { ordered.add(u); unitOrder.push(u); }
   unitOrder.push('main');
 
   const linkFuncs = [], fnBase = {}, linkIdx = [];
@@ -1721,8 +1723,9 @@ ${st}PORF_THK_ATTR PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
     }
     return files;
   };
+  const unitNames = new Map((units ?? []).map(x => [ x.id, x.name ]));
   const unitName = u => {
-    const name = units?.find(x => x.id === u)?.name;
+    const name = unitNames.get(u);
     // file names max out at 255 bytes, the id keeps it unique
     return name ? name.replace(/^[/]/, '').replace(/[^\w.-]/g, '_').slice(-200) + '.' + u + '.c' : `porf_${u}.c`;
   };
@@ -1937,11 +1940,24 @@ ${st}PORF_THK_ATTR PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
   link.push('\n');
   if (gcEnabled) {
     const markGlobalRootLines = [];
+    // long runs of root visits are slow to compile, so loop over them in order
+    const roots = [];
+    const flushRoots = () => {
+      if (roots.length >= 128) {
+        markGlobalRootLines.push(`  {
+    static const jsval* const porf_root_addrs[] = { &${roots.join(', &')} };
+    for (u32 i = 0; i < ${roots.length}u; i++) porf_gc_mark_js(porf_root_addrs[i]->val, porf_root_addrs[i]->type);
+  }`);
+      } else {
+        for (const name of roots) markGlobalRootLines.push(`  porf_gc_mark_js(${name}.val, ${name}.type);`);
+      }
+      roots.length = 0;
+    };
     const markGlobalRawLines = [];
     const markUnderlyingLines = [], compactUnderlyingLines = [];
     for (const g of globals) {
       const name = globalNames[g.name];
-      if (g.type === T.jsval) markGlobalRootLines.push(`  porf_gc_mark_js(${name}.val, ${name}.type);`);
+      if (g.type === T.jsval) roots.push(name);
       else if (g.type === T.ptr || (g.type === T.i32 && /(?:underlyingStore|underlyingBuckets|shapeTable|shapeHash|icMega|__Porffor_regex_cache)$/.test(g.name))) {
         if (g.name.endsWith('underlyingStore')) {
           const buckets = globalNames[g.name.replace(/underlyingStore$/, 'underlyingBuckets')];
@@ -1953,11 +1969,13 @@ ${st}PORF_THK_ATTR PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
         else if (g.name.endsWith('__Porffor_regex_cache')) markGlobalRawLines.push(`  porf_gc_mark_regex_cache((i32)${name});`);
         else if (/getptr_/.test(g.name)) {
           const builtinName = g.name.slice(g.name.lastIndexOf('getptr_') + 'getptr_'.length);
+          flushRoots();
           markGlobalRootLines.push(`  if (${name} != 0) porf_gc_mark_js((f64)${name}, ${funcByName.has(builtinName) ? TYPES.function : TYPES.object});`);
         }
         else markGlobalRawLines.push(`  porf_gc_mark_raw((i32)${name});`);
       }
     }
+    flushRoots();
     link.push(`${st}void porf_gc_mark_global_roots(void) {\n${markGlobalRootLines.join('\n') || '  (void)0;'}\n}\n\n`);
     link.push(`${st}void porf_gc_mark_global_raw_roots(void) {\n${markGlobalRawLines.join('\n') || '  (void)0;'}\n}\n\n`);
     link.push(`${st}int porf_gc_mark_underlying_stores(void) {\n  int changed = 0;\n${markUnderlyingLines.join('\n')}\n  return changed;\n}\n\n`);

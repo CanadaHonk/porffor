@@ -517,12 +517,6 @@ const pure = (node, src) => {
 // the binding a droppable top-level declaration defines
 const declName = (x, src) => x.type === 'FunctionDeclaration' || (x.type === 'ClassDeclaration' && pureClass(x, src)) ? x.id.name :
   x.type === 'VariableDeclaration' && x.declarations.length === 1 && x.declarations[0].id.type === 'Identifier' && (!x.declarations[0].init || pure(x.declarations[0].init, src)) ? x.declarations[0].id.name : null;
-const countRefs = (node, refs, by = 1) => {
-  if (!node || typeof node !== 'object') return;
-  if (Array.isArray(node)) { for (const x of node) countRefs(x, refs, by); return; }
-  if (node.type === 'Identifier') { if (node.name.includes('#m')) refs[node.name] = (refs[node.name] ?? 0) + by; return; }
-  for (const key in node) if (key !== 'start' && key !== 'end') countRefs(node[key], refs, by);
-};
 
 // names builtins read off objects themselves
 const IMPLICIT_NAMES = new Set([ 'then', 'next', 'return', 'throw', 'get', 'set', 'has', 'apply', 'call', 'construct', 'deleteProperty', 'defineProperty',
@@ -1541,6 +1535,7 @@ export default (entrySource, entryFile, opts = {}) => {
   // files a runtime require() may reach: literals naming files near the module or in dirs its literals name
   const literalsOf = mod => mod.literals ??= [ ...new Set(Array.from(mod.src.matchAll(/(['"`])([^'"`\n\\]{1,200})\1/g), m => m[2])) ];
   const plainPath = x => /^[\w@+-][\w@.+/-]*$/.test(x) && !x.split('/').some(s => s === '..' || s === '.');
+  const candidatePath = (dir, name) => name.includes('//') || name.endsWith('/') ? joinPath(dir, name) : (dir === '/' ? '/' : dir + '/') + name;
   const badCandidates = new Set();
   // a directory's entries (and stems), read once, rule out most candidates without a stat each
   const dirEntries = new Map();
@@ -1587,7 +1582,7 @@ export default (entrySource, entryFile, opts = {}) => {
       }
       // '/x' is joined onto a directory, a builtin's name means the builtin
       const name = x.replace(/^\//, '');
-      if (plainPath(name) && !(runtime && (RUNTIME_ROOT + '/node/' + name + '.js') in runtime)) for (const dir of dirs) paths.push(joinPath(dir, name));
+      if (plainPath(name) && !(runtime && (RUNTIME_ROOT + '/node/' + name + '.js') in runtime)) for (const dir of dirs) paths.push(candidatePath(dir, name));
       for (const p of paths) {
         const file = mayExist(p) && resolveFile(p);
         if (!file || file.endsWith('.json') || /\.d\.[cm]?ts$/.test(file) || modules.has(file) || badCandidates.has(file)) continue;
@@ -1983,21 +1978,51 @@ export default (entrySource, entryFile, opts = {}) => {
   const cjsIds = new Set(order.filter(mod => !mod.esm).map(mod => mod.id));
   const moduleOf = name => name.startsWith('module#m') && cjsIds.has(name.slice(8)) ? name.slice(8) : null;
   const baseRef = node => node._required ? baseRef(node.expressions.at(-1)) : node.type === 'MemberExpression' && !node.computed && node.property.name === 'exports' && node.object.type === 'Identifier' ? moduleOf(node.object.name) : null;
-  // names the last shake keyed on
-  let shakeAlias = null;
-  const touchesShake = node => {
-    if (!node || typeof node !== 'object') return false;
-    if (Array.isArray(node)) { for (const x of node) if (touchesShake(x)) return true; return false; }
-    if (node.type === 'Identifier') return node.name in shakeAlias || moduleOf(node.name) != null;
-    for (const key in node) if (key !== 'start' && key !== 'end' && touchesShake(node[key])) return true;
-    return false;
+  // shaking drops whole statements, so paths to module bindings are indexed once
+  const refs = Object.create(null);
+  const statements = new Map();
+  const indexRefs = (node, targets) => {
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'Identifier') {
+      if (!node.name.includes('#m')) return;
+      refs[node.name] = (refs[node.name] ?? 0) + 1;
+      return { node };
+    }
+    const assign = node.type === 'AssignmentExpression' && node.operator === '=';
+    if ((node.type === 'VariableDeclarator' && node.id.name?.includes('#m')) ||
+        (assign && (node.left.name?.includes('#m') || baseRef(node.left)))) targets.push(node);
+
+    let list;
+    if (Array.isArray(node)) {
+      for (const x of node) {
+        const child = indexRefs(x, targets);
+        if (child) (list ??= []).push(child);
+      }
+    } else {
+      for (const key in node) {
+        if (key === 'start' || key === 'end') continue;
+        const child = indexRefs(node[key], targets);
+        if (child) (list ??= []).push(child);
+      }
+    }
+    if (list) return { node, list };
+  };
+  for (const x of body) {
+    const targets = [];
+    const tree = indexRefs(x, targets);
+    if (tree) statements.set(x, { targets, tree });
+  }
+  const unref = ({ node, list }) => {
+    if (node.type === 'Identifier') refs[node.name]--;
+    else for (const x of list) unref(x);
+  };
+  const remove = x => {
+    const item = statements.get(x);
+    if (item) unref(item.tree);
   };
   const shakeExports = () => {
     const alias = Object.create(null), forward = Object.create(null), rebound = [];
-    shakeAlias = alias;
     const collect = node => {
-      if (!node || typeof node !== 'object') return;
-      if (Array.isArray(node)) { for (const x of node) collect(x); return; }
       const assign = node.type === 'AssignmentExpression' && node.operator === '=';
       const name = node.type === 'VariableDeclarator' ? node.id.name : assign ? node.left.name : null;
       const value = node.type === 'VariableDeclarator' ? node.init : assign ? node.right : null;
@@ -2008,9 +2033,11 @@ export default (entrySource, entryFile, opts = {}) => {
       const from = assign && baseRef(node.left);
       const to = from && baseRef(node.right);
       if (to) forward[from] = forward[from] == null || forward[from] === to ? to : false;
-      for (const key in node) if (key !== 'start' && key !== 'end') collect(node[key]);
     };
-    collect(body);
+    for (const x of body) {
+      const item = statements.get(x);
+      if (item) for (const target of item.targets) collect(target);
+    }
     const follow = x => forward[x] ? follow(forward[x]) : x;
     const rawRef = node => node.type === 'Identifier' ? alias[node.name] || null : baseRef(node);
     const refOf = node => {
@@ -2021,9 +2048,8 @@ export default (entrySource, entryFile, opts = {}) => {
 
     const used = Object.create(null), escaped = Object.create(null);
     for (const name of rebound) if (alias[name]) escaped[alias[name]] = escaped[follow(alias[name])] = true;
-    const visit = (node, parent) => {
-      if (!node || typeof node !== 'object') return;
-      if (Array.isArray(node)) { for (const x of node) visit(x, parent); return; }
+    const visit = ({ node, list }, parent) => {
+      if (Array.isArray(node)) { if (list) for (const x of list) visit(x, parent); return; }
       const x = refOf(node);
       if (x) {
         if (parent.type === 'MemberExpression' && parent.object === node && !parent.computed) {
@@ -2043,11 +2069,17 @@ export default (entrySource, entryFile, opts = {}) => {
       // method calls expose exports as this
       const callee = node.type === 'CallExpression' ? node.callee : node.tag;
       if (callee?.type === 'MemberExpression' && refOf(callee.object)) escaped[refOf(callee.object)] = true;
-      if (node.type === 'AssignmentExpression' && node.operator === '=' && node.left.type === 'MemberExpression' && !node.left.computed && refOf(node.left.object)) return visit(node.right, node);
+      if (node.type === 'AssignmentExpression' && node.operator === '=' && node.left.type === 'MemberExpression' && !node.left.computed && refOf(node.left.object)) {
+        if (list) for (const child of list) if (child.node === node.right) visit(child, node);
+        return;
+      }
       if (node.type === 'AssignmentExpression' && node.operator === '=' && forward[baseRef(node.left)] && parent.type === 'ExpressionStatement') return;
-      for (const key in node) if (key !== 'start' && key !== 'end') visit(node[key], node);
+      if (list) for (const x of list) visit(x, node);
     };
-    visit(body, null);
+    for (const x of body) {
+      const item = statements.get(x);
+      if (item) visit(item.tree, null);
+    }
 
     let dropped = false;
     for (let i = body.length - 1; i >= 0; i--) {
@@ -2057,6 +2089,7 @@ export default (entrySource, entryFile, opts = {}) => {
       if (!x || escaped[x] || used[x]?.has(e.left.property.name)) continue;
       const readsExport = e.right.type === 'MemberExpression' && !e.right.computed && refOf(e.right.object) && !escaped[refOf(e.right.object)];
       if (!readsExport && !pure(e.right, srcs[body[i]._unit] ?? '')) continue;
+      remove(body[i]);
       body.splice(i, 1);
       dropped = true;
     }
@@ -2068,25 +2101,18 @@ export default (entrySource, entryFile, opts = {}) => {
   const cryptoMod = modules.get(RUNTIME_ROOT + '/node/crypto.js');
   const randomBytes = cryptoMod && globalName(cryptoMod, 'randomBytes');
   const globalsUnit = order.find(mod => mod.file === RUNTIME_ROOT + '/node/internal/globals.js')?.id;
-  let refs = null, shakeStale = true;
-  for (;;) {
-    const shook = shakeStale && shakeExports();
-    shakeStale = false;
-    if (shook || !refs) countRefs(body, refs = Object.create(null));
-    let declsDropped = false;
-    for (let again = true; again;) {
-      again = false;
-      for (let i = body.length - 1; i >= 0; i--) {
-        const x = body[i], name = declName(x, srcs[x._unit] ?? '');
-        const self = x.declarations?.[0].init?.id?.name === name ? 2 : 1;
-        if (!name?.includes('#m') || refs[name] > self) continue;
-        body.splice(i, 1);
-        countRefs(x, refs, -1);
-        if (!shakeStale && touchesShake(x)) shakeStale = true;
-        again = declsDropped = true;
-      }
+  for (let dropped = true; dropped;) {
+    dropped = shakeExports();
+    const removed = [];
+    for (let i = body.length - 1; i >= 0; i--) {
+      const x = body[i], name = declName(x, srcs[x._unit] ?? '');
+      const self = x.declarations?.[0].init?.id?.name === name ? 2 : 1;
+      if (!name?.includes('#m') || refs[name] > self) continue;
+      removed.push(x);
+      body.splice(i, 1);
+      dropped = true;
     }
-    if (!shook && !declsDropped) break;
+    for (const x of removed) remove(x);
   }
 
   // runtime and side effect free package code kept by reachability: decls wait for a reference, modules for a read of their names, members for their key
