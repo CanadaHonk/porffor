@@ -249,7 +249,19 @@ static const porf_node_error porf_node_errors[] = {
   { ECANCELED, "ECANCELED", "operation canceled" },
   { EILSEQ, "EILSEQ", "illegal byte sequence" },
   { ENODATA, "ENODATA", "no data available" },
-  { EPROTO, "EPROTO", "protocol error" }
+  { EPROTO, "EPROTO", "protocol error" },
+#ifdef EFTYPE
+  { EFTYPE, "EFTYPE", "inappropriate file type or format" },
+#endif
+#ifdef ENONET
+  { ENONET, "ENONET", "machine is not on the network" },
+#endif
+#ifdef EREMOTEIO
+  { EREMOTEIO, "EREMOTEIO", "remote I/O error" },
+#endif
+#ifdef EUNATCH
+  { EUNATCH, "EUNATCH", "protocol driver not attached" },
+#endif
 };
 
 static const porf_node_error *porf_node_errinfo(i32 err) {
