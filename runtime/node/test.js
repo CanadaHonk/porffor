@@ -220,6 +220,7 @@ class Test {
     this.hooks = { before: [], after: [], beforeEach: [], afterEach: [] };
     this.diagnostics = [];
     this.result = null;
+    this.only = options.only ?? parent?.only;
     this.todo = !!options.todo;
     this.message = typeof options.todo === 'string' ? options.todo : typeof options.skip === 'string' ? options.skip : undefined;
     this.error = null;
@@ -239,6 +240,7 @@ class Test {
     [ name, options, fn ] = normalize(name, options, fn);
     const test = new Test(name, options, fn, this, suite);
     this.children.push(test);
+    if (this.suite && options.only) onlyMode = true;
     if (suite) test.collect();
     // tests in a suite wait their turn, a test's subtests start right away
     if (this.suite) {
@@ -260,6 +262,10 @@ class Test {
     } finally {
       current = outer;
     }
+    // picked tests leave out the rest of an only suite
+    if (this.children.some(x => x.hasOnly())) {
+      for (const child of this.children) child.only = child.options.only;
+    }
   }
 
   async runHooks(kind, test) {
@@ -274,7 +280,7 @@ class Test {
 
   async run() {
     this.started = performance.now();
-    const skip = this.options.skip || (onlyMode && !this.options.only && !this.hasOnly());
+    const skip = this.options.skip || (onlyMode && !this.only && !this.hasOnly());
     if (skip) {
       this.result = 'skip';
       this.pending.length = 0;
@@ -465,7 +471,6 @@ const define = suite => {
   const fn = (name, options, body) => current.subtest(name, options, body, suite);
   const flagged = flag => (name, options, body) => {
     [ name, options, body ] = normalize(name, options, body);
-    if (flag === 'only') onlyMode = true;
     return fn(name, { ...options, [flag]: true }, body);
   };
   fn.skip = flagged('skip');
