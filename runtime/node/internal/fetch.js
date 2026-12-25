@@ -347,6 +347,7 @@ export class Request {
       this._signal = init.signal ?? input._signal;
       this._redirect = init.redirect ?? input._redirect;
       this._integrity = init.integrity ?? input._integrity;
+      this._dispatcher = init.dispatcher ?? input._dispatcher;
     } else {
       this._url = String(input instanceof URL ? input.href : input);
       this._method = 'GET';
@@ -357,6 +358,7 @@ export class Request {
       this._signal = init.signal;
       this._redirect = init.redirect ?? 'follow';
       this._integrity = init.integrity ?? '';
+      this._dispatcher = init.dispatcher;
     }
     if (init.method !== undefined) this._method = String(init.method).toUpperCase();
     if (this._body !== null && (this.method === 'GET' || this.method === 'HEAD')) throw new TypeError('Request with GET/HEAD method cannot have body');

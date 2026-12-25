@@ -5,10 +5,19 @@ import { Buffer } from '../buffer.js';
 import { hash } from '../crypto.js';
 import { URL } from '../url.js';
 import { Headers, Request, Response } from './fetch.js';
+import { errInvalidArgType } from './errors.js';
 import { Transform, finished, pipeline } from '../stream.js';
 import { constants, createBrotliDecompress, createGunzip, createInflate, createInflateRaw, createZstdDecompress } from '../zlib.js';
 import { newReadableStreamFromStreamReadable, newStreamReadableFromReadableStream } from './webstreams/adapters.js';
 import { ReadableStream } from './webstreams/readablestream.js';
+
+// undici's, null for http's own agents
+let globalDispatcher = null;
+export const getGlobalDispatcher = () => globalDispatcher;
+export const setGlobalDispatcher = dispatcher => {
+  if (typeof dispatcher?.dispatch !== 'function' && typeof dispatcher?._route !== 'function') throw errInvalidArgType('agent', 'Dispatcher', dispatcher);
+  globalDispatcher = dispatcher;
+};
 
 const redirectStatuses = [ 301, 302, 303, 307, 308 ];
 const nullBodyStatuses = [ 101, 204, 205, 304 ];
@@ -114,9 +123,20 @@ const send = (request, url, redirects, resolve, reject) => {
   headers['user-agent'] ??= 'node';
   headers['accept-encoding'] ??= headers.range !== undefined ? 'identity' : url.protocol === 'https:' ? 'br, gzip, deflate, zstd' : 'gzip, deflate';
 
+  const dispatcher = request._dispatcher ?? globalDispatcher;
+  let route;
+  if (dispatcher) {
+    try {
+      if (dispatcher.dispatch !== undefined || typeof dispatcher._route !== 'function') throw new TypeError('porffor does not support a dispatcher of your own');
+      route = dispatcher._route(url);
+    } catch (err) {
+      return reject(fetchFailed(err));
+    }
+  }
+
   const signal = request._signal;
   let source = null;
-  const req = (url.protocol === 'https:' ? https : http).request(url, { method: request.method, headers }, res => {
+  const req = (url.protocol === 'https:' ? https : http).request(url, { ...route, method: request.method, headers: { ...headers, ...route?.headers } }, res => {
     const status = res.statusCode;
     if (redirectStatuses.includes(status) && res.headers.location !== undefined && request.redirect !== 'manual') {
       res.resume();
@@ -137,6 +157,7 @@ const send = (request, url, redirects, resolve, reject) => {
         headers: request.headers,
         body: asGet || request.method === 'GET' || request.method === 'HEAD' ? null : body,
         redirect: request.redirect,
+        dispatcher: request._dispatcher,
         signal
       });
       if (asGet) nextRequest.headers.delete('content-length');
@@ -166,6 +187,7 @@ const send = (request, url, redirects, resolve, reject) => {
     resolve(response);
   });
 
+  dispatcher?._watch(req);
   req.on('error', err => reject(fetchFailed(err)));
   if (signal) {
     const onAbort = () => {
