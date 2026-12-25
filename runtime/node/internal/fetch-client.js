@@ -4,7 +4,8 @@ import https from '../https.js';
 import { Buffer } from '../buffer.js';
 import { URL } from '../url.js';
 import { Headers, Request, Response } from './fetch.js';
-import { pipeline } from '../stream.js';
+import { Transform, finished, pipeline } from '../stream.js';
+import { constants, createBrotliDecompress, createGunzip, createInflate, createInflateRaw, createZstdDecompress } from '../zlib.js';
 import { newReadableStreamFromStreamReadable, newStreamReadableFromReadableStream } from './webstreams/adapters.js';
 import { ReadableStream } from './webstreams/readablestream.js';
 
@@ -26,6 +27,54 @@ const fetchData = url => {
   return new Response(body, { status: 200, statusText: 'OK', headers: { 'content-type': type || 'text/plain;charset=US-ASCII' } });
 };
 
+// servers cut compressed bodies short
+const lenient = { flush: constants.Z_SYNC_FLUSH, finishFlush: constants.Z_SYNC_FLUSH };
+const lenientBrotli = { flush: constants.BROTLI_OPERATION_FLUSH, finishFlush: constants.BROTLI_OPERATION_FLUSH };
+
+// "deflate" is zlib or raw, the first byte tells
+class InflateAny extends Transform {
+  _inflate = null;
+
+  _transform(chunk, encoding, callback) {
+    if (this._inflate === null) {
+      this._inflate = (chunk[0] & 15) === 8 ? createInflate(lenient) : createInflateRaw(lenient);
+      this._inflate.on('data', data => {
+        if (!this.push(data)) this._inflate.pause();
+      });
+      this._inflate.on('error', err => this.destroy(err));
+    }
+    this._inflate.write(chunk, callback);
+  }
+
+  _read(n) {
+    this._inflate?.resume();
+    super._read(n);
+  }
+
+  _flush(callback) {
+    if (this._inflate === null) return callback();
+    this._inflate.on('end', callback).end();
+  }
+
+  _destroy(err, callback) {
+    this._inflate?.destroy();
+    callback(err);
+  }
+}
+
+const decoders = {
+  __proto__: null, gzip: () => createGunzip(lenient), 'x-gzip': () => createGunzip(lenient), deflate: () => new InflateAny(),
+  br: () => createBrotliDecompress(lenientBrotli), zstd: () => createZstdDecompress()
+};
+
+// unknown encodings pass through
+const decodeBody = (res, encoding) => {
+  const codings = encoding === null ? [] : encoding.toLowerCase().split(',').map(x => x.trim());
+  if (codings.length > 5) throw new Error(`too many content-encodings in response: ${codings.length}, maximum allowed is 5`);
+  if (codings.length === 0 || codings.some(x => !decoders[x])) return res;
+  return pipeline(res, ...codings.reverse().map(x => decoders[x]()), () => {});
+};
+
 const send = (request, url, redirects, resolve, reject) => {
   if (url.protocol === 'data:') {
     try {
@@ -45,8 +94,10 @@ const send = (request, url, redirects, resolve, reject) => {
       else headers['content-length'] = String(Buffer.byteLength(body));
   }
   headers['user-agent'] ??= 'node';
+  headers['accept-encoding'] ??= headers.range !== undefined ? 'identity' : url.protocol === 'https:' ? 'br, gzip, deflate, zstd' : 'gzip, deflate';
 
   const signal = request._signal;
+  let source = null;
   const req = (url.protocol === 'https:' ? https : http).request(url, { method: request.method, headers }, res => {
     const status = res.statusCode;
     if (redirectStatuses.includes(status) && res.headers.location !== undefined && request.redirect !== 'manual') {
@@ -83,7 +134,12 @@ const send = (request, url, redirects, resolve, reject) => {
     if (empty) res.resume();
     const response = new Response(null, { status, statusText: res.statusMessage, headers: responseHeaders });
     if (!empty) {
-      response._source = res;
+      try {
+        source = response._source = decodeBody(res, responseHeaders.get('content-encoding'));
+      } catch (err) {
+        req.destroy();
+        return reject(fetchFailed(err));
+      }
       response._toWeb = newReadableStreamFromStreamReadable;
       response._toError = cause => signal?.aborted ? signal.reason : new TypeError('terminated', { cause });
     }
@@ -95,17 +151,20 @@ const send = (request, url, redirects, resolve, reject) => {
   req.on('error', err => reject(fetchFailed(err)));
   if (signal) {
     const onAbort = () => {
+      source?.destroy(signal.reason);
       req.destroy();
       reject(signal.reason);
     };
+    const onDone = () => signal.removeEventListener('abort', onAbort);
     signal.addEventListener('abort', onAbort, { once: true });
-    req.once('close', () => signal.removeEventListener('abort', onAbort));
+    // decoding can outlast the request
+    req.once('close', () => source === null ? onDone() : finished(source, onDone));
   }
   if (!streaming) return req.end(body ?? undefined);
   request.bodyUsed = true;
-  const source = newStreamReadableFromReadableStream(body);
-  source.on('error', err => reject(fetchFailed(err)));
-  pipeline(source, req, () => {});
+  const upload = newStreamReadableFromReadableStream(body);
+  upload.on('error', err => reject(fetchFailed(err)));
+  pipeline(upload, req, () => {});
 };
 
 export function fetch(input, init = undefined) {
