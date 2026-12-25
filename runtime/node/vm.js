@@ -51,6 +51,10 @@ export const isContext = object => {
 
 const dynamicImport = specifier => Promise.reject(new Error(`import('${specifier}') in vm code is not supported`));
 
+const checkOptions = options => {
+  if (options?.timeout !== undefined) throw new Error('porffor: the vm timeout option is not supported');
+};
+
 export class Script {
   #compiled;
 
@@ -58,23 +62,24 @@ export class Script {
     this.#compiled = compile(`${code}`);
   }
 
-  runInContext(contextifiedObject) {
+  runInContext(contextifiedObject, options) {
+    checkOptions(options);
     const scope = scopes.get(contextifiedObject);
     if (scope === undefined) throw new TypeError('The "contextifiedObject" argument must be an vm.Context');
     return this.#compiled.call(contextifiedObject, scope[this.#compiled.strict ? 1 : 0], contextifiedObject, dynamicImport);
   }
 
-  runInThisContext() {
-    return this.runInContext(globalThis);
+  runInThisContext(options) {
+    return this.runInContext(globalThis, options);
   }
 
-  runInNewContext(contextObject) {
-    return this.runInContext(createContext(contextObject));
+  runInNewContext(contextObject, options) {
+    return this.runInContext(createContext(contextObject), options);
   }
 }
 
-export const runInThisContext = code => new Script(code).runInThisContext();
+export const runInThisContext = (code, options) => new Script(code).runInThisContext(options);
 
-export const runInNewContext = (code, contextObject) => new Script(code).runInNewContext(contextObject);
+export const runInNewContext = (code, contextObject, options) => new Script(code).runInNewContext(contextObject, options);
 
 export default { Script, createContext, isContext, runInNewContext, runInThisContext };
