@@ -3,14 +3,20 @@ export const WeakRef = function (target: any): WeakRef {
 
   if (!Porffor.object.isObjectOrSymbol(target)) throw new TypeError('Target for WeakRef needs to be an object or symbol');
 
-  const out: WeakRef = Porffor.malloc(8);
+  // target (cleared by the gc), job it was last kept alive for
+  const out: WeakRef = Porffor.malloc(16);
   Porffor.IR.storeJv(out, 0, target);
+  Porffor.IR.storeI32(out, 8, 0);
+  Porffor.c`porf_weak_keep((u32)${out}.val);`;
 
   return out;
 };
 
 export const __WeakRef_prototype_deref = function (this: WeakRef) {
-  return Porffor.IR.loadJv(this, 0);
+  const ref: i32 = Porffor.IR.ptr(this);
+  const target: any = Porffor.IR.loadJv(ref, 0);
+  if (target !== undefined) Porffor.c`porf_weak_keep((u32)${ref});`;
+  return target;
 };
 
 export const __WeakRef_prototype_toString = function (this: WeakRef) { return '[object WeakRef]'; };

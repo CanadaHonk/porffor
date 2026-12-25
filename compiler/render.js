@@ -2639,6 +2639,8 @@ ${sti}u32 porf_gc_alloc_size(u32 p, u32 req) { (void)p; return req; }
 static void* porf_c_stack_top = NULL;
 ${st}i32 porf_gc_native_root_add(f64 value, i32 type) { (void)value; (void)type; return -1; }
 ${st}void porf_gc_native_root_remove(i32 slot) { (void)slot; }
+${st}void porf_weak_keep(u32 ref) { (void)ref; }
+${st}void porf_weak_job_end(void) {}
 ${st}void porf_gc_collect(int minor) { (void)minor; }
 
 `;
@@ -2775,6 +2777,19 @@ static i32 porf_gc_touched_cap = 0;
 static u32* porf_gc_weakmaps = NULL;
 static i32 porf_gc_weakmaps_len = 0;
 static i32 porf_gc_weakmaps_cap = 0;
+struct porf_gc_weak_list {
+  u32* items;
+  i32 len, cap;
+};
+static struct porf_gc_weak_list porf_gc_weakrefs = {0};
+static void porf_gc_weak_push(struct porf_gc_weak_list* list, u32 body) {
+  if (list->len == list->cap) {
+    list->cap = list->cap == 0 ? 64 : list->cap * 2;
+    list->items = realloc(list->items, (size_t)list->cap * sizeof(u32));
+    if (!list->items) abort();
+  }
+  list->items[list->len++] = body;
+}
 
 struct porf_gc_mark_item { u32 body; i32 type; };
 static struct porf_gc_mark_item* porf_gc_mark_queue = NULL;
@@ -3848,8 +3863,10 @@ weakmap_seen:
       }
       break;
     }
-    case ${TYPES.symbol}:
-    case ${TYPES.weakref}: {
+    case ${TYPES.weakref}:
+      porf_gc_weak_push(&porf_gc_weakrefs, (u32)body);
+      break;
+    case ${TYPES.symbol}: {
       const jsval v = porf_unpack(*(jsbits*)(MEM + body));
       porf_gc_mark_js(v.val, v.type);
       break;
@@ -4371,10 +4388,41 @@ static void porf_gc_sweep_weakmaps(void) {
   }
 }
 
+// weakref targets used in the current job stay alive
+static jsbits* porf_weak_kept = NULL;
+static i32 porf_weak_kept_len = 0, porf_weak_kept_cap = 0;
+static u32 porf_weak_job = 1;
+${st}void porf_weak_keep(u32 ref) {
+  if (*(u32*)(MEM + ref + 8) == porf_weak_job) return;
+  *(u32*)(MEM + ref + 8) = porf_weak_job;
+  if (porf_weak_kept_len == porf_weak_kept_cap) {
+    porf_weak_kept_cap = porf_weak_kept_cap == 0 ? 64 : porf_weak_kept_cap * 2;
+    porf_weak_kept = realloc(porf_weak_kept, (size_t)porf_weak_kept_cap * sizeof(jsbits));
+    if (!porf_weak_kept) abort();
+  }
+  porf_weak_kept[porf_weak_kept_len++] = *(jsbits*)(MEM + ref);
+}
+${st}void porf_weak_job_end(void) {
+  porf_weak_kept_len = 0;
+  porf_weak_job++;
+}
+static void porf_gc_mark_weak_kept(void) {
+  for (i32 i = 0; i < porf_weak_kept_len; i++) porf_gc_mark_jsbits(porf_weak_kept[i]);
+}
+
+// a weakref is never older than its target
+static void porf_gc_clear_weakrefs(void) {
+  for (i32 i = 0; i < porf_gc_weakrefs.len; i++) {
+    jsbits* const target = (jsbits*)(MEM + porf_gc_weakrefs.items[i]);
+    if (!porf_gc_weak_alive(porf_unpack(*target))) *target = JV_UNDEFINED_BITS;
+  }
+}
+
 // weakmap values and underlying objects can each make the other reachable
 static void porf_gc_process_weakmaps(void) {
   while (porf_gc_mark_weakmap_values_once() | porf_gc_mark_underlying_stores()) porf_gc_drain_mark_queue();
   porf_gc_sweep_weakmaps();
+  porf_gc_clear_weakrefs();
   porf_gc_compact_underlying_stores();
 }
 
@@ -4757,8 +4805,10 @@ ${st}void porf_gc_collect(int minor) {
   if (porf_gc_static_marks != NULL) memset(porf_gc_static_marks, 0, (size_t)porf_gc_static_marks_cap * sizeof(*porf_gc_static_marks));
   porf_gc_mark_queue_len = 0;
   porf_gc_weakmaps_len = 0;
+  porf_gc_weakrefs.len = 0;
   porf_gc_boxed_marks_len = 0;
   porf_gc_mark_native_roots();
+  porf_gc_mark_weak_kept();
   porf_gc_mark_cons_roots();
   porf_gc_mark_js(porf_exception.val, porf_exception.type);
   porf_gc_mark_js(porf_iter_open.val, porf_iter_open.type);

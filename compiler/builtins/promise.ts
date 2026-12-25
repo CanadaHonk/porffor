@@ -335,6 +335,10 @@ export const __Porffor_promise_runJobs = (): void => {
 #endif`;
     }
   }
+
+  if (Porffor.comptime.flag`hasFunc.WeakRef`) {
+    Porffor.c`porf_weak_job_end();`;
+  }
 };
 
 export const __Porffor_promise_createResolvingFunctions = (promise: any): any[] => {
