@@ -319,7 +319,13 @@ export const __ecma262_TimeClip = (time: number): number => {
 // 21.4.3.1 Date.now ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.now
 // This function returns the time value designating the UTC date and time of the occurrence of the call to it.
-export const __Date_now = (): number => Math.trunc(performance.timeOrigin + performance.now());
+export const __Date_now = (): number => {
+  let ms: number = 0;
+  Porffor.c`struct timespec now;
+clock_gettime(CLOCK_REALTIME, &now);
+${ms} = (f64)now.tv_sec * 1000.0 + (f64)(now.tv_nsec / 1000000);`;
+  return ms;
+};
 
 // 21.4.3.4 Date.UTC (year [, month [, date [, hours [, minutes [, seconds [, ms ]]]]]])
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.utc
