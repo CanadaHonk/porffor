@@ -3637,7 +3637,11 @@ export const __Porffor_regex_compile = (patternStr: bytestring|string, flagsStr:
   } else if (canCache) {
     let prev: i32 = 0;
     let entry: i32 = __Porffor_regex_cache;
+    let walked: i32 = 0;
     while (entry != 0) {
+      // the least recently used past 512 are dropped
+      if (++walked == 512) Porffor.IR.storeI32(entry, 0, 0);
+
       const pattern: i32 = Porffor.IR.loadI32(entry, 4), flags: i32 = Porffor.IR.loadI32(entry, 8);
       if (Porffor.fastAnd(pattern == Porffor.IR.ptr(patternStr), flags == Porffor.IR.ptr(flagsStr)) ||
           (Porffor.strcmp(patternStr, pattern as bytestring) && Porffor.strcmp(flagsStr, flags as bytestring))) {
