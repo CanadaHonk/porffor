@@ -5,7 +5,7 @@ import { lookup as dnsLookup, ADDRCONFIG } from './dns.js';
 import { nextTick } from './internal/loop.js';
 import { setTimeout as startTimeout, clearTimeout } from './timers.js';
 import {
-  errSocketClosed, errServerNotRunning, errServerAlreadyListen, errMissingArgs, errInvalidIpAddress, errInvalidArgType, errOutOfRange, validatePort,
+  errSocketClosed, errServerNotRunning, errServerAlreadyListen, errMissingArgs, errInvalidIpAddress, errInvalidArgType, errInvalidArgValue, errOutOfRange, validatePort,
   errSocketClosedBeforeConnection, errIpBlocked
 } from './internal/errors.js';
 import { validateNumber, validateInteger, validateInt32, validateString, validateFunction } from './internal/validators.js';
@@ -563,6 +563,16 @@ V.listen = function (...args) {
   if (callback !== null) this.once('listening', callback);
   const backlog = options.backlog || (typeof args[1] === 'number' ? args[1] : typeof args[2] === 'number' ? args[2] : 511);
   this._listeningId++;
+
+  if (options.fd >= 0) {
+    const type = uv.guessHandle(options.fd);
+    this._pipe = type === 'PIPE';
+    this._handle = openHandle(this, this._pipe);
+    const err = type === 'TCP' ? uv.tcpOpen(this._handle, options.fd) : type === 'PIPE' ? uv.pipeOpen(this._handle, options.fd) : uv.EINVAL;
+    this._afterListen(err || uv.listen(this._handle, backlog));
+    return this;
+  }
+  if (typeof args[0] === 'object' && args[0] !== null && !('port' in options) && !('path' in options)) throw errInvalidArgValue('options', options, 'must have the property "port" or "path"');
 
   if (options.path !== undefined && options.port === undefined) {
     validateString(options.path, 'options.path');
