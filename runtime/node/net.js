@@ -1,4 +1,4 @@
-import { EventEmitter } from './events.js';
+import { EventEmitter, addAbortListener } from './events.js';
 import { Buffer } from './buffer.js';
 import { Duplex } from './stream.js';
 import { lookup as dnsLookup, ADDRCONFIG } from './dns.js';
@@ -8,7 +8,7 @@ import {
   errSocketClosed, errServerNotRunning, errServerAlreadyListen, errMissingArgs, errInvalidIpAddress, errInvalidArgType, errInvalidArgValue, errOutOfRange, validatePort,
   errSocketClosedBeforeConnection, errIpBlocked
 } from './internal/errors.js';
-import { validateNumber, validateInteger, validateInt32, validateString, validateFunction } from './internal/validators.js';
+import { validateNumber, validateInteger, validateInt32, validateString, validateFunction, validateAbortSignal } from './internal/validators.js';
 import { isIP, isIPv4, isIPv6 } from './internal/ip.js';
 import { SocketAddress, BlockList } from './internal/blocklist.js';
 import * as uv from './internal/uv.js';
@@ -562,9 +562,13 @@ V._onuv = function (kind, status) {
 V.listen = function (...args) {
   const [ options, callback ] = _normalizeArgs(args);
   if (this._handle) throw errServerAlreadyListen();
+  const signal = options.signal;
+  if (signal !== undefined) validateAbortSignal(signal, 'options.signal');
   if (callback !== null) this.once('listening', callback);
   const backlog = options.backlog || (typeof args[1] === 'number' ? args[1] : typeof args[2] === 'number' ? args[2] : 511);
   this._listeningId++;
+  if (signal?.aborted) nextTick(() => this.close());
+    else if (signal) this.once('close', addAbortListener(signal, () => this.close())[Symbol.dispose]);
 
   if (options.fd >= 0) {
     const type = uv.guessHandle(options.fd);
