@@ -937,12 +937,6 @@ const generateIdent = (scope, decl) => {
 const generateYield = (scope, decl) => {
   let arg = decl.argument ?? DEFAULT_VALUE;
 
-  if (!scope.generator) {
-    // todo: access upper-scoped generator. evaluate for effects, value undefined
-    exprStmt(scope, generate(scope, arg));
-    return valUndefined();
-  }
-
   if (decl.delegate) {
     const gen = !scope.async && knownType(scope, getNodeType(scope, arg)) === TYPES.__porffor_generator ? reuse(scope, generate(scope, arg)) : null;
     const rec = gen ? null : reuse(scope, builtinCall(scope, scope.async ? '__Porffor_iterator_getAsync' : '__Porffor_iterator_get', [ generate(scope, arg) ]));
@@ -1638,8 +1632,6 @@ const asmFunc = (name, func) => {
 };
 
 const includeBuiltin = (scope, builtin) => {
-  scope.includes ??= new Set();
-  scope.includes.add(builtin);
   // regexps can exist without a literal (RegExp()), generic gets on them need the lazy prototype
   if (builtinFuncs[builtin]?.returnType === TYPES.regexp || builtin === 'RegExp') {
     typeUsed(scope, TYPES.regexp);
@@ -2585,7 +2577,7 @@ const generateCall = (scope, decl) => {
     // a late body is generated after everything else, so it can see every module's declarations
     if (func.ast?._lateBody) func.referenced = true;
       else func.generate?.();
-    if (func && !decl._new && !decl._insideIndirect) func.onlyNew = false;
+    if (!decl._new) func.onlyNew = false;
 
     coroTypeUsed(func);
 
@@ -2736,9 +2728,6 @@ const typeUsed = (scope, x) => {
   // no BigInt value can exist then, so its type switch cases are dead
   if (x == null || (x === TYPES.bigint && !mayHaveBigInt)) return;
   usedTypes.add(x);
-
-  scope.usedTypes ??= new Set();
-  scope.usedTypes.add(x);
 };
 
 // one function for a dispatch many sites would otherwise inline, whose own body takes the inline path
@@ -2979,7 +2968,7 @@ const extractTypeAnnotation = (decl, unwrapPromise = false) => {
   if (unwrapPromise && a.type === 'TSTypeReference' && a.typeName?.name === 'Promise') a = a.typeParameters?.params?.[0];
   if (!a) return {};
 
-  let types = null, type = null, elementType = null, irType = null;
+  let types = null, type = null, irType = null;
   if (a.typeName) {
     type = a.typeName.name;
   }
@@ -2990,7 +2979,6 @@ const extractTypeAnnotation = (decl, unwrapPromise = false) => {
     if (type === 'void') type = 'undefined';
   } else if (a.type === 'TSArrayType') {
     type = 'array';
-    elementType = extractTypeAnnotation(a.elementType).type;
   } else if (a.type === 'TSUnionType') {
     types = [];
     for (const x of a.types) {
@@ -3013,7 +3001,7 @@ const extractTypeAnnotation = (decl, unwrapPromise = false) => {
   }
   if (!globalThis.precompile && type === TYPES.object) type = types = null;
 
-  return { type, types, elementType, irType };
+  return { type, types, irType };
 };
 
 const setLocalWithType = (scope, name, isGlobal, decl, tee = false, overrideType = undefined) => {
@@ -3242,14 +3230,6 @@ const generateVarDstr = (scope, kind, pattern, init, defaultValue, global) => {
       metadata.storageType = pattern._storageType;
       if (pattern._storageInt) metadata.storageInt = true;
     }
-    if (init?.type === 'ObjectExpression') {
-      metadata.ownProperties = new Set();
-      for (const prop of init.properties) {
-        if (prop.type === 'SpreadElement') continue;
-        const propName = prop.computed ? prop.key.value : (prop.key.name ?? prop.key.value);
-        if (propName != null) metadata.ownProperties.add(String(propName));
-      }
-    }
     if (redecl) {
       // a redeclaration is a new binding sharing the slot: drop stale type info, but pin
       // the value type (read) as earlier IR may already reference the local
@@ -3258,7 +3238,6 @@ const generateVarDstr = (scope, kind, pattern, init, defaultValue, global) => {
         delete oldMd.type;
         delete oldMd.types;
         delete oldMd.typeAnnotation;
-        delete oldMd.elementType;
         delete oldMd.storageType;
       }
       addVarMetadata(scope, name, global, { ...metadata, read: true });
@@ -3304,21 +3283,6 @@ const generateVarDstr = (scope, kind, pattern, init, defaultValue, global) => {
   if (pattern.type === 'ObjectPattern') {
     generatePatternDstr(scope, '#destructure', pattern, init, defaultValue,
       (target, value, def) => generateVarDstr(scope, kind, target, value, def, global));
-    return valUndefined();
-  }
-
-  if (pattern.type === 'MemberExpression') {
-    genStmt(scope, {
-      type: 'AssignmentExpression',
-      operator: '=',
-      left: pattern,
-      right: !defaultValue ? init : {
-        type: 'LogicalExpression',
-        operator: '??',
-        left: init,
-        right: defaultValue
-      }
-    });
     return valUndefined();
   }
 };
@@ -3399,8 +3363,7 @@ const generatePatternAssign = (scope, pattern, init, defaultValue) => {
 };
 
 const generateVar = (scope, decl) => {
-  const topLevel = scope.topLevel;
-  const global = decl._global ?? (topLevel || decl._bare);
+  const global = scope.topLevel;
 
   for (const x of decl.declarations) {
     const m = mark(scope);
@@ -3924,7 +3887,7 @@ const generateAssign = (scope, decl, valueUnused = false) => {
   }
 
   if (local === undefined) {
-    if (type === 'Identifier' && name === 'arguments' && !scope.arrow) {
+    if (name === 'arguments' && !scope.arrow) {
       allocVar(scope, name, false);
       setVarMetadata(scope, name, false, { kind: 'var' });
 
@@ -3934,14 +3897,6 @@ const generateAssign = (scope, decl, valueUnused = false) => {
 
     // only allow = for this, or if in strict mode always throw
     const assignable = isIdentAssignable(scope, name, op);
-    if (!assignable && type !== 'Identifier') return internalThrow(scope, 'ReferenceError', `${unhackName(name)} is not defined`);
-
-    if (type !== 'Identifier') {
-      const tmpName = '#rhs' + uniqId(scope);
-      generateVarDstr(scope, 'const', tmpName, decl.right, undefined, true);
-      generateVarDstr(scope, 'var', decl.left, identNode(tmpName), undefined, true);
-      return generate(scope, identNode(tmpName));
-    }
 
     if (name in builtinVars) {
       if (scope.strict) return internalThrow(scope, 'TypeError', `Cannot assign to non-writable global ${name}`);
@@ -6578,16 +6533,7 @@ const objectHack = node => {
   return node;
 };
 
-const funcByIndex = idx => {
-  if (idx == null) return null;
-
-  if (funcsByIndex[idx]) return funcsByIndex[idx];
-
-  const func = funcs[idx];
-  if (func && func.index === idx) return func;
-
-  return funcs.find(x => x.index === idx);
-};
+const funcByIndex = idx => idx == null ? null : funcsByIndex[idx];
 const funcByName = name => funcByIndex(funcIndex[name]);
 // a closure is only callable from within its defining function
 const globalFuncByName = (scope, name) => {
@@ -6782,8 +6728,6 @@ const generateFunc = (scope, decl, forceNoExpr = false) => {
       // module units' classes too, so earlier units can reach them
       if (body.type === 'BlockStatement') for (const x of body.body) if (x.type === 'ClassDeclaration' && x._refs && !x._classFunc) declareClass(func, x);
 
-      func.identFailEarly = true;
-
       if (hasClosureOwnEnv(func)) {
         const count = closureLayout(func).count;
         const parent = reuse(func, func.closureAware ? valOf(Local('#env', T.ptr), TYPES.__porffor_closureenv) : valUndefined());
@@ -6863,8 +6807,6 @@ const generateFunc = (scope, decl, forceNoExpr = false) => {
         // mirror as each param settles, a later default may be a closure reading it
         if (hasClosureOwnEnv(func) && func.closureOwnLocals?.[argName]) mirrorToClosureEnv(func, argName);
       }
-
-      func.identFailEarly = false;
 
       if (func.coroInit) exprStmt(func, Yield(valUndefined()));
 
