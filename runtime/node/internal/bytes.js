@@ -238,6 +238,31 @@ export const freeStrings = arr => {
 }`;
 };
 
+// 1 to 6 byte integers
+export const readIntAt = (view, at, size, little, signed) => {
+  let out = 0;
+  Porffor.c`{
+  const u8 *p = (const u8*)porf_node_u8(${view}) + (size_t)porf_jv_val(${at});
+  const i32 size = (i32)porf_jv_val(${size}), unused = 64 - size * 8;
+  u64 n = 0;
+  if (porf_jv_val(${little}) != 0) for (i32 i = size - 1; i >= 0; i--) n = n << 8 | p[i];
+    else for (i32 i = 0; i < size; i++) n = n << 8 | p[i];
+  ${out} = porf_jv_val(${signed}) != 0 ? (f64)((i64)(n << unused) >> unused) : (f64)n;
+}`;
+  return out;
+};
+
+export const writeIntAt = (view, value, at, size, little) => {
+  Porffor.c`{
+  u8 *p = (u8*)porf_node_u8(${view}) + (size_t)porf_jv_val(${at});
+  const i32 size = (i32)porf_jv_val(${size});
+  const f64 value = porf_jv_val(${value});
+  i64 n = value == value ? (i64)value : 0;
+  if (porf_jv_val(${little}) != 0) for (i32 i = 0; i < size; i++, n >>= 8) p[i] = (u8)n;
+    else for (i32 i = size - 1; i >= 0; i--, n >>= 8) p[i] = (u8)n;
+}`;
+};
+
 // memcmp of n bytes at each offset
 export const compareAt = (a, aStart, b, bStart, n) => {
   let out = 0;

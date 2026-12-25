@@ -1,4 +1,4 @@
-import { encodeUtf8, encodeLatin1, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes, compareAt } from './internal/bytes.js';
+import { encodeUtf8, encodeLatin1, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes, compareAt, readIntAt, writeIntAt } from './internal/bytes.js';
 import { errBufferOutOfBounds, errInvalidArgType, errInvalidBufferSize, errInvalidArgValue, errOutOfRange, errStringTooLong, errUnknownEncoding } from './internal/errors.js';
 import { validateInteger, validateNumber, validateString } from './internal/validators.js';
 import { Blob, File } from './internal/blob.js';
@@ -505,12 +505,11 @@ for (const [ name, encoding ] of [ [ 'ascii', 'ascii' ], [ 'base64', 'base64' ],
 }
 
 const checkBounds = (buf, offset, size) => {
+  if (offset >= 0 && offset + size <= buf.length && Math.floor(offset) === offset) return;
   validateNumber(offset, 'offset');
-  if (!Number.isInteger(offset)) throw errOutOfRange('offset', 'an integer', offset);
-  if (offset < 0 || offset + size > buf.length) {
-    if (buf.length < size) throw errBufferOutOfBounds();
-    throw errOutOfRange('offset', `>= 0 and <= ${buf.length - size}`, offset);
-  }
+  if (Math.floor(offset) !== offset) throw errOutOfRange('offset', 'an integer', offset);
+  if (buf.length < size) throw errBufferOutOfBounds();
+  throw errOutOfRange('offset', `>= 0 and <= ${buf.length - size}`, offset);
 };
 
 const checkInt = (value, min, max, buf, offset, size) => {
@@ -520,24 +519,15 @@ const checkInt = (value, min, max, buf, offset, size) => {
 
 const view = buf => new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
 
-// up to 6 byte integers, as node reads them
-const readUInt = (buf, offset, size, little) => {
+const readInt = (buf, offset, size, little, signed) => {
   checkBounds(buf, offset, size);
-  let out = 0;
-  for (let i = 0; i < size; i++) out += buf[offset + (little ? i : size - 1 - i)] * 2 ** (8 * i);
-  return out;
-};
-
-const readInt = (buf, offset, size, little) => {
-  const out = readUInt(buf, offset, size, little);
-  return out >= 2 ** (size * 8 - 1) ? out - 2 ** (size * 8) : out;
+  return readIntAt(buf, offset, size, little, signed);
 };
 
 const writeInt = (buf, value, offset, size, little, min, max) => {
   value = +value;
   checkInt(value, min, max, buf, offset, size);
-  const hi = Math.floor(value * 2 ** -32);
-  for (let i = 0; i < size; i++) buf[offset + (little ? i : size - 1 - i)] = i < 4 ? value >>> (8 * i) : hi >>> (8 * (i - 4));
+  writeIntAt(buf, value, offset, size, little);
   return offset + size;
 };
 
@@ -548,11 +538,11 @@ const checkByteLength = byteLength => {
 for (const [ suffix, little ] of [ [ 'LE', true ], [ 'BE', false ] ]) {
   proto['readUInt' + suffix] = function (offset, byteLength) {
     checkByteLength(byteLength);
-    return readUInt(this, offset, byteLength, little);
+    return readInt(this, offset, byteLength, little, false);
   };
   proto['readInt' + suffix] = function (offset, byteLength) {
     checkByteLength(byteLength);
-    return readInt(this, offset, byteLength, little);
+    return readInt(this, offset, byteLength, little, true);
   };
   proto['writeUInt' + suffix] = function (value, offset, byteLength) {
     checkByteLength(byteLength);
@@ -564,17 +554,18 @@ for (const [ suffix, little ] of [ [ 'LE', true ], [ 'BE', false ] ]) {
   };
 
   for (const size of [ 2, 4 ]) {
+    const range = 2 ** (size * 8), half = range / 2;
     proto[`readUInt${size * 8}${suffix}`] = function (offset = 0) {
-      return readUInt(this, offset, size, little);
+      return readInt(this, offset, size, little, false);
     };
     proto[`readInt${size * 8}${suffix}`] = function (offset = 0) {
-      return readInt(this, offset, size, little);
+      return readInt(this, offset, size, little, true);
     };
     proto[`writeUInt${size * 8}${suffix}`] = function (value, offset = 0) {
-      return writeInt(this, value, offset, size, little, 0, 2 ** (size * 8) - 1);
+      return writeInt(this, value, offset, size, little, 0, range - 1);
     };
     proto[`writeInt${size * 8}${suffix}`] = function (value, offset = 0) {
-      return writeInt(this, value, offset, size, little, -(2 ** (size * 8 - 1)), 2 ** (size * 8 - 1) - 1);
+      return writeInt(this, value, offset, size, little, -half, half - 1);
     };
   }
 
@@ -620,10 +611,10 @@ for (const [ suffix, little ] of [ [ 'LE', true ], [ 'BE', false ] ]) {
 }
 
 proto.readUInt8 = function (offset = 0) {
-  return readUInt(this, offset, 1, true);
+  return readInt(this, offset, 1, true, false);
 };
 proto.readInt8 = function (offset = 0) {
-  return readInt(this, offset, 1, true);
+  return readInt(this, offset, 1, true, true);
 };
 proto.writeUInt8 = function (value, offset = 0) {
   return writeInt(this, value, offset, 1, true, 0, 0xff);
