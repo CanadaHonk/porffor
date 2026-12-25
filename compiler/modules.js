@@ -62,9 +62,11 @@ export const usedNames = (node, names, out = new Set()) => {
   }
 
   if (node.type === 'VariableDeclarator') {
-    // const { crypto } = globalThis
-    if (node.init?.type === 'Identifier' && node.init.name === 'globalThis' && node.id.type === 'ObjectPattern') {
-      for (const p of node.id.properties) if (p.key?.type === 'Identifier' && !p.computed && names.has(p.key.name)) out.add(p.key.name);
+    // const { crypto } = globalThis, and '.x' in const { x } = y
+    if (node.id.type === 'ObjectPattern') for (const p of node.id.properties) {
+      if (p.key?.type !== 'Identifier' || p.computed) continue;
+      if (node.init?.type === 'Identifier' && node.init.name === 'globalThis' && names.has(p.key.name)) out.add(p.key.name);
+      if (names.has('.' + p.key.name)) out.add('.' + p.key.name);
     }
     return usedNames(node.init, names, out);
   }
@@ -1733,6 +1735,10 @@ export default (entrySource, entryFile, opts = {}) => {
       // dotted names (process.send) assign into globals, which are defined first
       for (const name of [ ...used ].sort((a, b) => a.includes('.') - b.includes('.'))) {
         const [ spec, exported, enumerable = false ] = globals[name];
+        if (!exported) {
+          src += `import 'node:${spec}';\n`;
+          continue;
+        }
         const local = '$' + name.replace('.', '$');
         // the globalThis.x assignment also binds free references, over engine builtins of the same name (atob, performance)
         src += `import { ${exported} as ${local} } from 'node:${spec}';\n` + (name.includes('.') ? `${name} = ${local};\n` :

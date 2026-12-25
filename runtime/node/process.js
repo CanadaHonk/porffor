@@ -1,10 +1,9 @@
 import './c-helpers.js';
 import { EventEmitter } from './events.js';
-import { Buffer } from './buffer.js';
 import { onBeforeExit, onExit, nextTick, setUncaughtHandler, setConsoleErrorHandler, run, activeResources } from './internal/loop.js';
 import { errInvalidArgType, errInvalidArgValue, errUncaughtExceptionCaptureAlreadySet, errUnhandledRejection } from './internal/errors.js';
 import { parseFileMode, validateFunction, validateObject } from './internal/validators.js';
-import { writeFd, writeError, adoptBytes, errnoError, signalNumber, cStrings } from './internal/bytes.js';
+import { writeFd, writeError, errnoError, signalNumber, cStrings } from './internal/bytes.js';
 import { getcwd, setCwd, platform } from './internal/host.js';
 import { readEnvFile } from './internal/dotenv.js';
 import { openStdio } from './internal/stdio.js';
@@ -263,16 +262,6 @@ exit((i32)porf_jv_val(${code}));
 `;
 };
 
-const readStdin = () => {
-  let p = 0, n = 0;
-  Porffor.c`{
-  size_t len;
-  ${p} = (f64)(u64)porf_node_slurp(stdin, &len);
-  ${n} = len;
-}`;
-  return Object.setPrototypeOf(adoptBytes(p, n), Buffer.prototype);
-};
-
 // 1 set, 0 unset in the real environment (getenv, TZ)
 const nativeSetEnv = (key, value, set) => {
   Porffor.c`{
@@ -345,35 +334,6 @@ const envTraps = {
   }
 };
 
-// stdin as a file (internal/stdin streams ttys, pipes and sockets): read whole once someone listens
-const stdin = new EventEmitter();
-stdin.fd = 0;
-stdin.isTTY = isTTY(0);
-stdin.encoding = null;
-stdin.setEncoding = encoding => {
-  stdin.encoding = encoding;
-  return stdin;
-};
-stdin.resume = stdin.pause = stdin.ref = stdin.unref = stdin.setRawMode = () => stdin;
-const stdinData = () => {
-  const data = readStdin();
-  return stdin.encoding ? data.toString(stdin.encoding) : data;
-};
-stdin.on('newListener', name => {
-  if (stdin.reading || (name !== 'data' && name !== 'end' && name !== 'readable')) return;
-  stdin.reading = true;
-  nextTick(() => {
-    const data = stdinData();
-    if (data.length > 0) stdin.emit('data', data);
-    stdin.emit('end');
-    stdin.emit('close');
-  });
-});
-stdin[Symbol.asyncIterator] = async function* () {
-  const data = stdinData();
-  if (data.length > 0) yield data;
-};
-
 const startTime = monotonic();
 
 const hrtime = time => {
@@ -428,7 +388,6 @@ const process = Object.assign(new Process(), {
   _exiting: false,
   noDeprecation: execArgv.includes('--no-deprecation'),
   sourceMapsEnabled: execArgv.includes('--enable-source-maps'),
-  stdin,
   hrtime,
   memoryUsage,
   uptime: () => {

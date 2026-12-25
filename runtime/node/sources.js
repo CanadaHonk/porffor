@@ -216,7 +216,7 @@ export default {
   [root + 'zlib.js']: zlib
 };
 
-// free globals that pull in a runtime module: name -> [ module, export, enumerable ]
+// free globals (.x is any member x) linking a module: [ module, export, enumerable ]
 export const globals = {
   process: [ 'process', 'default' ],
   Buffer: [ 'buffer', 'Buffer' ],
@@ -275,5 +275,5 @@ export const globals = {
   'process.channel': [ 'internal/ipc-child', 'channel' ],
   'process.connected': [ 'internal/ipc-child', 'connected' ],
   'process.disconnect': [ 'internal/ipc-child', 'disconnect' ],
-  'process.stdin': [ 'internal/stdin', 'stdin' ]
+  '.stdin': [ 'internal/stdin' ]
 };
