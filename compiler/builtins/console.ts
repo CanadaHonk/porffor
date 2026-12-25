@@ -534,8 +534,8 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
 };
 
 export const __console_clear = (): void => {
+  if (!__Porffor_consoleColors()) return;
   Porffor.printStatic('\x1b[1;1H\x1b[J');
-  groupLevel = 0;
 };
 
 export const __Porffor_consolePrint = (arg: any): void => {
