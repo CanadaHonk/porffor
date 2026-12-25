@@ -303,44 +303,56 @@ export const __Porffor_iterator_complete = (rec: any[], res: any): any => {
 // async generators: same protocol but every step is async - next/return/throw return
 // promises and the produced value is itself awaited
 
-// requests made while an async generator runs one: [ gen, queue ]..., entries [ value, mode, promise ]
-const asyncGeneratorQueues: any[] = [];
-
-export const __Porffor_AsyncGenerator_queue = (gen: any): i32 => {
-  for (let i: i32 = 0; i < asyncGeneratorQueues.length; i += 2) {
-    if (asyncGeneratorQueues[i] === gen) return i;
-  }
-  return -1;
+// requests queued while the generator runs: [ value, mode, promise ]
+export const __Porffor_AsyncGenerator_requests = (gen: any): i32 => {
+  let requests: i32 = 0;
+  Porffor.c`${requests} = (i32)((porf_coro_call*)(MEM + (u32)${gen}.val))->requests;`;
+  return requests;
 };
 
-export const __Porffor_AsyncGenerator_step = (gen: __Porffor_AsyncGenerator, value: any, mode: i32): Promise => {
+export const __Porffor_AsyncGenerator_setRequests = (gen: any, requests: i32): void => {
+  Porffor.c`porf_coro_call* call = (porf_coro_call*)(MEM + (u32)${gen}.val);
+call->requests = (u32)${requests};
+porf_coro_touch(call);`;
+};
+
+export const __Porffor_AsyncGenerator_step = (gen: any, value: any, mode: i32): Promise => {
   const promise: Promise = __Porffor_promise_create();
-  const i: i32 = __Porffor_AsyncGenerator_queue(gen);
-  if (i != -1) {
-    const request: any[] = Porffor.array.new(3);
-    request[0] = value;
-    request[1] = mode;
-    request[2] = promise;
-    Porffor.array.fastPush(asyncGeneratorQueues[i + 1], request);
+  if (Porffor.type(gen) != Porffor.TYPES.__porffor_asyncgenerator) {
+    __Porffor_promise_reject(new TypeError('Async generator method called on a value that is not an async generator'), promise);
     return promise;
   }
 
-  Porffor.array.fastPush(asyncGeneratorQueues, gen);
-  Porffor.array.fastPush(asyncGeneratorQueues, Porffor.array.new(2));
-  __Porffor_AsyncGenerator_run(gen, value, mode, promise);
+  const requests: i32 = __Porffor_AsyncGenerator_requests(gen);
+  if (requests == 0) {
+    __Porffor_AsyncGenerator_setRequests(gen, 1);
+    __Porffor_AsyncGenerator_run(gen, value, mode, promise);
+    return promise;
+  }
+
+  const request: any[] = Porffor.array.new(3);
+  request[0] = value;
+  request[1] = mode;
+  request[2] = promise;
+  if (requests == 1) {
+    const queue: any[] = Porffor.array.new(2);
+    Porffor.array.fastPush(queue, request);
+    __Porffor_AsyncGenerator_setRequests(gen, Porffor.IR.ptr(queue));
+  } else Porffor.array.fastPush(Porffor.as(requests, Porffor.TYPES.array), request);
   return promise;
 };
 
 export const __Porffor_AsyncGenerator_drain = (gen: any): void => {
-  const i: i32 = __Porffor_AsyncGenerator_queue(gen);
-  const queue: any[] = asyncGeneratorQueues[i + 1];
-  if (queue.length == 0) {
-    asyncGeneratorQueues.splice(i, 2);
-    return;
+  const requests: i32 = __Porffor_AsyncGenerator_requests(gen);
+  if (requests != 1) {
+    const queue: any[] = Porffor.as(requests, Porffor.TYPES.array);
+    if (queue.length != 0) {
+      const request: any[] = queue.shift();
+      __Porffor_AsyncGenerator_run(gen, request[0], request[1], request[2]);
+      return;
+    }
   }
-
-  const request: any[] = queue.shift();
-  __Porffor_AsyncGenerator_run(gen, request[0], request[1], request[2]);
+  __Porffor_AsyncGenerator_setRequests(gen, 0);
 };
 
 // resume until the body yields or finishes, following its awaits
@@ -377,15 +389,15 @@ export const __Porffor_AsyncGenerator_run = (gen: __Porffor_AsyncGenerator, valu
   }
 };
 
-export const __Porffor_AsyncGenerator_prototype_next = function (this: __Porffor_AsyncGenerator, value: any) {
+export const __Porffor_AsyncGenerator_prototype_next = function (this: any, value: any) {
   return __Porffor_AsyncGenerator_step(this, value, 0);
 };
 
-export const __Porffor_AsyncGenerator_prototype_return = function (this: __Porffor_AsyncGenerator, value: any) {
+export const __Porffor_AsyncGenerator_prototype_return = function (this: any, value: any) {
   return __Porffor_AsyncGenerator_step(this, value, 2);
 };
 
-export const __Porffor_AsyncGenerator_prototype_throw = function (this: __Porffor_AsyncGenerator, value: any) {
+export const __Porffor_AsyncGenerator_prototype_throw = function (this: any, value: any) {
   return __Porffor_AsyncGenerator_step(this, value, 1);
 };
 

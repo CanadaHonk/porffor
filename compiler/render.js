@@ -6723,6 +6723,7 @@ typedef struct porf_coro_call {
   i32 raw;                // channel is an iterator result to pass through as-is
   i32 awaiting;           // suspended at an await (channel is its promise), not a yield
   i32 caller_iter_base;
+  u32 requests;           // async generators: 0 idle, 1 running, or an array of requests to run next
 } porf_coro_call;
 #define PORF_CORO_HDR ((u32)((sizeof(porf_coro_call) + 7u) & ~7u))
 #define PORF_CORO_BYTES(frame, argc) (PORF_CORO_HDR + (frame) + (u32)(argc) * 8u)
@@ -6802,6 +6803,7 @@ static void porf_coro_init(porf_coro_call* c, u32 heap, u32 frame, u32 idx, jsva
   c->throw_pending = 0;
   c->raw = 0;
   c->awaiting = 0;
+  c->requests = 0;
   c->iter_open = JV_UNDEFINED;
   c->caller_iter_open = JV_UNDEFINED;
   jsbits* a = porf_coro_argv(c);
@@ -6845,6 +6847,7 @@ static void porf_coro_gc_scan(porf_coro_call* call) {
   porf_gc_mark_js(call->channel.val, call->channel.type);
   porf_gc_mark_js(call->iter_open.val, call->iter_open.type);
   if (call->state == 1) porf_gc_mark_js(call->caller_iter_open.val, call->caller_iter_open.type);
+  if (call->requests > 1) porf_gc_mark_js((f64)call->requests, ${TYPES.array});
   const jsbits* argv = porf_coro_argv(call);
   for (i32 i = 0; i < call->argc; i++) porf_gc_mark_jsbits(argv[i]);
   if (call->state == 2) {
