@@ -1,338 +1,246 @@
-let __Porffor_json_bufLimit: i32 = 0;
-// wide chars are buffered as uppercase \uXXXX escapes, widened at the end
-let __Porffor_json_wide: boolean = false;
-
 export const __Porffor_json_hexDigit = (n: i32, upper: boolean): i32 => n < 10 ? n + 48 : n + (upper ? 55 : 87);
 
-export const __Porffor_bytestring_bufferStr = (buffer: i32, str: bytestring): i32 => {
+// output buffer: chars used, capacity, is utf-16, chars. writers return it as growing moves it
+export const __Porffor_json_newBuffer = (used: i32, cap: i32, wide: i32): i32 => {
+  const buffer: i32 = Porffor.malloc(12 + (cap << wide));
+  Porffor.IR.storeI32(buffer, 0, used);
+  Porffor.IR.storeI32(buffer, 4, cap);
+  Porffor.IR.storeI32(buffer, 8, wide);
+  return buffer;
+};
+
+export const __Porffor_json_reserve = (buffer: i32, chars: i32): i32 => {
+  const used: i32 = Porffor.IR.loadI32(buffer, 0);
+  if (used + chars <= Porffor.IR.loadI32(buffer, 4)) return buffer;
+
+  const wide: i32 = Porffor.IR.loadI32(buffer, 8);
+  const out: i32 = __Porffor_json_newBuffer(used, (used + chars) * 2, wide);
+  Porffor.IR.copy(out + 12, buffer + 12, used << wide);
+  return out;
+};
+
+export const __Porffor_json_widen = (buffer: i32): i32 => {
+  const used: i32 = Porffor.IR.loadI32(buffer, 0);
+  const out: i32 = __Porffor_json_newBuffer(used, Porffor.IR.loadI32(buffer, 4), 1);
+  for (let i: i32 = 0; i < used; i++) Porffor.IR.storeU16(out + i * 2, 12, Porffor.IR.loadU8(buffer + i, 12));
+  return out;
+};
+
+export const __Porffor_json_writeChar = (_buffer: i32, char: i32): i32 => {
+  const buffer: i32 = __Porffor_json_reserve(_buffer, 1);
+  const used: i32 = Porffor.IR.loadI32(buffer, 0);
+  if (Porffor.IR.loadI32(buffer, 8)) Porffor.IR.storeU16(buffer + used * 2, 12, char);
+    else Porffor.IR.storeU8(buffer + used, 12, char);
+  Porffor.IR.storeI32(buffer, 0, used + 1);
+  return buffer;
+};
+
+export const __Porffor_json_write = (_buffer: i32, str: any): i32 => {
   const len: i32 = str.length;
-  if (buffer + 4 + len > __Porffor_json_bufLimit) return buffer + len;
-  let strPtr: i32 = Porffor.IR.ptr(str);
-  let ptr: i32 = buffer;
-  let endPtr: i32 = ptr + len;
-
-  while (ptr + 4 <= endPtr) {
-    Porffor.IR.storeI32(ptr, 4, Porffor.IR.loadI32(strPtr, 4));
-    ptr += 4;
-    strPtr += 4;
+  let buffer: i32 = __Porffor_json_reserve(_buffer, len);
+  if (Porffor.fastAnd(Porffor.type(str) == Porffor.TYPES.bytestring, Porffor.IR.loadI32(buffer, 8) == 0)) {
+    const used: i32 = Porffor.IR.loadI32(buffer, 0);
+    Porffor.IR.copy(buffer + used + 12, Porffor.IR.ptr(str) + 4, len);
+    Porffor.IR.storeI32(buffer, 0, used + len);
+    return buffer;
   }
 
-  while (ptr < endPtr) {
-    Porffor.IR.storeU8(ptr++, 4, Porffor.IR.loadU8(strPtr++, 4));
+  for (let i: i32 = 0; i < len; i++) {
+    const c: i32 = str.charCodeAt(i);
+    if (Porffor.fastAnd(c > 0xff, Porffor.IR.loadI32(buffer, 8) == 0)) buffer = __Porffor_json_widen(buffer);
+    buffer = __Porffor_json_writeChar(buffer, c);
   }
-
-  return ptr;
+  return buffer;
 };
 
-export const __Porffor_bytestring_bufferChar = (buffer: i32, char: i32): i32 => {
-  if (buffer + 5 > __Porffor_json_bufLimit) return buffer + 1;
-  Porffor.IR.storeU8(buffer, 4, char);
-  return buffer + 1;
+export const __Porffor_json_writeEscape = (_buffer: i32, char: i32): i32 => {
+  let buffer: i32 = __Porffor_json_writeChar(_buffer, 92); // \
+  if (Porffor.fastOr(char == 0x22, char == 0x5c)) return __Porffor_json_writeChar(buffer, char);
+  if (char == 0x08) return __Porffor_json_writeChar(buffer, 98); // b
+  if (char == 0x09) return __Porffor_json_writeChar(buffer, 116); // t
+  if (char == 0x0a) return __Porffor_json_writeChar(buffer, 110); // n
+  if (char == 0x0c) return __Porffor_json_writeChar(buffer, 102); // f
+  if (char == 0x0d) return __Porffor_json_writeChar(buffer, 114); // r
+
+  buffer = __Porffor_json_writeChar(buffer, 117); // u
+  buffer = __Porffor_json_writeChar(buffer, __Porffor_json_hexDigit(char >> 12, false));
+  buffer = __Porffor_json_writeChar(buffer, __Porffor_json_hexDigit((char >> 8) & 15, false));
+  buffer = __Porffor_json_writeChar(buffer, __Porffor_json_hexDigit((char >> 4) & 15, false));
+  return __Porffor_json_writeChar(buffer, __Porffor_json_hexDigit(char & 15, false));
 };
 
-export const __Porffor_bytestring_buffer2Char = (buffer: i32, char1: i32, char2: i32): i32 => {
-  if (buffer + 6 > __Porffor_json_bufLimit) return buffer + 2;
-  Porffor.IR.storeU8(buffer, 4, char1);
-  Porffor.IR.storeU8(buffer + 1, 4, char2);
-  return buffer + 2;
+export const __Porffor_json_isLoneSurrogate = (str: string, i: i32, c: i32): boolean => {
+  if (Porffor.fastOr(c < 0xd800, c > 0xdfff)) return false;
+  if (c <= 0xdbff) return i + 1 == str.length || (str.charCodeAt(i + 1) & 0xfc00) != 0xdc00;
+  return i == 0 || (str.charCodeAt(i - 1) & 0xfc00) != 0xd800;
 };
 
-export const __Porffor_json_canSerialize = (value: any): boolean => {
-  if (Porffor.fastOr(
-    value === null,
-    value === true,
-    value === false,
-    (Porffor.type(value) | 0b10000000) == Porffor.TYPES.bytestring,
-    Porffor.type(value) == Porffor.TYPES.stringobject,
-    Porffor.type(value) == Porffor.TYPES.number,
-    Porffor.type(value) == Porffor.TYPES.numberobject,
-    Porffor.type(value) == Porffor.TYPES.booleanobject,
-    Porffor.type(value) == Porffor.TYPES.array,
-    Porffor.type(value) > Porffor.TYPES.function
-  )) return true;
+// 25.5.2.3 QuoteJSONString (value)
+// https://tc39.es/ecma262/#sec-quotejsonstring
+export const __Porffor_json_writeQuoted = (_buffer: i32, str: any): i32 => {
+  const len: i32 = str.length;
+  const ptr: i32 = Porffor.IR.ptr(str);
+  const strWide: boolean = Porffor.type(str) == Porffor.TYPES.string;
 
-  if (Porffor.type(value) == Porffor.TYPES.bigint) {
-    throw new TypeError('Cannot serialize BigInts');
-  }
+  // room for the rest unescaped and the closing quote
+  let buffer: i32 = __Porffor_json_reserve(_buffer, len + 2);
+  let used: i32 = Porffor.IR.loadI32(buffer, 0);
+  let wide: i32 = Porffor.IR.loadI32(buffer, 8);
+  let i: i32 = 0;
 
-  return false;
-};
+  if (wide) Porffor.IR.storeU16(buffer + used * 2, 12, 34);
+    else Porffor.IR.storeU8(buffer + used, 12, 34);
+  used++;
 
-export const __Porffor_json_toJSON = (value: any, key: any): any => {
-  if (Porffor.object.isObject(value)) {
-    const toJSON: any = value.toJSON;
-    if (Porffor.type(toJSON) == Porffor.TYPES.function) return toJSON.call(value, ecma262.ToString(key));
-  }
-  return value;
-};
-
-export const __Porffor_json_serializeProperty = (_buffer: i32, key: any, value: any, depth: i32, space: bytestring|undefined, stack: any[], keys: any): i32 => {
-  let buffer: i32 = _buffer;
-  const val: any = __Porffor_json_toJSON(value, key);
-  // skip non-serializable value
-  if (!__Porffor_json_canSerialize(val)) return buffer;
-
-  if (space !== undefined) {
-    buffer = __Porffor_bytestring_bufferChar(buffer, 10); // \n
-    for (let i: i32 = 0; i < depth; i++) buffer = __Porffor_bytestring_bufferStr(buffer, space as bytestring);
-  }
-
-  buffer = __Porffor_json_serialize(buffer, key, depth, space, stack, keys);
-  buffer = __Porffor_bytestring_bufferChar(buffer, 58); // :
-  if (space !== undefined) buffer = __Porffor_bytestring_bufferChar(buffer, 32); // space
-
-  buffer = __Porffor_json_serialize(buffer, val, depth, space, stack, keys);
-  return __Porffor_bytestring_bufferChar(buffer, 44); // ,
-};
-
-export const __Porffor_json_serialize = (_buffer: i32, value: any, depth: i32, space: bytestring|undefined, stack: any[], keys: any): i32 => {
-  // somewhat modelled after 25.5.2.2 SerializeJSONProperty: https://tc39.es/ecma262/#sec-serializejsonproperty
-  let buffer: i32 = _buffer;
-
-  // boxed primitives -> their primitive
-  if (Porffor.type(value) == Porffor.TYPES.numberobject) value = ecma262.ToNumber(value);
-    else if (Porffor.type(value) == Porffor.TYPES.stringobject) value = ecma262.ToString(value);
-    else if (Porffor.type(value) == Porffor.TYPES.booleanobject) value = Porffor.callThis(__Boolean_prototype_valueOf, value);
-
-  if (__JSON_isRawJSON(value)) {
-    let raw: any = value.rawJSON;
-    if (Porffor.type(raw) == Porffor.TYPES.string) {
-      __Porffor_json_wide = true;
-      raw = __Porffor_json_escapeWide(raw);
-    }
-    return __Porffor_bytestring_bufferStr(buffer, raw);
-  }
-  if (value === null) return __Porffor_bytestring_bufferStr(buffer, 'null');
-  if (value === true) return __Porffor_bytestring_bufferStr(buffer, 'true');
-  if (value === false) return __Porffor_bytestring_bufferStr(buffer, 'false');
-
-  if (Porffor.type(value) == Porffor.TYPES.bytestring) {
-    // nothing to escape copies whole
-    const ptr: i32 = Porffor.IR.ptr(value);
-    const len: i32 = value.length;
-    let i: i32 = 0;
+  if (Porffor.fastAnd(!strWide, wide == 0)) {
+    const dst: i32 = buffer + used;
     for (; i < len; i++) {
       const c: i32 = Porffor.IR.loadU8(ptr + i, 4);
       if (Porffor.fastOr(c < 0x20, c == 0x22, c == 0x5c)) break;
+      Porffor.IR.storeU8(dst + i, 12, c);
     }
-
-    if (i == len) {
-      buffer = __Porffor_bytestring_bufferChar(buffer, 34);
-      buffer = __Porffor_bytestring_bufferStr(buffer, value as bytestring);
-      return __Porffor_bytestring_bufferChar(buffer, 34);
-    }
+    used += i;
   }
 
-  if ((Porffor.type(value) | 0b10000000) == Porffor.TYPES.bytestring) {
-    buffer = __Porffor_bytestring_bufferChar(buffer, 34); // start "
+  for (; i < len; i++) {
+    let c: i32 = 0;
+    if (strWide) c = Porffor.IR.loadU16(ptr + i * 2, 4);
+      else c = Porffor.IR.loadU8(ptr + i, 4);
 
-    const len: i32 = value.length;
-    for (let i: i32 = 0; i < len; i++) {
-      const c: i32 = value.charCodeAt(i);
-      if (c < 0x20) {
-        if (c == 0x08) {
-          buffer = __Porffor_bytestring_buffer2Char(buffer, 92, 98); // \b
-          continue;
-        }
-
-        if (c == 0x09) {
-          buffer = __Porffor_bytestring_buffer2Char(buffer, 92, 116); // \t
-          continue;
-        }
-
-        if (c == 0x0a) {
-          buffer = __Porffor_bytestring_buffer2Char(buffer, 92, 110); // \n
-          continue;
-        }
-
-        if (c == 0x0c) {
-          buffer = __Porffor_bytestring_buffer2Char(buffer, 92, 102); // \f
-          continue;
-        }
-
-        if (c == 0x0d) {
-          buffer = __Porffor_bytestring_buffer2Char(buffer, 92, 114); // \r
-          continue;
-        }
-
-        // \u00ff
-        buffer = __Porffor_bytestring_buffer2Char(buffer, 92, 117); // \u
-        buffer = __Porffor_bytestring_buffer2Char(buffer, 48, 48); // 00
-
-        const h1: i32 = (c & 0xf0) / 0x10;
-        const h2: i32 = c & 0x0f;
-        buffer = __Porffor_bytestring_buffer2Char(buffer, h1 < 10 ? h1 + 48 : h1 + 87, h2 < 10 ? h2 + 48 : h2 + 87); // 0-9 or a-f
-        continue;
-      }
-
-      if (c == 0x22) { // "
-        buffer = __Porffor_bytestring_buffer2Char(buffer, 92, 34); // \"
-        continue;
-      }
-
-      if (c == 0x5c) { // \
-        buffer = __Porffor_bytestring_buffer2Char(buffer, 92, 92); // \\
-        continue;
-      }
-
-      if (c > 0xff) {
-        // lone surrogates stay escaped in lowercase hex
-        const lone: boolean = c >= 0xd800 && c <= 0xdfff && !(c <= 0xdbff ? i + 1 < len && (value.charCodeAt(i + 1) & 0xfc00) == 0xdc00 : i > 0 && (value.charCodeAt(i - 1) & 0xfc00) == 0xd800);
-        if (!lone) __Porffor_json_wide = true;
-        buffer = __Porffor_bytestring_buffer2Char(buffer, 92, 117); // \u
-        buffer = __Porffor_bytestring_buffer2Char(buffer, __Porffor_json_hexDigit(c >> 12, !lone), __Porffor_json_hexDigit((c >> 8) & 15, !lone));
-        buffer = __Porffor_bytestring_buffer2Char(buffer, __Porffor_json_hexDigit((c >> 4) & 15, !lone), __Porffor_json_hexDigit(c & 15, !lone));
-        continue;
-      }
-
-      buffer = __Porffor_bytestring_bufferChar(buffer, c);
+    if (Porffor.fastOr(c < 0x20, c == 0x22, c == 0x5c) || __Porffor_json_isLoneSurrogate(str, i, c)) {
+      Porffor.IR.storeI32(buffer, 0, used);
+      buffer = __Porffor_json_writeEscape(__Porffor_json_reserve(buffer, len - i + 6), c);
+      used = Porffor.IR.loadI32(buffer, 0);
+      continue;
     }
 
-    return __Porffor_bytestring_bufferChar(buffer, 34); // final "
-  }
-
-  if (Porffor.type(value) == Porffor.TYPES.number) {
-    if (Number.isFinite(value)) {
-      return __Porffor_bytestring_bufferStr(buffer, Porffor.callThis(__Number_prototype_toString, value, 10));
+    if (Porffor.fastAnd(c > 0xff, wide == 0)) {
+      Porffor.IR.storeI32(buffer, 0, used);
+      buffer = __Porffor_json_widen(buffer);
+      wide = 1;
     }
 
-    return __Porffor_bytestring_bufferStr(buffer, 'null');
+    if (wide) Porffor.IR.storeU16(buffer + used * 2, 12, c);
+      else Porffor.IR.storeU8(buffer + used, 12, c);
+    used++;
   }
 
-  if (Porffor.type(value) > 0x06) {
-    // ancestors are stack[0..depth), a cycle keeps recursing so checking at powers of two still finds it
-    if ((depth & (depth - 1)) == 0) for (let i: i32 = 0; i < depth; i++) if (stack[i] === value) throw new TypeError('Converting circular structure to JSON');
-    stack[depth] = value;
-  }
-
-  // proxied arrays read their elements through the proxy
-  if (Porffor.comptime.flag`hasFunc.Proxy`) {
-    if (Porffor.fastAnd(Porffor.type(value) == Porffor.TYPES.proxy, __Array_isArray(value))) {
-      const elements: any[] = [];
-      const length: i32 = __Porffor_array_lengthOf(value);
-      for (let i: i32 = 0; i < length; i++) Porffor.array.fastPush(elements, value[i]);
-      value = elements;
-    }
-  }
-
-  if (Porffor.type(value) == Porffor.TYPES.array) {
-    buffer = __Porffor_bytestring_bufferChar(buffer, 91); // [
-
-    const hasSpace: boolean = space !== undefined;
-    depth += 1;
-
-    let i: i32 = 0;
-    for (const item of (value as any[])) {
-      const x: any = __Porffor_json_toJSON(item, i++);
-      if (hasSpace) {
-        buffer = __Porffor_bytestring_bufferChar(buffer, 10); // \n
-        for (let i: i32 = 0; i < depth; i++) buffer = __Porffor_bytestring_bufferStr(buffer, space as bytestring);
-      }
-
-      if (__Porffor_json_canSerialize(x)) {
-        buffer = __Porffor_json_serialize(buffer, x, depth, space, stack, keys);
-      } else {
-        // non-serializable value, write null
-        buffer = __Porffor_bytestring_bufferStr(buffer, 'null');
-      }
-
-      buffer = __Porffor_bytestring_bufferChar(buffer, 44); // ,
-    }
-
-    depth -= 1;
-
-    // swap trailing , with ] (or \n or append if empty)
-    if ((buffer - _buffer) > 1) {
-      if (hasSpace) {
-        if (buffer + 4 <= __Porffor_json_bufLimit) Porffor.IR.storeU8(buffer, 3, 10); // \n
-        for (let i: i32 = 0; i < depth; i++) buffer = __Porffor_bytestring_bufferStr(buffer, space as bytestring);
-        return __Porffor_bytestring_bufferChar(buffer, 93); // ]
-      }
-
-      if (buffer + 4 <= __Porffor_json_bufLimit) Porffor.IR.storeU8(buffer, 3, 93); // ]
-      return buffer;
-    }
-
-    return __Porffor_bytestring_bufferChar(buffer, 93); // ]
-  }
-
-  if (Porffor.type(value) > 0x06) {
-    // non-function object
-    buffer = __Porffor_bytestring_bufferChar(buffer, 123); // {
-
-    const hasSpace: boolean = space !== undefined;
-    depth += 1;
-
-    if (keys !== undefined) {
-      // replacer array order, for..in puts index keys first
-      for (const key of (keys as any[])) if (__Object_hasOwn(value, key)) buffer = __Porffor_json_serializeProperty(buffer, key, value[key], depth, space, stack, keys);
-    } else {
-      // own keys only, for..in also walks inherited ones
-      const inherited: i32 = __Porffor_object_hasInheritedEnumerable(value);
-      for (const key in value) {
-        // skip symbol keys
-        if (Porffor.type(key) == Porffor.TYPES.symbol) continue;
-        if (inherited && !__Object_hasOwn(value, key)) continue;
-
-        buffer = __Porffor_json_serializeProperty(buffer, key, value[key], depth, space, stack, keys);
-      }
-    }
-
-    depth -= 1;
-
-    // swap trailing , with } (or \n or append if empty)
-    if ((buffer - _buffer) > 1) {
-      if (hasSpace) {
-        if (buffer + 4 <= __Porffor_json_bufLimit) Porffor.IR.storeU8(buffer, 3, 10); // \n
-        for (let i: i32 = 0; i < depth; i++) buffer = __Porffor_bytestring_bufferStr(buffer, space as bytestring);
-        return __Porffor_bytestring_bufferChar(buffer, 125); // }
-      }
-
-      if (buffer + 4 <= __Porffor_json_bufLimit) Porffor.IR.storeU8(buffer, 3, 125); // }
-      return buffer;
-    }
-
-    return __Porffor_bytestring_bufferChar(buffer, 125); // }
-  }
-
-  if (Porffor.type(value) == 0x04) {
-    // bigint
-    throw new TypeError('Cannot serialize BigInts');
-  }
-
-  return -1;
+  if (wide) Porffor.IR.storeU16(buffer + used * 2, 12, 34);
+    else Porffor.IR.storeU8(buffer + used, 12, 34);
+  Porffor.IR.storeI32(buffer, 0, used + 1);
+  return buffer;
 };
 
-// replacer (and toJSON) applied up front into a plain tree, so the serializer can run twice
-export const __Porffor_json_prepare = (holder: any, key: any, value: any, replacer: any, keys: any, stack: any[]): any => {
-  value = __Porffor_json_toJSON(value, key);
-  if (Porffor.type(replacer) == Porffor.TYPES.function) value = replacer.call(holder, key, value);
+export const __Porffor_json_writeIndent = (_buffer: i32, depth: i32, space: any): i32 => {
+  if (space === undefined) return _buffer;
+  let buffer: i32 = __Porffor_json_writeChar(_buffer, 10); // \n
+  for (let i: i32 = 0; i < depth; i++) buffer = __Porffor_json_write(buffer, space);
+  return buffer;
+};
 
-  if (Porffor.fastOr(!Porffor.object.isObject(value), Porffor.type(value) == Porffor.TYPES.function, __Porffor_json_canSerialize(value) == false)) return value;
-  if (Porffor.fastOr(Porffor.type(value) == Porffor.TYPES.numberobject, Porffor.type(value) == Porffor.TYPES.stringobject, Porffor.type(value) == Porffor.TYPES.booleanobject, __JSON_isRawJSON(value))) return value;
-  if (stack.includes(value)) throw new TypeError('Converting circular structure to JSON');
-  Porffor.array.fastPush(stack, value);
+// replace the trailing comma, if any, with a newline and close
+export const __Porffor_json_writeClose = (_buffer: i32, start: i32, char: i32, depth: i32, space: any): i32 => {
+  let buffer: i32 = _buffer;
+  const used: i32 = Porffor.IR.loadI32(buffer, 0);
+  if (used > start) {
+    Porffor.IR.storeI32(buffer, 0, used - 1);
+    buffer = __Porffor_json_writeIndent(buffer, depth, space);
+  }
+  return __Porffor_json_writeChar(buffer, char);
+};
 
-  let out: any;
-  if (Array.isArray(value)) {
-    out = Porffor.array.new(0);
-    const len: i32 = value.length;
-    for (let i: i32 = 0; i < len; i++) {
-      const v: any = __Porffor_json_prepare(value, Porffor.callThis(__Number_prototype_toString, i), value[i], replacer, keys, stack);
-      out[i] = __Porffor_json_canSerialize(v) ? v : null;
+export const __Porffor_json_isPlain = (value: any): boolean => Porffor.fastOr(
+  value === null,
+  value === true,
+  value === false,
+  (Porffor.type(value) | 0b10000000) == Porffor.TYPES.bytestring,
+  Porffor.type(value) == Porffor.TYPES.number
+);
+
+// steps 2-4 of 25.5.2.2 SerializeJSONProperty, undefined when there is nothing to write
+// https://tc39.es/ecma262/#sec-serializejsonproperty
+export const __Porffor_json_getValue = (holder: any, key: any, value: any, replacer: any): any => {
+  if (Porffor.fastAnd(replacer === undefined, __Porffor_json_isPlain(value))) return value;
+
+  if (Porffor.object.isObject(value) || Porffor.type(value) == Porffor.TYPES.bigint) {
+    const toJSON: any = value.toJSON;
+    if (Porffor.type(toJSON) == Porffor.TYPES.function) value = toJSON.call(value, ecma262.ToString(key));
+  }
+  if (replacer !== undefined) value = replacer.call(holder, ecma262.ToString(key), value);
+
+  if (Porffor.type(value) == Porffor.TYPES.numberobject) return ecma262.ToNumber(value);
+  if (Porffor.type(value) == Porffor.TYPES.stringobject) return ecma262.ToString(value);
+  if (Porffor.type(value) == Porffor.TYPES.booleanobject) return Porffor.callThis(__Boolean_prototype_valueOf, value);
+
+  if (Porffor.type(value) == Porffor.TYPES.bigint) throw new TypeError('Cannot serialize BigInts');
+  if (__Porffor_json_isPlain(value) || Porffor.type(value) > Porffor.TYPES.function) return value;
+  return undefined;
+};
+
+export const __Porffor_json_serializeProperty = (_buffer: i32, holder: any, key: any, value: any, replacer: any, keys: any, depth: i32, space: any, stack: any[]): i32 => {
+  value = __Porffor_json_getValue(holder, key, value, replacer);
+  if (value === undefined) return _buffer;
+
+  let buffer: i32 = __Porffor_json_writeIndent(_buffer, depth, space);
+  buffer = __Porffor_json_writeQuoted(buffer, key);
+  buffer = __Porffor_json_writeChar(buffer, 58); // :
+  if (space !== undefined) buffer = __Porffor_json_writeChar(buffer, 32); // space
+
+  buffer = __Porffor_json_serialize(buffer, value, replacer, keys, depth, space, stack);
+  return __Porffor_json_writeChar(buffer, 44); // ,
+};
+
+export const __Porffor_json_serialize = (_buffer: i32, value: any, replacer: any, keys: any, depth: i32, space: any, stack: any[]): i32 => {
+  let buffer: i32 = _buffer;
+
+  if ((Porffor.type(value) | 0b10000000) == Porffor.TYPES.bytestring) return __Porffor_json_writeQuoted(buffer, value);
+  if (Porffor.type(value) == Porffor.TYPES.number) {
+    if (Number.isFinite(value)) return __Porffor_json_write(buffer, Porffor.callThis(__Number_prototype_toString, value, 10));
+    return __Porffor_json_write(buffer, 'null');
+  }
+  if (value === null) return __Porffor_json_write(buffer, 'null');
+  if (value === true) return __Porffor_json_write(buffer, 'true');
+  if (value === false) return __Porffor_json_write(buffer, 'false');
+  if (__JSON_isRawJSON(value)) return __Porffor_json_write(buffer, value.rawJSON);
+
+  // ancestors are stack[0..depth), a cycle keeps recursing so checking at powers of two still finds it
+  if ((depth & (depth - 1)) == 0) for (let i: i32 = 0; i < depth; i++) if (stack[i] === value) throw new TypeError('Converting circular structure to JSON');
+  stack[depth] = value;
+
+  if (__Array_isArray(value)) {
+    buffer = __Porffor_json_writeChar(buffer, 91); // [
+    const start: i32 = Porffor.IR.loadI32(buffer, 0);
+
+    const len: number = __Porffor_array_lengthOf(value);
+    for (let i: number = 0; i < len; i++) {
+      const item: any = __Porffor_json_getValue(value, i, __Porffor_array_get(value, i), replacer);
+      buffer = __Porffor_json_writeIndent(buffer, depth + 1, space);
+      if (item === undefined) buffer = __Porffor_json_write(buffer, 'null');
+        else buffer = __Porffor_json_serialize(buffer, item, replacer, keys, depth + 1, space, stack);
+      buffer = __Porffor_json_writeChar(buffer, 44); // ,
     }
+
+    return __Porffor_json_writeClose(buffer, start, 93, depth, space); // ]
+  }
+
+  buffer = __Porffor_json_writeChar(buffer, 123); // {
+  const start: i32 = Porffor.IR.loadI32(buffer, 0);
+
+  if (keys !== undefined) {
+    for (const key of (keys as any[])) buffer = __Porffor_json_serializeProperty(buffer, value, key, value[key], replacer, keys, depth + 1, space, stack);
   } else {
-    out = {};
-    const objKeys: any[] = keys ?? Object.keys(value);
-    for (let i: i32 = 0; i < objKeys.length; i++) {
-      const k: any = objKeys[i];
-      const v: any = __Porffor_json_prepare(value, k, value[k], replacer, keys, stack);
-      if (__Porffor_json_canSerialize(v)) out[k] = v;
+    // own keys only, for..in also walks inherited ones
+    const inherited: i32 = __Porffor_object_hasInheritedEnumerable(value);
+    for (const key in value) {
+      // skip symbol keys
+      if (Porffor.type(key) == Porffor.TYPES.symbol) continue;
+      if (inherited && !__Object_hasOwn(value, key)) continue;
+
+      buffer = __Porffor_json_serializeProperty(buffer, value, key, value[key], replacer, keys, depth + 1, space, stack);
     }
   }
 
-  stack.pop();
-  return out;
+  return __Porffor_json_writeClose(buffer, start, 125, depth, space); // }
 };
 
 export const __JSON_rawJSON = (text: any): object => {
@@ -360,132 +268,55 @@ export const __JSON_isRawJSON = (O: any): boolean => {
   return (Porffor.IR.loadU8(O, 4) & 0b0100) != 0;
 };
 
+// 25.5.2 JSON.stringify (value [, replacer [, space]])
+// https://tc39.es/ecma262/#sec-json.stringify
 export const __JSON_stringify = (value: any, replacer: any, space: any) => {
   let keys: any = undefined;
-  if (Porffor.type(replacer) == Porffor.TYPES.function) {
-    const holder: object = {};
+  if (Porffor.type(replacer) != Porffor.TYPES.function) {
+    if (Array.isArray(replacer)) {
+      keys = Porffor.array.new(0);
+      const len: number = __Porffor_array_lengthOf(replacer);
+      for (let i: number = 0; i < len; i++) {
+        const x: any = __Porffor_array_get(replacer, i);
+        let k: any = undefined;
+        if (Porffor.fastOr((Porffor.type(x) | 0b10000000) == Porffor.TYPES.bytestring, Porffor.type(x) == Porffor.TYPES.number,
+          Porffor.type(x) == Porffor.TYPES.stringobject, Porffor.type(x) == Porffor.TYPES.numberobject)) k = ecma262.ToString(x);
+        if (k !== undefined && !keys.includes(k)) Porffor.array.fastPush(keys, k);
+      }
+    }
+    replacer = undefined;
+  }
+
+  if (Porffor.type(space) == Porffor.TYPES.numberobject) space = ecma262.ToNumber(space);
+    else if (Porffor.type(space) == Porffor.TYPES.stringobject) space = ecma262.ToString(space);
+
+  if (Porffor.type(space) == Porffor.TYPES.number) space = Porffor.callThis(__ByteString_prototype_repeat, ' ', Math.max(Math.min(ecma262.ToIntegerOrInfinity(space), 10), 0));
+    else if ((Porffor.type(space) | 0b10000000) == Porffor.TYPES.bytestring) space = space.slice(0, 10);
+    else space = undefined;
+  if (space !== undefined && space.length == 0) space = undefined;
+
+  let holder: any = undefined;
+  if (replacer !== undefined) {
+    holder = {};
     holder[''] = value;
-    value = __Porffor_json_prepare(holder, '', value, replacer, undefined, Porffor.array.new(0));
-  } else if (Array.isArray(replacer)) {
-    keys = Porffor.array.new(0);
-    for (let i: i32 = 0; i < replacer.length; i++) {
-      const x: any = replacer[i];
-      let k: any = undefined;
-      if (Porffor.fastOr((Porffor.type(x) | 0b10000000) == Porffor.TYPES.bytestring, Porffor.type(x) == Porffor.TYPES.number,
-        Porffor.type(x) == Porffor.TYPES.stringobject, Porffor.type(x) == Porffor.TYPES.numberobject)) k = ecma262.ToString(x);
-      if (k !== undefined && !keys.includes(k)) Porffor.array.fastPush(keys, k);
-    }
-    const holder: object = {};
-    holder[''] = value;
-    value = __Porffor_json_prepare(holder, '', value, undefined, keys, Porffor.array.new(0));
-  } else {
-    value = __Porffor_json_toJSON(value, '');
   }
+  value = __Porffor_json_getValue(holder, '', value, replacer);
+  if (value === undefined) return undefined;
+  if (Porffor.type(value) == Porffor.TYPES.number) return Number.isFinite(value) ? Porffor.callThis(__Number_prototype_toString, value, 10) : 'null';
 
-  if (space !== undefined) {
-    if (Porffor.fastOr(
-      Porffor.type(space) == Porffor.TYPES.number,
-      Porffor.type(space) == Porffor.TYPES.numberobject
-    )) {
-      space = Math.min(Math.trunc(space), 10);
+  let buffer: i32 = 0;
+  if ((Porffor.type(value) | 0b10000000) == Porffor.TYPES.bytestring) buffer = __Porffor_json_writeQuoted(__Porffor_json_newBuffer(0, value.length + 2, 0), value);
+    else buffer = __Porffor_json_serialize(__Porffor_json_newBuffer(0, 500, 0), value, replacer, keys, 0, space, Porffor.array.new(0));
 
-      if (space < 1) {
-        space = undefined;
-      } else {
-        const spaceStr: bytestring = Porffor.malloc(6 + space);
-        Porffor.IR.storeI32(spaceStr, 0, 0);
-        for (let i: i32 = 0; i < space; i++) Porffor.bytestring.appendChar(spaceStr, 32);
-
-        space = spaceStr;
-      }
-    } else if (Porffor.fastOr(
-      (Porffor.type(space) | 0b10000000) == Porffor.TYPES.bytestring,
-      Porffor.type(space) == Porffor.TYPES.stringobject
-    )) {
-      // if empty, make it undefined
-      const len: i32 = space.length;
-      if (len == 0) {
-        space = undefined;
-      } else if (len > 10) {
-        space = space.slice(0, 10);
-      }
-    } else {
-      // not a number or string, make it undefined
-      space = undefined;
-    }
-  }
-
-  // a getter or toJSON can stringify mid-serialize
-  const outerWide: boolean = __Porffor_json_wide;
-  const outerLimit: i32 = __Porffor_json_bufLimit;
-  __Porffor_json_wide = false;
-  // strings and numbers know their size up front, escapes past it take the retry below
-  let cap: i32 = 4096;
-  if ((Porffor.type(value) | 0b10000000) == Porffor.TYPES.bytestring) cap = (value as bytestring).length + 18;
-    else if (Porffor.type(value) == Porffor.TYPES.number) cap = 32;
-  let buffer: bytestring = Porffor.malloc(6 + cap);
-  __Porffor_json_bufLimit = (buffer as i32) + 4 + cap;
-  let out: i32 = __Porffor_json_serialize(buffer, value, 0, space, Porffor.array.new(0), keys);
-  const needed: i32 = out - (buffer as i32);
-  if (needed > cap) {
-    cap = needed;
-    buffer = Porffor.malloc(6 + cap);
-    __Porffor_json_bufLimit = (buffer as i32) + 4 + cap;
-    out = __Porffor_json_serialize(buffer, value, 0, space, Porffor.array.new(0), keys);
-  }
-
-  const hasWide: boolean = __Porffor_json_wide;
-  __Porffor_json_wide = outerWide;
-  __Porffor_json_bufLimit = outerLimit;
-  if (out == -1) return undefined;
-
-  const len: i32 = out - (buffer as i32);
-  buffer.length = len;
-  if (!hasWide) {
-    if (len * 4 >= cap) return buffer;
-    // a small result is copied out so the rest of the buffer can be collected
-    const small: bytestring = Porffor.malloc(6 + len);
-    const src: i32 = buffer as i32;
-    const dst: i32 = small as i32;
-    Porffor.c`memcpy(MEM + (u32)${dst} + 4, MEM + (u32)${src} + 4, (u32)${len});`;
-    small.length = len;
-    return small;
-  }
-
-  // widen uppercase \uXXXX escapes past latin-1
-  const wide: string = Porffor.malloc(4 + len * 2);
-  const base: i32 = buffer as i32;
-  let n: i32 = 0;
-  for (let i: i32 = 0; i < len; i++) {
-    let c: i32 = Porffor.IR.loadU8(base + i, 4);
-    if (c == 92) {
-      let code: i32 = -1;
-      if (Porffor.fastAnd(i + 5 < len, Porffor.IR.loadU8(base + i + 1, 4) == 117)) {
-        code = 0;
-        for (let j: i32 = 2; j < 6; j++) {
-          const d: i32 = Porffor.IR.loadU8(base + i + j, 4);
-          if (d >= 48 && d <= 57) code = code * 16 + d - 48;
-            else if (d >= 65 && d <= 70) code = code * 16 + d - 55;
-            else code = -1;
-          if (code < 0) break;
-        }
-      }
-      if (code > 0xff) {
-        c = code;
-        i += 5;
-      } else {
-        // other escapes are copied whole so an escaped backslash can't start one
-        Porffor.IR.storeU16((wide as i32) + n * 2, 4, 92);
-        n++;
-        i++;
-        c = Porffor.IR.loadU8(base + i, 4);
-      }
-    }
-    Porffor.IR.storeU16((wide as i32) + n * 2, 4, c);
-    n++;
-  }
-  wide.length = n;
-  return wide;
+  const len: i32 = Porffor.IR.loadI32(buffer, 0);
+  const wide: i32 = Porffor.IR.loadI32(buffer, 8);
+  let out: i32 = buffer;
+  // a small result is copied out so the rest of the buffer can be collected
+  if (len * 4 < Porffor.IR.loadI32(buffer, 4)) out = Porffor.malloc(6 + (len << wide));
+  Porffor.IR.copy(out + 4, buffer + 12, len << wide);
+  Porffor.IR.storeI32(out, 0, len);
+  if (wide) return out as string;
+  return out as bytestring;
 };
 
 
