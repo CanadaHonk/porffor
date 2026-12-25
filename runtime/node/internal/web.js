@@ -88,7 +88,8 @@ export const structuredClone = (value, options) => {
     transferred.set(item, item.slice(0));
   }
   const out = clone(value, new Map(), transferred);
-  for (const item of transferred.keys()) item.transfer();
+  // 0 detaches without copying
+  for (const item of transferred.keys()) item.transfer(0);
   return out;
 };
 
