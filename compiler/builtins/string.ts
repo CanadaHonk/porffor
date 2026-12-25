@@ -1532,56 +1532,25 @@ export const __ByteString_prototype_normalize = function (this: bytestring, form
 };
 
 
-export const __String_prototype_localeCompare = function (this: string, compareString: any) {
-  compareString = ecma262.ToString(compareString);
-
-  const thisLen: i32 = this.length;
-  const compareLen: i32 = compareString.length;
-  const maxLen: i32 = thisLen > compareLen ? thisLen : compareLen;
-  const thisPtr: i32 = Porffor.IR.ptr(this);
-  const comparePtr: i32 = Porffor.IR.ptr(compareString);
-  const thisString: boolean = Porffor.type(this) == Porffor.TYPES.string;
-  const compareStringType: i32 = Porffor.type(compareString);
-  const compareStringString: boolean = compareStringType == Porffor.TYPES.string;
-
-  for (let i: i32 = 0; i < maxLen; i++) {
-    const a: i32 = thisString ? Porffor.IR.loadU16(thisPtr + i * 2, 4) : Porffor.IR.loadU8(thisPtr + i, 4);
-    const b: i32 = compareStringString ? Porffor.IR.loadU16(comparePtr + i * 2, 4) : Porffor.IR.loadU8(comparePtr + i, 4);
-
-    if (a > b) return 1;
-    if (b > a) return -1;
+// replaced by intl when the program names localeCompare
+export const __Porffor_string_compare = (a: any, b: any): i32 => {
+  const aLen: i32 = a.length;
+  const bLen: i32 = b.length;
+  const len: i32 = aLen < bLen ? aLen : bLen;
+  for (let i: i32 = 0; i < len; i++) {
+    const x: i32 = a.charCodeAt(i);
+    const y: i32 = b.charCodeAt(i);
+    if (x > y) return 1;
+    if (y > x) return -1;
   }
 
-  if (thisLen > compareLen) return 1;
-  if (compareLen > thisLen) return -1;
-
+  if (aLen > bLen) return 1;
+  if (bLen > aLen) return -1;
   return 0;
 };
 
-export const __ByteString_prototype_localeCompare = function (this: bytestring, compareString: any) {
-  compareString = ecma262.ToString(compareString);
-
-  const thisLen: i32 = this.length;
-  const compareLen: i32 = compareString.length;
-  const maxLen: i32 = thisLen > compareLen ? thisLen : compareLen;
-  const thisPtr: i32 = Porffor.IR.ptr(this);
-  const comparePtr: i32 = Porffor.IR.ptr(compareString);
-  const compareStringType: i32 = Porffor.type(compareString);
-  const compareStringString: boolean = compareStringType == Porffor.TYPES.string;
-
-  for (let i: i32 = 0; i < maxLen; i++) {
-    const a: i32 = Porffor.IR.loadU8(thisPtr + i, 4);
-    const b: i32 = compareStringString ? Porffor.IR.loadU16(comparePtr + i * 2, 4) : Porffor.IR.loadU8(comparePtr + i, 4);
-
-    if (a > b) return 1;
-    if (b > a) return -1;
-  }
-
-  if (thisLen > compareLen) return 1;
-  if (compareLen > thisLen) return -1;
-
-  return 0;
-};
+export const __String_prototype_localeCompare = function (this: string, compareString: any) { return __Porffor_string_compare(this, ecma262.ToString(compareString)); };
+export const __ByteString_prototype_localeCompare = function (this: bytestring, compareString: any) { return __Porffor_string_compare(this, ecma262.ToString(compareString)); };
 
 
 export const __String_prototype_isWellFormed = function (this: string) {
