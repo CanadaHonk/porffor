@@ -2580,7 +2580,7 @@ export const __Porffor_regex_btEnsure = (top: i32): void => {
   if (needBytes <= __Porffor_regex_capBt) return;
   let newCap: i32 = __Porffor_regex_capBt == 0 ? 8192 : __Porffor_regex_capBt;
   while (newCap < needBytes) newCap *= 2;
-  if (newCap > 8388608) throw new RangeError('Regex backtrack stack overflow');
+  if (newCap > 0x4000000) throw new RangeError('Regex backtrack stack overflow');
   const nbuf: any = __Porffor_regex_alloc(newCap);
   if (__Porffor_regex_bufBt != 0) Porffor.IR.copy(Porffor.IR.ptr(nbuf), Porffor.IR.ptr(__Porffor_regex_bufBt), top * 20);
   __Porffor_regex_bufBt = nbuf;
