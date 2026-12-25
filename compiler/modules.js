@@ -1999,7 +1999,8 @@ export default (entrySource, entryFile, opts = {}) => {
     }
   }
   // all functions are declared before any module runs, so cycles and lazy modules can call later ones
-  body.splice(functionsAt, 0, ...functions);
+  for (const x of body.splice(functionsAt)) functions.push(x);
+  for (const x of functions) body.push(x);
 
   // tree shaking: renamed names are unique program-wide, so one ref count covers all modules
   const srcs = Object.create(null);
@@ -2171,7 +2172,7 @@ export default (entrySource, entryFile, opts = {}) => {
   };
   const wake = (map, key) => {
     if (!map.has(key)) return;
-    queue.push(...map.get(key));
+    for (const x of map.get(key)) queue.push(x);
     map.delete(key);
   };
   // a runtime class is only constructed once it is used as a value, not just for C.x or instanceof C
