@@ -4293,6 +4293,11 @@ static void porf_gc_mark_weak_array(i32 arr) {
   if (entries != arr + 16) porf_gc_set_kind(entries, PORF_GC_KIND_WEAK);
 }
 
+// static objects and functions are never collected
+static PORF_NOINLINE int porf_gc_weak_alive(jsval v) {
+  return porf_gc_in_static(porf_gc_value_body(v.val, v.type)) || porf_gc_is_marked_js(v.val, v.type);
+}
+
 static int porf_gc_mark_weakmap_values_once(void) {
   int changed = 0;
   for (i32 w = 0; w < porf_gc_weakmaps_len; w++) {
@@ -4307,8 +4312,7 @@ static int porf_gc_mark_weakmap_values_once(void) {
     for (u32 i = porf_gc_weakmap_from(body, len); i < len; i++) {
       const jsbits key_bits = *(jsbits*)(MEM + keys_entries + ((u64)i << 3));
       if (key_bits == 0xffffffffffffffffull) continue;
-      const jsval key = porf_unpack(key_bits);
-      if (!porf_gc_is_marked_js(key.val, key.type)) continue;
+      if (!porf_gc_weak_alive(porf_unpack(key_bits))) continue;
       const jsval val = porf_unpack(*(jsbits*)(MEM + vals_entries + ((u64)i << 3)));
       const int marked_before = porf_gc_is_marked_js(val.val, val.type);
       porf_gc_mark_js_now(val.val, val.type);
@@ -4343,7 +4347,7 @@ static void porf_gc_sweep_weakmaps(void) {
       const jsbits key_bits = *(jsbits*)(MEM + key_ptr);
       if (key_bits == 0xffffffffffffffffull) continue;
       const jsval key = porf_unpack(key_bits);
-      if (porf_gc_is_marked_js(key.val, key.type)) {
+      if (porf_gc_weak_alive(key)) {
         if (rebuild) porf_gc_weakmap_insert_bucket(buckets, capacity, key.val, i);
         continue;
       }
