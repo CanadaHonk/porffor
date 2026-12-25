@@ -7,7 +7,6 @@ import { codedError, errInvalidArgType, errInvalidArgValue, errOutOfRange } from
 import { validateString, validateFunction, validateObject, validateInteger, validateInt32, validateUint32, validateOneOf } from './internal/validators.js';
 import { queueWork } from './internal/uv.js';
 import { nextTick } from './internal/loop.js';
-import { setImmediate } from './timers.js';
 import { adoptBytes } from './internal/bytes.js';
 
 Porffor.link`static libcrypto`;
@@ -259,7 +258,7 @@ const runJob = (job, callback, queue, convert) => {
 
   let run = 0;
   Porffor.c`${run} = (f64)(u64)&porf_crypto_run;`;
-  const done = () => {
+  queue(run, job, () => {
     let value;
     try {
       value = finishJob(job, convert);
@@ -267,13 +266,7 @@ const runJob = (job, callback, queue, convert) => {
       return callback(err);
     }
     callback(null, value);
-  };
-  if (!queue(run, job, done)) {
-    setImmediate(() => {
-      executeJob(job);
-      done();
-    });
-  }
+  });
 };
 
 // stream state is only made on first stream use, as most hashes are only updated and digested

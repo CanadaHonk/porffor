@@ -361,18 +361,13 @@ const alive = () => {
   return out !== 0;
 };
 
+// c run(arg) on the threadpool, then callback() on the loop
 export const queueWork = (run, arg, callback) => {
-  const id = register((kind, status) => callback(status));
-  let err = 0;
-  Porffor.c`${err} = porf_uv_queue((i32)porf_jv_val(${id}), (void (*)(void*))(u64)porf_jv_val(${run}), (void*)(u64)porf_jv_val(${arg}));`;
-  if (err) {
-    release(id);
-    return false;
-  }
-  return true;
+  const id = register(callback);
+  Porffor.c`porf_uv_queue((i32)porf_jv_val(${id}), (void (*)(void*))(u64)porf_jv_val(${run}), (void*)(u64)porf_jv_val(${arg}));`;
 };
 
-setBackend({ poll, alive, queueWork });
+setBackend({ poll, alive });
 
 export const errName = err => {
   let out;

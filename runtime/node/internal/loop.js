@@ -18,9 +18,6 @@ export const setBackend = b => {
   backend = b;
 };
 
-// c run(arg) on the threadpool then callback(status) on the loop, false without a backend so callers work inline
-export const queueWork = (run, arg, callback) => backend !== null && backend.queueWork(run, arg, callback);
-
 // errors no callback caught go to process's 'uncaughtException' handling, else end the program
 let uncaughtHandler = null;
 export const setUncaughtHandler = handler => {

@@ -1,8 +1,8 @@
 import './c-helpers.js';
 import { Buffer } from './buffer.js';
 import { Transform, finished } from './stream.js';
-import { nextTick, queueWork } from './internal/loop.js';
-import { setImmediate } from './timers.js';
+import { nextTick } from './internal/loop.js';
+import { queueWork } from './internal/uv.js';
 import { errZlibInitializationFailed } from './internal/errors.js';
 import { validateFunction } from './internal/validators.js';
 
@@ -441,12 +441,7 @@ const write = (self, availIn) => {
   self._availOutBefore = self._chunkSize - self._outOffset;
   setBuffers(ctx, self._flushFlag, self._chunk, self._inOff, availIn, self._outBuffer, self._outOffset, self._availOutBefore);
   self._writing = true;
-  if (!queueWork(runPointer, ctx, () => afterWrite(self))) {
-    setImmediate(() => {
-      runContext(ctx);
-      afterWrite(self);
-    });
-  }
+  queueWork(runPointer, ctx, () => afterWrite(self));
 };
 
 const afterWrite = self => {
