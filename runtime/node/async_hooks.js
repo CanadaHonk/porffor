@@ -1,3 +1,5 @@
+import { codedError } from './internal/errors.js';
+
 // async context: a Map of AsyncLocalStorage -> store, carried through promise jobs, timers, ticks and i/o
 const getContext = () => __Porffor_promise_getContext();
 const setContext = context => __Porffor_promise_setContext(context);
@@ -49,43 +51,47 @@ export class AsyncLocalStorage {
   }
 }
 
-// hooks see the resources made through AsyncResource
-const hooks = new Set();
-const emitHook = (name, ...args) => {
-  for (const hook of [ ...hooks ]) hook.callbacks[name]?.(...args);
-};
+const unsupported = message => codedError(Error, 'ERR_METHOD_NOT_IMPLEMENTED', `porffor: ${message}`);
 
-export const createHook = callbacks => ({
-  callbacks,
+export const createHook = () => ({
   enable() {
-    hooks.add(this);
-    return this;
+    throw unsupported('async_hooks.createHook() is not supported, async resources are not tracked (AsyncLocalStorage is supported)');
   },
   disable() {
-    hooks.delete(this);
     return this;
   }
 });
 
-// async ids: 1 is the top level, the others are AsyncResources
-let nextAsyncId = 1, currentAsyncId = 1;
+// 1 is the top level, the others are AsyncResources
+let nextAsyncId = 1;
+let current = { id: 1, triggerId: 0, resource: {} };
+// null in timers, jobs and i/o callbacks, which have no ids
+Promise.resolve().then(() => {
+  current = null;
+});
+
+const currentExecution = () => {
+  if (current === null) throw unsupported('async ids and resources are only known in the main script and in AsyncResource scopes');
+  return current;
+};
 
 export class AsyncResource {
-  constructor(type) {
-    this._asyncId = ++nextAsyncId;
+  constructor(type, options = {}) {
+    this._execution = {
+      id: ++nextAsyncId,
+      triggerId: typeof options === 'number' ? options : options.triggerAsyncId ?? current?.id ?? 0,
+      resource: this
+    };
     this._context = getContext();
-    emitHook('init', this._asyncId, type, currentAsyncId, this);
   }
 
   runInAsyncScope(fn, thisArg, ...args) {
-    const outer = currentAsyncId;
-    currentAsyncId = this._asyncId;
-    emitHook('before', this._asyncId);
+    const outer = current;
+    current = this._execution;
     try {
       return withContext(this._context, fn, thisArg, args);
     } finally {
-      emitHook('after', this._asyncId);
-      currentAsyncId = outer;
+      current = outer;
     }
   }
 
@@ -97,12 +103,15 @@ export class AsyncResource {
   }
 
   emitDestroy() {
-    emitHook('destroy', this._asyncId);
     return this;
   }
 
   asyncId() {
-    return this._asyncId;
+    return this._execution.id;
+  }
+
+  triggerAsyncId() {
+    return this._execution.triggerId;
   }
 
   static bind(fn, type, thisArg) {
@@ -110,11 +119,8 @@ export class AsyncResource {
   }
 }
 
-// no async ids are tracked: these are node's values for the top level
-export const executionAsyncId = () => 1;
-export const triggerAsyncId = () => 0;
-
-const topLevelResource = {};
-export const executionAsyncResource = () => topLevelResource;
+export const executionAsyncId = () => currentExecution().id;
+export const triggerAsyncId = () => currentExecution().triggerId;
+export const executionAsyncResource = () => currentExecution().resource;
 
 export default { AsyncLocalStorage, AsyncResource, createHook, executionAsyncId, executionAsyncResource, triggerAsyncId };
