@@ -133,6 +133,7 @@ export const errSocketAlreadyBound = () => make(Error, 'ERR_SOCKET_ALREADY_BOUND
 export const errSocketBadType = () => make(TypeError, 'ERR_SOCKET_BAD_TYPE', 'Bad socket type specified. Valid types are: udp4, udp6');
 export const errSocketBadBufferSize = () => make(TypeError, 'ERR_SOCKET_BAD_BUFFER_SIZE', 'Buffer size must be a positive integer');
 export const errSocketBufferSize = info => systemError('ERR_SOCKET_BUFFER_SIZE', 'Could not get or set buffer size', info);
+export const errTtyInitFailed = info => systemError('ERR_TTY_INIT_FAILED', 'TTY initialization failed', info);
 export const errSocketDgramIsConnected = () => make(Error, 'ERR_SOCKET_DGRAM_IS_CONNECTED', 'Already connected');
 export const errSocketDgramNotConnected = () => make(Error, 'ERR_SOCKET_DGRAM_NOT_CONNECTED', 'Not connected');
 export const errSocketDgramNotRunning = () => make(Error, 'ERR_SOCKET_DGRAM_NOT_RUNNING', 'Not running');

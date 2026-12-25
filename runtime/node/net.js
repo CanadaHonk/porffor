@@ -32,12 +32,12 @@ export const setDefaultAutoSelectFamilyAttemptTimeout = value => {
 };
 
 // a uv handle whose events go to owner._onuv while it is owner's current (or closing) handle
-const openHandle = (owner, pipe) => {
+const openHandle = (owner, pipe, ttyFd = -1) => {
   let handle = 0;
   const id = uv.register((kind, status, data) => {
     if (handle === owner._handle || (kind === uv.CLOSE && handle === owner._closingHandle)) owner._onuv(kind, status, data);
   });
-  handle = pipe ? uv.pipeNew(id, 0) : uv.tcpNew(id);
+  handle = ttyFd !== -1 ? uv.ttyNew(id, ttyFd) : pipe ? uv.pipeNew(id, 0) : uv.tcpNew(id);
   return handle;
 };
 
@@ -103,10 +103,10 @@ export function Socket(options) {
   }
 
   if (options.fd !== undefined) {
-    const pipe = uv.guessHandle(options.fd) !== 'TCP';
+    const type = uv.guessHandle(options.fd), pipe = type !== 'TCP';
     this._pipe = pipe;
-    this._handle = openHandle(this, pipe);
-    const err = pipe ? uv.pipeOpen(this._handle, options.fd) : uv.tcpOpen(this._handle, options.fd);
+    this._handle = openHandle(this, pipe, type === 'TTY' ? options.fd : -1);
+    const err = type === 'TTY' ? 0 : pipe ? uv.pipeOpen(this._handle, options.fd) : uv.tcpOpen(this._handle, options.fd);
     if (err) throw uv.uvException(err, 'open');
     if (options.readable !== false) this.read(0);
   }

@@ -23,7 +23,7 @@ static void porf_uv_push(i32 kind, i32 id, i64 status, char *data, size_t len) {
 }
 
 typedef struct {
-  union { uv_handle_t handle; uv_stream_t stream; uv_tcp_t tcp; uv_pipe_t pipe; uv_process_t process; uv_udp_t udp; uv_fs_event_t fs_event; uv_fs_poll_t fs_poll; uv_signal_t signal; } h;
+  union { uv_handle_t handle; uv_stream_t stream; uv_tcp_t tcp; uv_pipe_t pipe; uv_process_t process; uv_udp_t udp; uv_fs_event_t fs_event; uv_fs_poll_t fs_poll; uv_signal_t signal; uv_tty_t tty; } h;
   i32 id;
 } porf_uv_handle;
 
@@ -127,6 +127,17 @@ static void porf_uv_send_cb(uv_udp_send_t *req, i32 status) {
 
 static void porf_uv_exit_cb(uv_process_t *p, i64 status, i32 signal) {
   porf_uv_push(PORF_UV_EXIT, PORF_UV_ID(p), status, NULL, signal);
+}
+
+// raw mode doesn't outlive the program
+static void porf_uv_tty_restore(void) {
+  uv_tty_reset_mode();
+}
+
+static void porf_uv_tty_killed(i32 signum) {
+  uv_tty_reset_mode();
+  signal(signum, SIG_DFL);
+  raise(signum);
 }
 
 static void porf_uv_signal_cb(uv_signal_t *h, i32 signum) {
@@ -457,17 +468,37 @@ ${cPipes} = (f64)(u64)malloc((size_t)porf_jv_val(${count}) * sizeof(porf_uv_hand
   return { err, pid };
 };
 
-// a tty gets its own open file like libuv's tty handles, so libuv's nonblocking mode stays off stdout's
 export const pipeOpen = (handle, fd) => {
   let err = 0;
+  Porffor.c`${err} = uv_pipe_open(&PORF_UV_H(${handle})->h.pipe, (i32)porf_jv_val(${fd}));`;
+  return err;
+};
+
+export const ttyNew = (id, fd) => {
+  let p = 0;
   Porffor.c`{
-  i32 f = (i32)porf_jv_val(${fd});
-  char path[256];
-  if (isatty(f) && ttyname_r(f, path, sizeof(path)) == 0) {
-    const i32 own = open(path, O_RDWR | O_CLOEXEC | O_NOCTTY);
-    if (own >= 0) f = own;
+  porf_uv_handle *h = porf_uv_new(porf_jv_val(${id}));
+  uv_tty_init(porf_uv_loop, &h->h.tty, (i32)porf_jv_val(${fd}), 0);
+  ${p} = (f64)(u64)h;
+}`;
+  return p;
+};
+
+export const ttySetRaw = (handle, raw) => {
+  let err = 0;
+  Porffor.c`{
+  static int restores = 0;
+  if (!restores) {
+    restores = 1;
+    atexit(porf_uv_tty_restore);
+    const i32 signals[] = { SIGINT, SIGTERM };
+    for (i32 i = 0; i < 2; i++) {
+      struct sigaction current;
+      sigaction(signals[i], NULL, &current);
+      if (current.sa_handler == SIG_DFL) signal(signals[i], porf_uv_tty_killed);
+    }
   }
-  ${err} = uv_pipe_open(&PORF_UV_H(${handle})->h.pipe, f);
+  ${err} = uv_tty_set_mode(&PORF_UV_H(${handle})->h.tty, porf_jv_val(${raw}) != 0 ? UV_TTY_MODE_RAW : UV_TTY_MODE_NORMAL);
 }`;
   return err;
 };
