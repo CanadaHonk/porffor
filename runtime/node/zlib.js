@@ -362,6 +362,7 @@ class ZlibBase extends Transform {
     this._defaultFlushFlag = opts?.flush ?? 0;
     this._finishFlushFlag = opts?.finishFlush ?? (zlib ? Z_FINISH : 2);
     this._defaultFullFlushFlag = zlib ? Z_FULL_FLUSH : 1;
+    this._info = opts?.info;
     this._maxOutputLength = opts?.maxOutputLength ?? Infinity;
     this._writing = false;
     this._pendingClose = false;
@@ -571,14 +572,15 @@ const zlibAsync = (ctor, buffer, opts, callback) => {
   engine.on('error', callback);
   engine.on('end', () => {
     engine.close();
-    callback(null, Buffer.concat(buffers));
+    const buffer = Buffer.concat(buffers);
+    callback(null, engine._info ? { buffer, engine } : buffer);
   });
   engine.end(toBuffer(buffer));
 };
 
 const zlibSync = (ctor, buffer, opts) => {
-  const engine = new ctor(opts);
-  return processChunkSync(engine, toBuffer(buffer), engine._finishFlushFlag);
+  const engine = new ctor(opts), out = processChunkSync(engine, toBuffer(buffer), engine._finishFlushFlag);
+  return engine._info ? { buffer: out, engine } : out;
 };
 
 export const crc32 = (data, value = 0) => {
