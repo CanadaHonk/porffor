@@ -1,6 +1,6 @@
 import process from './process.js';
 import { Buffer } from './buffer.js';
-import { signalNumber, signalNames, errnoCount, errnoAt } from './internal/bytes.js';
+import { signalNumber, signalNames } from './internal/bytes.js';
 import { systemError } from './internal/errors.js';
 import { validateInt32 } from './internal/validators.js';
 
@@ -215,11 +215,32 @@ export const userInfo = options => {
   return { uid, gid, username, homedir, shell };
 };
 
+Porffor.c`
+typedef struct { const char *name; i32 value; } porf_os_error;
+static const porf_os_error porf_os_errno[] = {
+#define E(name) { #name, name },
+  E(E2BIG) E(EACCES) E(EADDRINUSE) E(EADDRNOTAVAIL) E(EAFNOSUPPORT) E(EAGAIN) E(EALREADY) E(EBADF) E(EBADMSG) E(EBUSY) E(ECANCELED) E(ECHILD)
+  E(ECONNABORTED) E(ECONNREFUSED) E(ECONNRESET) E(EDEADLK) E(EDESTADDRREQ) E(EDOM) E(EDQUOT) E(EEXIST) E(EFAULT) E(EFBIG) E(EHOSTUNREACH) E(EIDRM)
+  E(EILSEQ) E(EINPROGRESS) E(EINTR) E(EINVAL) E(EIO) E(EISCONN) E(EISDIR) E(ELOOP) E(EMFILE) E(EMLINK) E(EMSGSIZE) E(EMULTIHOP) E(ENAMETOOLONG)
+  E(ENETDOWN) E(ENETRESET) E(ENETUNREACH) E(ENFILE) E(ENOBUFS) E(ENODATA) E(ENODEV) E(ENOENT) E(ENOEXEC) E(ENOLCK) E(ENOLINK) E(ENOMEM) E(ENOMSG)
+  E(ENOPROTOOPT) E(ENOSPC) E(ENOSR) E(ENOSTR) E(ENOSYS) E(ENOTCONN) E(ENOTDIR) E(ENOTEMPTY) E(ENOTSOCK) E(ENOTSUP) E(ENOTTY) E(ENXIO) E(EOPNOTSUPP)
+  E(EOVERFLOW) E(EPERM) E(EPIPE) E(EPROTO) E(EPROTONOSUPPORT) E(EPROTOTYPE) E(ERANGE) E(EROFS) E(ESPIPE) E(ESRCH) E(ESTALE) E(ETIME) E(ETIMEDOUT)
+  E(ETXTBSY) E(EWOULDBLOCK) E(EXDEV)
+#undef E
+};
+`;
+
+const errnoAt = i => {
+  let name, value = 0;
+  Porffor.c`if (porf_jv_val(${i}) < sizeof(porf_os_errno) / sizeof(porf_os_errno[0])) {
+  ${name} = porf_node_cstr(porf_os_errno[(u32)porf_jv_val(${i})].name);
+  ${value} = porf_os_errno[(u32)porf_jv_val(${i})].value;
+}`;
+  return [ name, value ];
+};
+
 const errno = {};
-for (let i = 0; i < errnoCount(); i++) {
-  const [ name, value ] = errnoAt(i);
-  errno[name] = value;
-}
+for (let i = 0, entry; (entry = errnoAt(i))[0] !== undefined; i++) errno[entry[0]] = entry[1];
 
 const signals = {};
 for (const name of signalNames) signals[name] = signalNumber(name);
