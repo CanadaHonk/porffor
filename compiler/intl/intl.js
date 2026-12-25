@@ -1613,7 +1613,14 @@ const I$pluralOperands = (s, e) => {
 };
 // cardinal rules, categories in cldr order
 const I$PLURAL_RULES = I$table('ar=zero:n = 0;one:n = 1;two:n = 2;few:n % 100 = 3..10;many:n % 100 = 11..99|' +
-  'fa=one:i = 0 or n = 1|hi=one:i = 0 or n = 1|bn=one:i = 0 or n = 1|' +
+  'fa=one:i = 0 or n = 1|hi=one:i = 0 or n = 1|bn=one:i = 0 or n = 1|am=one:i = 0 or n = 1|as=one:i = 0 or n = 1|gu=one:i = 0 or n = 1|kn=one:i = 0 or n = 1|zu=one:i = 0 or n = 1|' +
+  'hy=one:i = 0,1|ln=one:n = 0..1|pa=one:n = 0..1|si=one:n = 0,1 or i = 0 and f = 1|ig=|yo=|' +
+  'bs=one:v = 0 and i % 10 = 1 and i % 100 != 11 or f % 10 = 1 and f % 100 != 11;few:v = 0 and i % 10 = 2..4 and i % 100 != 12..14 or f % 10 = 2..4 and f % 100 != 12..14|' +
+  'hr=one:v = 0 and i % 10 = 1 and i % 100 != 11 or f % 10 = 1 and f % 100 != 11;few:v = 0 and i % 10 = 2..4 and i % 100 != 12..14 or f % 10 = 2..4 and f % 100 != 12..14|' +
+  'sr=one:v = 0 and i % 10 = 1 and i % 100 != 11 or f % 10 = 1 and f % 100 != 11;few:v = 0 and i % 10 = 2..4 and i % 100 != 12..14 or f % 10 = 2..4 and f % 100 != 12..14|' +
+  'mk=one:v = 0 and i % 10 = 1 and i % 100 != 11 or f % 10 = 1 and f % 100 != 11|is=one:t = 0 and i % 10 = 1 and i % 100 != 11 or t % 10 = 1 and t % 100 != 11|' +
+  'be=one:n % 10 = 1 and n % 100 != 11;few:n % 10 = 2..4 and n % 100 != 12..14;many:n % 10 = 0 or n % 10 = 5..9 or n % 100 = 11..14|' +
+  'fil=one:v = 0 and i = 1..3 or v = 0 and i % 10 != 4,6,9 or v != 0 and f % 10 != 4,6,9|ro=one:i = 1 and v = 0;few:v != 0 or n = 0 or n != 1 and n % 100 = 1..19|' +
   'fr=one:i = 0,1;many:e = 0 and i != 0 and i % 1000000 = 0 and v = 0 or e != 0..5|' +
   'es=one:n = 1;many:e = 0 and i != 0 and i % 1000000 = 0 and v = 0 or e != 0..5|' +
   'it=one:i = 1 and v = 0;many:e = 0 and i != 0 and i % 1000000 = 0 and v = 0 or e != 0..5|' +
@@ -1629,10 +1636,20 @@ const I$PLURAL_RULES = I$table('ar=zero:n = 0;one:n = 1;two:n = 2;few:n % 100 = 
   'ja=|ko=|zh=|th=|vi=|id=|ms=|my=|lo=|km=|yue=|tr=one:n = 1|' +
   'lt=one:n % 10 = 1 and n % 100 != 11..19;few:n % 10 = 2..9 and n % 100 != 11..19;many:f != 0|lv=zero:n % 10 = 0 or n % 100 = 11..19 or v = 2 and f % 100 = 11..19;one:n % 10 = 1 and n % 100 != 11 or v = 2 and f % 10 = 1 and f % 100 != 11 or v != 2 and f % 10 = 1|' +
   'ga=one:n = 1;two:n = 2;few:n = 3..6;many:n = 7..10|cy=zero:n = 0;one:n = 1;two:n = 2;few:n = 3;many:n = 6', '|', '=');
+const I$ORDINAL_RULES = I$table('en=one:n % 10 = 1 and n % 100 != 11;two:n % 10 = 2 and n % 100 != 12;few:n % 10 = 3 and n % 100 != 13|' +
+  'fr=one:n = 1|fil=one:n = 1|ga=one:n = 1|hy=one:n = 1|lo=one:n = 1|ms=one:n = 1|ro=one:n = 1|vi=one:n = 1|hu=one:n = 1,5|ne=one:n = 1..4|it=many:n = 11,8,80,800|' +
+  'sv=one:n % 10 = 1,2 and n % 100 != 11,12|uk=few:n % 10 = 3 and n % 100 != 13|be=few:n % 10 = 2,3 and n % 100 != 12,13|ca=one:n = 1,3;two:n = 2;few:n = 4|' +
+  'as=one:n = 1,5,7..10;two:n = 2,3;few:n = 4;many:n = 6|bn=one:n = 1,5,7..10;two:n = 2,3;few:n = 4;many:n = 6|or=one:n = 1,5,7..9;two:n = 2,3;few:n = 4;many:n = 6|' +
+  'gu=one:n = 1;two:n = 2,3;few:n = 4;many:n = 6|hi=one:n = 1;two:n = 2,3;few:n = 4;many:n = 6|mr=one:n = 1;two:n = 2,3;few:n = 4|' +
+  'az=one:i % 10 = 1,2,5,7,8 or i % 100 = 20,50,70,80;few:i % 10 = 3,4 or i % 1000 = 100,200,300,400,500,600,700,800,900;many:i = 0 or i % 10 = 6 or i % 100 = 40,60,90|' +
+  'cy=zero:n = 0,7..9;one:n = 1;two:n = 2;few:n = 3,4;many:n = 5,6|ka=one:i = 1;many:i = 0 or i % 100 = 2..20,40,60,80|kk=many:n % 10 = 6,9 or n % 10 = 0 and n != 0|' +
+  'mk=one:i % 10 = 1 and i % 100 != 11;two:i % 10 = 2 and i % 100 != 12;many:i % 10 = 7,8 and i % 100 != 17,18|sq=one:n = 1;many:n % 10 = 4 and n % 100 != 14|tk=few:n % 10 = 6,9 or n = 10', '|', '=');
 const I$DEFAULT_PLURAL = 'one:i = 1 and v = 0';
-const I$pluralRuleList = lang => {
+const I$ONE_IS_N1 = I$table('af:,az:,bg:,el:,eu:,ha:,hu:,ka:,kk:,ky:,ml:,mn:,mr:,nb:,ne:,nn:,no:,or:,ps:,sd:,so:,sq:,ta:,te:,tk:,uz:');
+const I$pluralRuleList = (type, lang) => {
+  if (type === 'ordinal') return I$ORDINAL_RULES[lang];
   const r = I$PLURAL_RULES[lang];
-  return r === undefined ? I$DEFAULT_PLURAL : r;
+  return r !== undefined ? r : I$ONE_IS_N1[lang] !== undefined ? 'one:n = 1' : I$DEFAULT_PLURAL;
 };
 const I$matchRange = (v, list) => {
   const items = I$splitStr(list, ',');
@@ -1663,16 +1680,7 @@ const I$evalPluralCondition = (cond, op) => {
 };
 const I$pluralCategory = (type, s, lang, e) => {
   const op = I$pluralOperands(s, e);
-  if (type === 'ordinal') {
-    if (lang !== undefined && lang !== 'en') return 'other';
-    const i10 = I$lastDigits(op.iStr, 1), i100 = I$lastDigits(op.iStr, 2);
-    if (op.v !== 0) return 'other';
-    if (i10 === 1 && i100 !== 11) return 'one';
-    if (i10 === 2 && i100 !== 12) return 'two';
-    if (i10 === 3 && i100 !== 13) return 'few';
-    return 'other';
-  }
-  const rules = I$pluralRuleList(lang === undefined ? 'en' : lang);
+  const rules = I$pluralRuleList(type, lang === undefined ? 'en' : lang);
   if (!rules) return 'other';
   const parts = I$splitStr(rules, ';');
   for (let k = 0; k < parts.length; k++) {
@@ -1911,8 +1919,7 @@ I$defineService(I$NumberFormat, 0, 'NumberFormat', {
   }
 });
 const I$pluralCategoriesFor = (type, lang) => {
-  if (type === 'ordinal') return lang === 'en' ? [ 'one', 'two', 'few', 'other' ] : [ 'other' ];
-  const out = [], rules = I$pluralRuleList(lang), parts = rules ? I$splitStr(rules, ';') : [];
+  const out = [], rules = I$pluralRuleList(type, lang), parts = rules ? I$splitStr(rules, ';') : [];
   for (let i = 0; i < parts.length; i++) I$push(out, parts[i].slice(0, parts[i].indexOf(':')));
   I$push(out, 'other');
   return out;
