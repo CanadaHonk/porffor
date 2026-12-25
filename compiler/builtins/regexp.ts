@@ -3442,6 +3442,7 @@ export const __Porffor_regex_attempt = (code: i32, inputPtr: i32, inputLen: i32,
               }
 
               Porffor.IR.storeI32(entry, 12, scanPos);
+              undoTop = __Porffor_regex_undoTo(Porffor.IR.loadI32(entry, 16), caps, counters, loopSp, undoTop);
               sp = scanPos;
               pc = resumePc;
               break;
@@ -3467,6 +3468,7 @@ export const __Porffor_regex_attempt = (code: i32, inputPtr: i32, inputLen: i32,
           }
 
           Porffor.IR.storeI32(entry, 12, nextPos);
+          undoTop = __Porffor_regex_undoTo(Porffor.IR.loadI32(entry, 16), caps, counters, loopSp, undoTop);
           sp = nextPos;
           pc = Porffor.IR.loadI32(entry, 4);
           break;
