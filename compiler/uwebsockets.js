@@ -11,6 +11,7 @@ import sslWriteInsideRead from './uwebsockets/0004-ssl-write-inside-read.patch' 
 import flushHead from './uwebsockets/0005-flush-head.patch' with { type: 'text' };
 import sslCertWait from './uwebsockets/0006-ssl-cert-wait.patch' with { type: 'text' };
 import listenOptions from './uwebsockets/0007-listen-options.patch' with { type: 'text' };
+import requestTrailers from './uwebsockets/0008-request-trailers.patch' with { type: 'text' };
 import uwsShim from './uwebsockets/porf_uws.cpp' with { type: 'text' };
 
 export { uwsShim };
@@ -24,7 +25,7 @@ const run = (cmd, args, opts = {}) => execFileSync(cmd, args, {
   ...opts
 });
 
-const patches = [ removeDefault404, shortenErrors, nodeHttpServer, sslWriteInsideRead, flushHead, sslCertWait, listenOptions ];
+const patches = [ removeDefault404, shortenErrors, nodeHttpServer, sslWriteInsideRead, flushHead, sslCertWait, listenOptions, requestTrailers ];
 
 const cacheRoot = path.join(os.homedir(), '.cache', 'porffor', 'deps');
 

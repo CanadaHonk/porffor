@@ -6,7 +6,7 @@ import { URL, urlToHttpOptions } from './url.js';
 import { STATUS_CODES } from './internal/status.js';
 import { nextTick } from './internal/loop.js';
 import { setTimeout, clearTimeout, setInterval, clearInterval } from './timers.js';
-import { HTTPParser, SKIP_BODY, STOP, METHODS, isToken, isFieldValue } from './internal/http-parser.js';
+import { HTTPParser, parseTrailers, SKIP_BODY, STOP, METHODS, isToken, isFieldValue } from './internal/http-parser.js';
 import { uvException, uvExceptionWithHostPort } from './internal/uv.js';
 import * as uws from './internal/uws.js';
 import {
@@ -1094,6 +1094,12 @@ U._uwsData = function (chunk, last) {
   }
 };
 
+U._uwsTrailers = function (text) {
+  const raw = [], err = parseTrailers(text, raw);
+  if (err) return clientError(this._server, this.socket, err);
+  setTrailers(this.req, raw);
+};
+
 // the connection closed (and closes the socket next)
 U._uwsAborted = function () {
   this._requestDone = this._responseDone = true;
@@ -1269,7 +1275,7 @@ U.destroy = function (err) {
 
 U.cork = U.uncork = function () {};
 
-for (const name of [ '_uwsData', '_uwsAborted', '_uwsWritable', '_maybeRelease', '_sent' ]) R[name] = U[name];
+for (const name of [ '_uwsData', '_uwsTrailers', '_uwsAborted', '_uwsWritable', '_maybeRelease', '_sent' ]) R[name] = U[name];
 // responses made outside a server keep the net versions
 for (const name of [ '_storeHeader', 'flushHeaders', 'write', 'end', 'writeContinue', 'destroy', 'cork', 'uncork' ]) {
   const net = R[name], uw = U[name];

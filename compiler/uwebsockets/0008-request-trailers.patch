@@ -1,0 +1,207 @@
+diff --git a/src/ChunkedEncoding.h b/src/ChunkedEncoding.h
+index 5b959ad..b0ce363 100644
+--- a/src/ChunkedEncoding.h
++++ b/src/ChunkedEncoding.h
+@@ -30,6 +30,12 @@
+ 
+ namespace uWS {
+ 
++    /* set before each read, for its server (maxHeaderSize) */
++    inline size_t MAX_FALLBACK_SIZE = 16384;
++
++    /* The trailer section of the chunked body that just ended, with its empty line */
++    inline std::string_view httpTrailers;
++
+     constexpr uint64_t STATE_HAS_SIZE = 1ull << (sizeof(uint64_t) * 8 - 1);//0x80000000;
+     constexpr uint64_t STATE_IS_CHUNKED = 1ull << (sizeof(uint64_t) * 8 - 2);//0x40000000;
+     constexpr uint64_t STATE_SIZE_MASK = ~(3ull << (sizeof(uint64_t) * 8 - 2));//0x3FFFFFFF;
+@@ -102,27 +108,28 @@ namespace uWS {
+     }
+ 
+     /* Returns next chunk (empty or not), or if all data was consumed, nullopt is returned. */
+-    static std::optional<std::string_view> getNextChunk(std::string_view &data, uint64_t &state, bool trailer = false) {
++    static std::optional<std::string_view> getNextChunk(std::string_view &data, uint64_t &state, std::string &trailers) {
+ 
+         while (data.length()) {
+ 
+-            // if in "drop trailer mode", just drop up to what we have as size
+-            if (((state & STATE_IS_CHUNKED) == 0) && hasChunkSize(state) && chunkSize(state)) {
+-
+-                //printf("Parsing trailer now\n");
+-
+-                while(data.length() && chunkSize(state)) {
+-                    data.remove_prefix(1);
+-                    decChunkSize(state, 1);
+-
+-                    if (chunkSize(state) == 0) {
++            /* The body has ended, the parser MUST stop consuming here */
++            if (state == 0) {
++                return std::nullopt;
++            }
+ 
+-                        /* This is an actual place where we need 0 as state */
+-                        state = 0;
++            /* After the last chunk come trailers, up to an empty line */
++            if (state == STATE_HAS_SIZE) {
++                trailers.push_back(data[0]);
++                data.remove_prefix(1);
+ 
+-                        /* The parser MUST stop consuming here */
+-                        return std::nullopt;
+-                    }
++                if (trailers.length() > MAX_FALLBACK_SIZE) {
++                    state = STATE_IS_ERROR;
++                    return std::nullopt;
++                }
++                if (trailers == "\r\n" || trailers.ends_with("\r\n\r\n")) {
++                    state = 0;
++                    httpTrailers = trailers;
++                    return std::string_view(nullptr, 0);
+                 }
+                 continue;
+             }
+@@ -133,17 +140,8 @@ namespace uWS {
+                     return std::nullopt;
+                 }
+                 if (hasChunkSize(state) && chunkSize(state) == 2) {
+-
+-                    //printf("Setting state to trailer-parsing and emitting empty chunk\n");
+-
+-                    // set trailer state and increase size to 4
+-                    if (trailer) {
+-                        state = 4 /*| STATE_IS_CHUNKED*/ | STATE_HAS_SIZE;
+-                    } else {
+-                        state = 2 /*| STATE_IS_CHUNKED*/ | STATE_HAS_SIZE;
+-                    }
+-
+-                    return std::string_view(nullptr, 0);
++                    trailers.clear();
++                    state = STATE_HAS_SIZE;
+                 }
+                 continue;
+             }
+@@ -197,10 +195,10 @@ namespace uWS {
+         std::string_view *data;
+         std::optional<std::string_view> chunk;
+         uint64_t *state;
+-        bool trailer;
++        std::string *trailers;
+ 
+-        ChunkIterator(std::string_view *data, uint64_t *state, bool trailer = false) : data(data), state(state), trailer(trailer) {
+-            chunk = uWS::getNextChunk(*data, *state, trailer);
++        ChunkIterator(std::string_view *data, uint64_t *state, std::string *trailers) : data(data), state(state), trailers(trailers) {
++            chunk = uWS::getNextChunk(*data, *state, *trailers);
+         }
+ 
+         ChunkIterator() {
+@@ -227,7 +225,7 @@ namespace uWS {
+         }
+ 
+         ChunkIterator &operator++() {
+-            chunk = uWS::getNextChunk(*data, *state, trailer);
++            chunk = uWS::getNextChunk(*data, *state, *trailers);
+             return *this;
+         }
+ 
+diff --git a/src/HttpParser.h b/src/HttpParser.h
+index 2c4c2d1..eb54375 100644
+--- a/src/HttpParser.h
++++ b/src/HttpParser.h
+@@ -48,9 +48,6 @@ std::optional<T *> optional_ptr(T *ptr) {
+     return ptr ? std::optional<T *>(ptr) : std::nullopt;
+ }
+ 
+-/* set before each read, for its server (maxHeaderSize) */
+-inline size_t MAX_FALLBACK_SIZE = 16384;
+-
+ /* What follows the request being handled, in the buffer being parsed */
+ inline std::string_view httpRemaining;
+ #ifndef UWS_HTTP_MAX_HEADERS_COUNT
+@@ -200,6 +197,7 @@ struct HttpParser {
+ 
+ private:
+     std::string fallback;
++    std::string trailers;
+     /* This guy really has only 30 bits since we reserve two highest bits to chunked encoding parsing state */
+     uint64_t remainingStreamingBytes = 0;
+ 
+@@ -474,6 +472,21 @@ private:
+         return 0;
+     }
+ 
++    /* Emits the chunks in data, returns [error, fullptr], or [0, user] when the handler wants more */
++    std::pair<unsigned int, void *> consumeChunks(std::string_view &data, void *user, MoveOnlyFunction<void *(void *, std::string_view, uint64_t)> &dataHandler) {
++        for (auto chunk : uWS::ChunkIterator(&data, &remainingStreamingBytes, &trailers)) {
++            /* If we got the zero size chunk, maxRemainingBodyLength is 0, else it is practically infinity */
++            void *returnedUser = dataHandler(user, chunk, chunk.length() ? UINT64_MAX : 0);
++            if (returnedUser != user) {
++                return {0, returnedUser};
++            }
++        }
++        if (isParsingInvalidChunkedEncoding(remainingStreamingBytes)) {
++            return {trailers.length() > MAX_FALLBACK_SIZE ? HTTP_ERROR_431_REQUEST_HEADER_FIELDS_TOO_LARGE : HTTP_ERROR_400_BAD_REQUEST, FULLPTR};
++        }
++        return {0, user};
++    }
++
+     /* This is the only caller of getHeaders and is thus the deepest part of the parser.
+      * From here we return either [consumed, user] for "keep going",
+       * or [consumed, nullptr] for "break; I am closed or upgraded to websocket"
+@@ -573,11 +586,9 @@ private:
+                 if (!CONSUME_MINIMALLY) {
+                     /* Go ahead and parse it (todo: better heuristics for emitting FIN to the app level) */
+                     std::string_view dataToConsume(data, length);
+-                    for (auto chunk : uWS::ChunkIterator(&dataToConsume, &remainingStreamingBytes)) {
+-                        dataHandler(user, chunk, chunk.length() ? UINT64_MAX : 0);
+-                    }
+-                    if (isParsingInvalidChunkedEncoding(remainingStreamingBytes)) {
+-                        return {HTTP_ERROR_400_BAD_REQUEST, FULLPTR};
++                    auto result = consumeChunks(dataToConsume, user, dataHandler);
++                    if (result.second != user) {
++                        return result;
+                     }
+                     unsigned int consumed = (length - (unsigned int) dataToConsume.length());
+                     data = (char *) dataToConsume.data();
+@@ -593,7 +604,10 @@ private:
+ 
+                 if (!CONSUME_MINIMALLY) {
+                     unsigned int emittable = (unsigned int) std::min<uint64_t>(remainingStreamingBytes, length);
+-                    dataHandler(user, std::string_view(data, emittable), remainingStreamingBytes - emittable);
++                    void *returnedUser = dataHandler(user, std::string_view(data, emittable), remainingStreamingBytes - emittable);
++                    if (returnedUser != user) {
++                        return {0, returnedUser};
++                    }
+                     remainingStreamingBytes -= emittable;
+ 
+                     data += emittable;
+@@ -629,12 +643,9 @@ public:
+             /* It's either chunked or with a content-length */
+             if (isParsingChunkedEncoding(remainingStreamingBytes)) {
+                 std::string_view dataToConsume(data, length);
+-                for (auto chunk : uWS::ChunkIterator(&dataToConsume, &remainingStreamingBytes)) {
+-                    /* If we got the zero size chunk, maxRemainingBodyLength is 0, else it is practically infinity */
+-                    dataHandler(user, chunk, chunk.length() ? UINT64_MAX : 0);
+-                }
+-                if (isParsingInvalidChunkedEncoding(remainingStreamingBytes)) {
+-                    return {HTTP_ERROR_400_BAD_REQUEST, FULLPTR};
++                auto result = consumeChunks(dataToConsume, user, dataHandler);
++                if (result.second != user) {
++                    return result;
+                 }
+                 data = (char *) dataToConsume.data();
+                 length = (unsigned int) dataToConsume.length();
+@@ -687,11 +698,9 @@ public:
+                     /* It's either chunked or with a content-length */
+                     if (isParsingChunkedEncoding(remainingStreamingBytes)) {
+                         std::string_view dataToConsume(data, length);
+-                        for (auto chunk : uWS::ChunkIterator(&dataToConsume, &remainingStreamingBytes)) {
+-                            dataHandler(user, chunk, chunk.length() ? UINT64_MAX : 0);
+-                        }
+-                        if (isParsingInvalidChunkedEncoding(remainingStreamingBytes)) {
+-                            return {HTTP_ERROR_400_BAD_REQUEST, FULLPTR};
++                        auto result = consumeChunks(dataToConsume, user, dataHandler);
++                        if (result.second != user) {
++                            return result;
+                         }
+                         data = (char *) dataToConsume.data();
+                         length = (unsigned int) dataToConsume.length();

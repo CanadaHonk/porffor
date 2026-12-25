@@ -2,6 +2,7 @@
 import '../c-helpers.js';
 import './uv.js';
 import { drain, reportUncaught } from './loop.js';
+import { decodeLatin1 } from './bytes.js';
 
 Porffor.link`uws`;
 
@@ -125,11 +126,11 @@ static void porf_uws_pairs_free(porf_uws_pairs *p) {
 }
 `;
 
-const DATA = 1, ABORTED = 2, WRITABLE = 3, OPEN = 4, CLOSE = 5, CLIENT_ERROR = 6, SNI = 7;
+const DATA = 1, ABORTED = 2, WRITABLE = 3, OPEN = 4, CLOSE = 5, CLIENT_ERROR = 6, SNI = 7, TRAILERS = 8;
 
 // per app: the server, with _uwsRequest(socket, slot, method, url, headers, flags, body, host) and _uwsConnection(conn)
 const apps = [], contexts = [];
-// per slot: the response, with _uwsData(chunk, last), _uwsAborted() and _uwsWritable()
+// per slot: the response, with _uwsData(chunk, last), _uwsTrailers(text), _uwsAborted() and _uwsWritable()
 const owners = [];
 // per connection: its socket, with _uwsClose(), _uwsWritable() and _uwsClientError(err)
 const conns = [];
@@ -165,6 +166,7 @@ const onEvent = (kind, id, ptr, length, extra) => {
         const owner = owners[id];
         if (!owner) return;
         if (kind === DATA) owner._uwsData(copyBytes(ptr, length), extra === 1);
+          else if (kind === TRAILERS) owner._uwsTrailers(decodeLatin1(copyBytes(ptr, length), 0, length));
           else if (kind === ABORTED) owner._uwsAborted();
       }
   } catch (err) {

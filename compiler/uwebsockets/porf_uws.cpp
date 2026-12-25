@@ -12,6 +12,7 @@
 #include <cstring>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 extern "C" {
@@ -33,7 +34,7 @@ struct us_internal_ssl_socket_t *ssl_on_data(struct us_internal_ssl_socket_t *s,
 
 namespace {
 
-enum { DATA = 1, ABORTED = 2, WRITABLE = 3, OPEN = 4, CLOSE = 5, CLIENT_ERROR = 6, SNI = 7 };
+enum { DATA = 1, ABORTED = 2, WRITABLE = 3, OPEN = 4, CLOSE = 5, CLIENT_ERROR = 6, SNI = 7, TRAILERS = 8 };
 enum { SNI_SELECTED = 1, SNI_WAITING = 2 };
 enum { HAS_BODY = 1, UPGRADE = 2, CLOSE_REQUESTED = 4, HTTP_1_0 = 8, NO_HOST = 16 };
 
@@ -310,6 +311,7 @@ void on_request(int app, uWS::HttpResponse<SSL> *res, uWS::HttpRequest *req) {
       }
       s.body.append(chunk.data(), chunk.size());
       if (!last) return;
+      uWS::httpTrailers = {};
       const char *names[UWS_HTTP_MAX_HEADERS_COUNT * 2];
       size_t lens[UWS_HTTP_MAX_HEADERS_COUNT * 2];
       int count = 0;
@@ -325,6 +327,10 @@ void on_request(int app, uWS::HttpResponse<SSL> *res, uWS::HttpRequest *req) {
   }
 
   res->onData([slot](std::string_view chunk, bool last) {
+    if (slots[slot].aborted) return;
+    const std::string_view trailers = last ? std::exchange(uWS::httpTrailers, {}) : std::string_view();
+    // without the empty line
+    if (trailers.size() > 2) porf_uws_on_event(TRAILERS, slot, trailers.data(), trailers.size() - 4, 0);
     if (slots[slot].aborted) return;
     porf_uws_on_event(DATA, slot, chunk.data(), chunk.size(), last);
   });
