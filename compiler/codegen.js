@@ -1106,11 +1106,14 @@ const ropeMemberAppend = (scope, obj, key, hash, right, strict, set) => {
   const ic = hash != null && Prefs.ic && !runsOnce(scope) ? icSlot(scope) : Const(T.i32, 0);
   const cur = reuse(scope, builtinCall(scope, '__Porffor_object_getAppend', [ obj, key, keyHash, ic ]));
   const r = reuse(scope, coerceValue(generate(scope, right), T.jsval));
+  return ropeMemberStore(scope, obj, key, keyHash, cur, r, getNodeType(scope, right), strict, set);
+};
+const ropeMemberStore = (scope, obj, key, keyHash, cur, r, rightType, strict, set) => {
   const t = JvType(cur);
   const value = tmp(scope, T.jsval);
   emitIf(scope, Bin('||', T.i32, Bin('==', T.i32, Bin('|', T.i32, t, Const(T.i32, 0b10000000)), Const(T.i32, TYPES.bytestring)), Bin('==', T.i32, t, Const(T.i32, TYPES.__porffor_rope))),
     () => assign(scope, value, builtinCall(scope, '__Porffor_rope_add', [ cur, r ])),
-    () => assign(scope, value, coerceValue(performOp(scope, '+', cur, r, null, getNodeType(scope, right)), T.jsval)));
+    () => assign(scope, value, coerceValue(performOp(scope, '+', cur, r, null, rightType), T.jsval)));
   const out = tmp(scope, T.jsval);
   emitIf(scope, Bin('==', T.i32, JvType(value), Const(T.i32, TYPES.__porffor_rope)),
     () => assign(scope, out, builtinCall(scope, '__Porffor_object_setAppend', [ obj, key, keyHash, value, Const(T.i32, strict ? 1 : 0) ])),
@@ -3560,6 +3563,48 @@ const generateArgs = (scope, args) => {
   return args.map((a, i) => i < last && !unwrittenIn(a, args[i + 1].start, args[last].end) ? snapshot(scope, generate(scope, a)) : reuse(scope, generate(scope, a)));
 };
 
+// too big or stateful to repeat per type
+const CODE_NODES = new Set([ 'CallExpression', 'NewExpression', 'ImportExpression', 'TaggedTemplateExpression', 'AssignmentExpression', 'UpdateExpression', 'AwaitExpression', 'YieldExpression',
+  'FunctionExpression', 'ArrowFunctionExpression', 'ClassExpression' ]);
+const runsCode = node => findAny(node, n => CODE_NODES.has(n.type));
+
+// obj[key] op= right, with right generated once
+const generateSplitAssign = (scope, decl, op, object, property, objectKnown, propertyKnown) => {
+  const obj = tmp(scope, T.jsval, coerceValue(object, T.jsval)), key = tmp(scope, T.jsval, coerceValue(property, T.jsval));
+  if (propertyKnown !== TYPES.number) {
+    // a nullish base throws before its key is converted
+    emitIf(scope, nullish(scope, obj, objectKnown), () => internalThrow(scope, 'TypeError', 'Cannot read properties of null or undefined'));
+    emitIf(scope, Un('!', T.i32, JvIsNum(key)), () => assign(scope, key, builtinCall(scope, '__ecma262_ToPropertyKey', [ key ])));
+  }
+  const name = (value, type) => ({ type: 'Identifier', name: reuseNamed(scope, value)[N_A], _type: type });
+  const target = memberNode(name(obj, objectKnown), name(key, propertyKnown), true);
+
+  const cur = tmp(scope, T.jsval), res = tmp(scope, T.jsval);
+  const read = () => assign(scope, cur, coerceValue(generate(scope, target), T.jsval));
+  const write = value => generate(scope, { type: 'AssignmentExpression', operator: '=', left: target, right: name(value) });
+  const rightType = knownType(scope, getNodeType(scope, decl.right));
+  const right = () => reuse(scope, coerceValue(generate(scope, decl.right), T.jsval));
+
+  // only plain objects hold ropes
+  if (op === '+' && objectKnown == null && rightType !== TYPES.number) {
+    const isObject = Bin('==', T.i32, JvType(obj), Const(T.i32, TYPES.object));
+    const hash = tmp(scope, T.i32);
+    emitIf(scope, isObject, () => {
+      assign(scope, key, builtinCall(scope, '__ecma262_ToPropertyKey', [ key ]));
+      assign(scope, hash, builtinCall(scope, '__Porffor_object_hash', [ key ], T.i32));
+      assign(scope, cur, builtinCall(scope, '__Porffor_object_getAppend', [ obj, key, hash, Const(T.i32, 0) ]));
+    }, read);
+    const r = right();
+    emitIf(scope, isObject,
+      () => assign(scope, res, ropeMemberStore(scope, obj, key, hash, cur, r, rightType, scope.strict, value => builtinCall(scope, scope.strict ? '__Porffor_object_setStrict' : '__Porffor_object_set', [ obj, key, value ]))),
+      () => assign(scope, res, coerceValue(write(performOp(scope, op, cur, r, null, rightType)), T.jsval)));
+    return builtinCall(scope, '__Porffor_rope_flat', [ res ]);
+  }
+
+  read();
+  return write(performOp(scope, op, cur, right(), null, rightType));
+};
+
 const generateAssign = (scope, decl, valueUnused = false) => {
   // NamedEvaluation, not for parenthesized targets
   if (decl.left.type === 'Identifier' && decl.left._resolvedVariable && decl.left.start === decl.start && isFuncType(decl.right.type) && [ '=', '||=', '&&=', '??=' ].includes(decl.operator)) setDefaultFuncName(decl.right, decl.left.name);
@@ -3711,7 +3756,12 @@ const generateAssign = (scope, decl, valueUnused = false) => {
       return valueUnused ? valUndefined() : v;
     }
 
-    const obj = reuse(scope, generate(scope, decl.left.object));
+    const obj = tmp(scope, T.jsval, coerceValue(generate(scope, decl.left.object), T.jsval));
+    decl = { ...decl, left: { ...decl.left, object: identNode(obj[N_A]) } };
+    if (runsCode(decl.right)) {
+      const value = op === '=' ? decl.right : { type: 'BinaryExpression', operator: op, left: decl.left, right: decl.right };
+      return generateAssign(scope, { ...decl, operator: '=', right: identNode(tmp(scope, T.jsval, coerceValue(generate(scope, value), T.jsval))[N_A]) }, valueUnused);
+    }
     const res = tmp(scope, T.jsval);
     emitIf(scope, Bin('!=', T.i32, Bin('&', T.i32, JvType(obj), Const(T.i32, TYPE_FLAGS.length)), Const(T.i32, 0)),
       () => assign(scope, res, coerceValue(storeLength(JvPtr(obj), Bin('==', T.i32, JvType(obj), Const(T.i32, TYPES.array))), T.jsval)),
@@ -3734,9 +3784,11 @@ const generateAssign = (scope, decl, valueUnused = false) => {
     if (object?.property?.name === 'prototype' && isFuncType(decl.right.type)) decl.right._doNotMarkFuncRef = true;
 
     const snapshotRef = v => nKind(v) === K.Local || nKind(v) === K.Global ? tmp(scope, nType(v), v) : reuse(scope, v);
-    const needSnapshot = op === '=' && decl.right.type !== 'Literal' && decl.right.type !== 'Identifier';
+    const needSnapshot = op === '=' ? decl.right.type !== 'Literal' && decl.right.type !== 'Identifier' : runsCode(decl.right);
     const obj = needSnapshot ? snapshotRef(generate(scope, object)) : reuse(scope, generate(scope, object));
     const prop = needSnapshot ? snapshotRef(generate(scope, property)) : reuse(scope, generate(scope, property));
+    if (op !== '=' && decl.left.computed && (objectKnown == null || objectKnown === TYPES.array) && (propertyKnown == null || canFastComputedIndex) && runsCode(decl.right))
+      return generateSplitAssign(scope, decl, op, obj, prop, objectKnown, propertyKnown);
     const simpleValue = op === '=' ? reuse(scope, generate(scope, decl.right)) : null;
 
     const hash = ctHash(decl.left);
