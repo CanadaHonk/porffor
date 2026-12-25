@@ -4,7 +4,7 @@ import { inspect } from './util.js';
 import { setTimeout, clearTimeout, setImmediate } from './timers.js';
 import { AbortController } from './internal/event_target.js';
 import { errInvalidArgType } from './internal/errors.js';
-import { validateUint32 } from './internal/validators.js';
+import { validateAbortSignal, validateUint32 } from './internal/validators.js';
 
 const counts = { tests: 0, suites: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
 const failures = [];
@@ -222,6 +222,7 @@ const concurrencyOf = (option, parent) => {
 
 class Test {
   constructor(name, options, fn, parent, suite) {
+    validateAbortSignal(options.signal, 'options.signal');
     this.name = name;
     this.options = options;
     this.fn = fn;
@@ -314,6 +315,10 @@ class Test {
       this.result = 'skip';
       this.pending.length = 0;
     } else {
+      const signal = this.options.signal;
+      const onAbort = () => this.cancel(signal.reason);
+      if (signal?.aborted) onAbort();
+        else signal?.addEventListener('abort', onAbort, { once: true });
       try {
         if (this.result === 'cancelled') throw this.error;
         if (this.suite) {
@@ -355,6 +360,7 @@ class Test {
       }
       this.startPending();
       await this.childrenDone();
+      signal?.removeEventListener('abort', onAbort);
     }
     this.finished = true;
     this.controller.abort();
