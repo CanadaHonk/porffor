@@ -32,6 +32,7 @@ typedef struct {
   size_t dict_len;
   z_stream z;
   BrotliEncoderState *benc;
+  BrotliEncoderPreparedDictionary *bdict;
   BrotliDecoderState *bdec;
   ZSTD_CCtx *cctx;
   ZSTD_DCtx *dctx;
@@ -55,9 +56,12 @@ static void porf_z_brotli_init(porf_z *s) {
   if (s->mode == PORF_Z_BROTLI_ENCODE) {
     if (s->benc) BrotliEncoderDestroyInstance(s->benc);
     s->benc = BrotliEncoderCreateInstance(NULL, NULL, NULL);
+    if (s->dict_len && !s->bdict) s->bdict = BrotliEncoderPrepareDictionary(BROTLI_SHARED_DICTIONARY_RAW, s->dict_len, s->dict, BROTLI_MAX_QUALITY, NULL, NULL, NULL);
+    if (s->bdict) BrotliEncoderAttachPreparedDictionary(s->benc, s->bdict);
   } else {
     if (s->bdec) BrotliDecoderDestroyInstance(s->bdec);
     s->bdec = BrotliDecoderCreateInstance(NULL, NULL, NULL);
+    if (s->dict_len) BrotliDecoderAttachDictionary(s->bdec, BROTLI_SHARED_DICTIONARY_RAW, s->dict_len, s->dict);
   }
 }
 
@@ -180,6 +184,7 @@ static void porf_z_close(porf_z *s) {
       else inflateEnd(&s->z);
   }
   if (s->benc) BrotliEncoderDestroyInstance(s->benc);
+  if (s->bdict) BrotliEncoderDestroyPreparedDictionary(s->bdict);
   if (s->bdec) BrotliDecoderDestroyInstance(s->bdec);
   if (s->cctx) ZSTD_freeCCtx(s->cctx);
   if (s->dctx) ZSTD_freeDCtx(s->dctx);
@@ -251,9 +256,11 @@ const newContext = (mode, opts) => {
   memcpy(s->dict, porf_node_u8(${dictionary}), s->dict_len);
   if (s->mode == PORF_Z_ZSTD_COMPRESS) {
     s->cctx = ZSTD_createCCtx();
+    ZSTD_CCtx_loadDictionary(s->cctx, s->dict, s->dict_len);
     if (porf_jv_val(${pledgedSrcSize}) >= 0) ZSTD_CCtx_setPledgedSrcSize(s->cctx, (unsigned long long)porf_jv_val(${pledgedSrcSize}));
   } else if (s->mode == PORF_Z_ZSTD_DECOMPRESS) {
     s->dctx = ZSTD_createDCtx();
+    ZSTD_DCtx_loadDictionary(s->dctx, s->dict, s->dict_len);
   } else if (s->mode >= PORF_Z_BROTLI_DECODE) {
     porf_z_brotli_init(s);
   } else {
