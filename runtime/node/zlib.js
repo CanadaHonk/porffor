@@ -3,8 +3,8 @@ import { Buffer } from './buffer.js';
 import { Transform, finished } from './stream.js';
 import { nextTick } from './internal/loop.js';
 import { queueWork } from './internal/uv.js';
-import { errZlibInitializationFailed } from './internal/errors.js';
-import { validateFunction } from './internal/validators.js';
+import { errBufferTooLarge, errZlibInitializationFailed } from './internal/errors.js';
+import { validateFunction, validateNumber } from './internal/validators.js';
 
 Porffor.link`zlib`;
 Porffor.link`static libbrotlienc`;
@@ -342,6 +342,7 @@ const flushiness = [ 0, 2, 3, 4, 5, 1 ];
 
 class ZlibBase extends Transform {
   constructor(opts, mode) {
+    if (opts?.maxOutputLength !== undefined) validateNumber(opts.maxOutputLength, 'options.maxOutputLength', 1);
     const ctx = newContext(mode, opts);
     super({ autoDestroy: true, ...opts, encoding: null, objectMode: false, writableObjectMode: false, decodeStrings: true });
     const zlib = mode <= UNZIP;
@@ -361,6 +362,7 @@ class ZlibBase extends Transform {
     this._defaultFlushFlag = opts?.flush ?? 0;
     this._finishFlushFlag = opts?.finishFlush ?? (zlib ? Z_FINISH : 2);
     this._defaultFullFlushFlag = zlib ? Z_FULL_FLUSH : 1;
+    this._maxOutputLength = opts?.maxOutputLength ?? Infinity;
     this._writing = false;
     this._pendingClose = false;
   }
@@ -498,6 +500,7 @@ const processResult = self => {
 
 const processChunkSync = (self, chunk, flushFlag) => {
   const ctx = self._handle.ctx, chunkSize = self._chunkSize, buffers = [];
+  let length = 0;
   let buffer = self._outBuffer, offset = self._outOffset, inOff = 0, availIn = chunk.byteLength;
   for (;;) {
     const availOutBefore = chunkSize - offset;
@@ -513,6 +516,11 @@ const processChunkSync = (self, chunk, flushFlag) => {
     if (have > 0) {
       buffers.push(buffer.slice(offset, offset + have));
       offset += have;
+      length += have;
+      if (length > self._maxOutputLength) {
+        closeEngine(self);
+        throw errBufferTooLarge(self._maxOutputLength);
+      }
     }
     inOff += availIn - self._availIn;
     availIn = self._availIn;
@@ -554,7 +562,12 @@ const zlibAsync = (ctor, buffer, opts, callback) => {
   }
   validateFunction(callback, 'callback');
   const engine = new ctor(opts), buffers = [];
-  engine.on('data', chunk => buffers.push(chunk));
+  let length = 0;
+  engine.on('data', chunk => {
+    buffers.push(chunk);
+    length += chunk.length;
+    if (length > engine._maxOutputLength) engine.destroy(errBufferTooLarge(engine._maxOutputLength));
+  });
   engine.on('error', callback);
   engine.on('end', () => {
     engine.close();
