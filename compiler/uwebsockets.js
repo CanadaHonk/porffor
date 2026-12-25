@@ -59,9 +59,9 @@ export const ensureUWebSockets = () => {
 };
 
 // uSockets on libuv (openssl for https), built once per compiler and flags into the checkout
-const ensureUSockets = (uwsDir, cc, cxx, cflags, ssl) => {
+const ensureUSockets = (uwsDir, cc, cxx, cflags, ssl, version) => {
   const srcDir = path.join(uwsDir, 'uSockets', 'src');
-  const buildDir = path.join(uwsDir, 'uSockets', `build-libuv${ssl ? '-ssl' : ''}-${hashId(`${cc} ${cxx} ${cflags.join(' ')}`)}`);
+  const buildDir = path.join(uwsDir, 'uSockets', `build-libuv${ssl ? '-ssl' : ''}-${hashId(`${cc} ${cxx} ${cflags.join(' ')} ${version}`)}`);
   const archive = path.join(buildDir, 'uSockets.a');
   if (fs.existsSync(archive)) return archive;
 
@@ -87,7 +87,7 @@ const ensureUSockets = (uwsDir, cc, cxx, cflags, ssl) => {
 };
 
 // what a program using runtime/node/internal/uws.js builds and links, ssl for internal/uws-ssl.js
-export const uwsBuild = (cc, cxx, cflags, ssl) => {
+export const uwsBuild = (cc, cxx, cflags, ssl, version) => {
   const uwsDir = ensureUWebSockets();
   return {
     unit: { name: 'porf_uws.cpp', c: uwsShim },
@@ -95,6 +95,6 @@ export const uwsBuild = (cc, cxx, cflags, ssl) => {
       '-std=c++20', '-fno-rtti', '-DUWS_NO_ZLIB', '-DUWS_HTTPRESPONSE_NO_WRITEMARK', '-DLIBUS_USE_LIBUV', ssl ? '-DLIBUS_USE_OPENSSL -DPORF_UWS_SSL' : '-DLIBUS_NO_SSL',
       `-I${path.join(uwsDir, 'src')}`, `-I${path.join(uwsDir, 'uSockets', 'src')}`, ...cflags
     ],
-    archive: ensureUSockets(uwsDir, cc, cxx, cflags, ssl)
+    archive: ensureUSockets(uwsDir, cc, cxx, cflags, ssl, version)
   };
 };

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { hashId } from './modules.js';
 import { cachedDep } from './uwebsockets.js';
 
 export const ADA_VERSION = '4.0.0';
@@ -12,9 +13,9 @@ const ensureAda = () => cachedDep(`ada-${ADA_VERSION}`, [ 'ada.cpp' ], dir => {
 });
 
 // what a program using ada (runtime/node/url.js) compiles against and links: ada built once per c++ compiler
-export const adaBuild = cxx => {
+export const adaBuild = (cxx, version) => {
   const dir = ensureAda();
-  const archive = path.join(dir, `ada-${cxx.split(' ')[0].split('/').at(-1)}.a`);
+  const archive = path.join(dir, `ada-${hashId(`${cxx} ${version}`)}.a`);
   if (!fs.existsSync(archive)) {
     // built aside, then moved in: parallel builds race otherwise
     const temp = `${archive}.${process.pid}`;
