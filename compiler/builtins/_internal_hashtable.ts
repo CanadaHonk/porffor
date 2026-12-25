@@ -1,5 +1,5 @@
 // shared ordered hash table core (Map/Set/WeakMap/WeakSet)
-// container: { keys array @0, vals array or 0 @4, buckets @8, bucket capacity @12, tombstones @16 }
+// container: { keys array @0, vals array or 0 @4, buckets @8, bucket capacity @12, tombstones @16, first live entry @20 }
 // buckets: i32 slots, lazily allocated, 0 = empty, -1 = deleted, else key index + 1
 // deleted dense entries: key type byte 0xff (value 0)
 // the last entry of a replaced keys array is the new array, for live iterators
@@ -146,6 +146,7 @@ export const __Porffor_hashtableClear = (container: any): void => {
   Porffor.IR.storeI32(container, 8, 0);
   Porffor.IR.storeI32(container, 12, 0);
   Porffor.IR.storeI32(container, 16, 0);
+  Porffor.IR.storeI32(container, 20, 0);
   Porffor.IR.gcBarrier(container, Porffor.type(container));
 };
 
@@ -239,6 +240,17 @@ export const __Porffor_hashtableTombstone = (container: any, key: any, index: an
   }
 
   Porffor.IR.storeI32(container, 16, Porffor.IR.loadI32(container, 16) + 1);
+
+  // else taking the oldest entry walks every one deleted before it
+  let first: i32 = Porffor.IR.loadI32(container, 20);
+  if (index == first) {
+    const len: i32 = keys.length;
+    while (first < len) {
+      if (Porffor.IR.loadU64(keysEntries + first * 8, 0) != -1) break;
+      first++;
+    }
+    Porffor.IR.storeI32(container, 20, first);
+  }
 };
 
 export const __Porffor_hashtableNew = (withVals: boolean): any => {
@@ -247,7 +259,7 @@ export const __Porffor_hashtableNew = (withVals: boolean): any => {
   let vals: any = 0;
   if (withVals) vals = Porffor.array.new(4);
 
-  // 20: weakmap index below which every entry is old
+  // 20 is the first entry that may be young in weakmaps
   const out: any = Porffor.malloc(24);
   Porffor.IR.storeI32(out, 0, keys);
   Porffor.IR.storeI32(out, 4, vals);

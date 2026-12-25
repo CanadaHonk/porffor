@@ -39,7 +39,7 @@ export const __Map_prototype_forEach = function (this: Map, callbackFn: any, thi
   const vals: any[] = Porffor.IR.loadI32(this, 4);
 
   // callbackFn can add entries, which must be visited and can move the entries buffer
-  for (let i: i32 = 0; i < keys.length; i++) {
+  for (let i: i32 = Porffor.IR.loadI32(this, 20); i < keys.length; i++) {
     if (Porffor.IR.loadU64(Porffor.IR.loadI32(keys, 4) + i * 8, 0) == -1) continue;
     callbackFn.call(thisArg, vals[i], keys[i], this);
 

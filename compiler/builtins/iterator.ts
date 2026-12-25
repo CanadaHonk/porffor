@@ -501,7 +501,10 @@ export const __Porffor_iterator_inPlaceRecord = (iter: any, kind: i32): any[] =>
   rec[5] = undefined;
   rec[6] = kind;
   const t: i32 = Porffor.type(iter);
-  if (Porffor.fastOr(t == Porffor.TYPES.set, t == Porffor.TYPES.map)) rec[7] = Porffor.IR.loadI32(iter, 0) as any[];
+  if (Porffor.fastOr(t == Porffor.TYPES.set, t == Porffor.TYPES.map)) {
+    rec[1] = Porffor.IR.loadI32(iter, 20);
+    rec[7] = Porffor.IR.loadI32(iter, 0) as any[];
+  }
   return rec;
 };
 

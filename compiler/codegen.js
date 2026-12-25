@@ -4412,6 +4412,8 @@ const generateForOf = (scope, decl) => {
 
   assign(scope, pointer, JvPtr(root));
   assign(scope, length, LenGet(pointer));
+  // maps and sets start at their first live entry
+  if (rootKnown === TYPES.map || rootKnown === TYPES.set) assign(scope, counter, Load('i32', pointer, 20));
 
   const L = fresh(scope);
   const d = { type: 'forof', brk: L, cont: L, contViaBreak: false };
