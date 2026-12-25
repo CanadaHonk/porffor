@@ -4458,6 +4458,11 @@ const generateForOf = (scope, decl) => {
       }));
     return valOf(out, strType);
   };
+  // compacting or clearing a map or set replaces its keys
+  const followKeys = () => emitIf(scope, Bin('!=', T.u32, Load('u32', pointer, 0), length), () => {
+    assign(scope, counter, builtinCall(scope, '__Porffor_hashtableForward', [ root, Box(length, Const(T.i32, TYPES.array)), counter ], T.i32));
+    assign(scope, length, Load('u32', pointer, 0));
+  });
   const skipTombstones = (count, entries) => {
     const sk = fresh(scope);
     stmt(scope, Loop(Bin('<', T.u32, counter, count), null, [
@@ -4496,6 +4501,7 @@ const generateForOf = (scope, decl) => {
       } ] ] : TYPED_ARRAY_TYPES.map(t => [ t, taNext(t) ])),
 
       [ TYPES.set, () => {
+        followKeys();
         const count = reuse(scope, Load('u32', length, 0));
         const entries = reuse(scope, Load('u32', length, 4));
         skipTombstones(count, entries);
@@ -4506,6 +4512,7 @@ const generateForOf = (scope, decl) => {
       } ],
 
       [ TYPES.map, () => {
+        followKeys();
         const count = reuse(scope, Load('u32', length, 0));
         const keysEnt = reuse(scope, Load('u32', length, 4));
         const valsEnt = reuse(scope, Load('u32', Load('u32', pointer, 4), 4));

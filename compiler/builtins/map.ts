@@ -29,29 +29,24 @@ export const __Map_prototype_delete = function (this: Map, key: any) {
 };
 
 export const __Map_prototype_clear = function (this: Map) {
-  const keys: any[] = Porffor.IR.loadI32(this, 0);
-  __Porffor_array_ensure(keys, 0);
-  keys.length = 0;
-
-  const vals: any[] = Porffor.IR.loadI32(this, 4);
-  __Porffor_array_ensure(vals, 0);
-  vals.length = 0;
-
-  Porffor.IR.storeI32(this, 8, 0);
-  Porffor.IR.storeI32(this, 12, 0);
-  Porffor.IR.storeI32(this, 16, 0);
+  __Porffor_hashtableClear(this);
 };
 
 export const __Map_prototype_forEach = function (this: Map, callbackFn: any, thisArg: any = undefined) {
   if (Porffor.type(callbackFn) != Porffor.TYPES.function) throw new TypeError('callbackFn is not a function');
 
-  const keys: any[] = Porffor.IR.loadI32(this, 0);
+  let keys: any[] = Porffor.IR.loadI32(this, 0);
   const vals: any[] = Porffor.IR.loadI32(this, 4);
 
   // callbackFn can add entries, which must be visited and can move the entries buffer
   for (let i: i32 = 0; i < keys.length; i++) {
     if (Porffor.IR.loadU64(Porffor.IR.loadI32(keys, 4) + i * 8, 0) == -1) continue;
     callbackFn.call(thisArg, vals[i], keys[i], this);
+
+    if (Porffor.IR.ptr(keys) != Porffor.IR.loadI32(this, 0)) {
+      i = __Porffor_hashtableForward(this, keys, i + 1) - 1;
+      keys = Porffor.IR.loadI32(this, 0);
+    }
   }
 };
 

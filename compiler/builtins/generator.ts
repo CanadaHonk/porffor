@@ -62,6 +62,8 @@ export const __Porffor_iterator_get = (obj: any): any[] => {
     if (Porffor.fastOr(Porffor.type(next) == Porffor.TYPES.function, !__Porffor_iterator_inPlace(Porffor.type(iter)))) return __Porffor_iterator_new(iter, next, 1);
   }
 
+  const t: i32 = Porffor.type(iter);
+  if (Porffor.fastOr(t == Porffor.TYPES.set, t == Porffor.TYPES.map)) return __Porffor_iterator_inPlaceRecord(iter, 0);
   return __Porffor_iterator_new(iter, 0, 0);
 };
 
@@ -113,6 +115,10 @@ export const __Porffor_iterator_step = (rec: any[]): any => {
   let i: i32 = rec[1];
   if (Porffor.fastOr(t == Porffor.TYPES.set, t == Porffor.TYPES.map)) {
     const keys: any[] = Porffor.IR.loadI32(iter, 0);
+    if (Porffor.IR.ptr(rec[7]) != Porffor.IR.ptr(keys)) {
+      i = __Porffor_hashtableForward(iter, rec[7], i);
+      rec[7] = keys;
+    }
     const entries: i32 = Porffor.IR.loadI32(keys, 4);
     while (i < keys.length && Porffor.IR.loadU64(entries + i * 8, 0) == -1) i++;
     if (i >= keys.length) {

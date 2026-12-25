@@ -36,7 +36,7 @@ const BIN_PREC = {
 // inlining these has little perf benefit and significantly increases binary size
 const NEVER_INLINE = new Set([
   '__Porffor_object_get_icSlow', '__Porffor_object_get_icMiss', '__Porffor_object_set_icMiss', '__Porffor_object_get_withHash', '__Porffor_array_holeGet', '__Porffor_array_undefinedGet',
-  '__ecma262_ToNumeric', '__RegExp_prototype_exec', '#main_part'
+  '__Porffor_hashtableForward', '__ecma262_ToNumeric', '__RegExp_prototype_exec', '#main_part'
 ]);
 
 // hot property lookup helpers: inlined into the generic get/set paths

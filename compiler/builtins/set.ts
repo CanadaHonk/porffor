@@ -31,13 +31,7 @@ export const __Set_prototype_delete = function (this: Set, value: any) {
 };
 
 export const __Set_prototype_clear = function (this: Set) {
-  const keys: any[] = Porffor.IR.loadI32(this, 0);
-  __Porffor_array_ensure(keys, 0);
-  keys.length = 0;
-
-  Porffor.IR.storeI32(this, 8, 0);
-  Porffor.IR.storeI32(this, 12, 0);
-  Porffor.IR.storeI32(this, 16, 0);
+  __Porffor_hashtableClear(this);
 };
 
 export const __Set_prototype_forEach = function (this: Set, callbackFn: any, thisArg: any = undefined) {

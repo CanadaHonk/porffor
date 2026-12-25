@@ -490,9 +490,9 @@ export const __Porffor_WrapForValidIterator_prototype_return = function (this: a
 };
 
 
-// builtin iterators step their source in place: [ source, index, done, 0, prev, depth, kind (0 iteration values, 1 keys, 2 values, 3 entries) ]
+// builtin iterators step in place: [ source, index, done, 0, prev, depth, kind (1 keys, 2 values, 3 entries), keys the index is for ]
 export const __Porffor_iterator_inPlaceRecord = (iter: any, kind: i32): any[] => {
-  const rec: any[] = Porffor.array.new(7);
+  const rec: any[] = Porffor.array.new(8);
   rec[0] = iter;
   rec[1] = 0;
   rec[2] = false;
@@ -500,6 +500,8 @@ export const __Porffor_iterator_inPlaceRecord = (iter: any, kind: i32): any[] =>
   rec[4] = undefined;
   rec[5] = undefined;
   rec[6] = kind;
+  const t: i32 = Porffor.type(iter);
+  if (Porffor.fastOr(t == Porffor.TYPES.set, t == Porffor.TYPES.map)) rec[7] = Porffor.IR.loadI32(iter, 0) as any[];
   return rec;
 };
 

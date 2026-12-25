@@ -2,6 +2,7 @@
 // container: { keys array @0, vals array or 0 @4, buckets @8, bucket capacity @12, tombstones @16 }
 // buckets: i32 slots, lazily allocated, 0 = empty, -1 = deleted, else key index + 1
 // deleted dense entries: key type byte 0xff (value 0)
+// the last entry of a replaced keys array is the new array, for live iterators
 
 export const __Porffor_hashIdentity = (key: any): i32 => {
   let hash: i32 = Porffor.IR.ptr(key);
@@ -92,45 +93,78 @@ export const __Porffor_hashtableRebuild = (container: any, newCapacity: any): vo
   }
 };
 
+// drops tombstones, callers rebuild the buckets
 export const __Porffor_hashtableCompact = (container: any): void => {
   const keys: any[] = Porffor.IR.loadI32(container, 0);
   const keysEntries: i32 = Porffor.IR.loadI32(keys, 4);
+  const len: i32 = keys.length;
+  const outKeys: any[] = Porffor.array.new((len - Porffor.IR.loadI32(container, 16)) * 2);
+  const outEntries: i32 = Porffor.IR.loadI32(outKeys, 4);
   const vals: i32 = Porffor.IR.loadI32(container, 4);
   let valsEntries: i32 = 0;
   if (vals != 0) valsEntries = Porffor.IR.loadI32(vals, 4);
 
-  const len: i32 = keys.length;
   let out: i32 = 0;
   for (let i: i32 = 0; i < len; i++) {
     const keyPtr: i32 = keysEntries + i * 8;
     if (Porffor.IR.loadU64(keyPtr, 0) == -1) continue;
 
-    if (out != i) {
-      const outPtr: i32 = keysEntries + out * 8;
-      Porffor.IR.copy(outPtr, keyPtr, 8);
-
-      if (vals != 0) {
-        const valPtr: i32 = valsEntries + i * 8;
-        const valOutPtr: i32 = valsEntries + out * 8;
-        Porffor.IR.copy(valOutPtr, valPtr, 8);
-      }
-    }
+    Porffor.IR.copy(outEntries + out * 8, keyPtr, 8);
+    if (vals != 0) Porffor.IR.copy(valsEntries + out * 8, valsEntries + i * 8, 8);
     out += 1;
   }
 
-  keys.length = out;
-  // moved entries can land on other cards
-  Porffor.IR.gcBarrier(keys, Porffor.TYPES.array);
+  outKeys.length = out;
+  // no iterator is past the entry just added
+  keys[len - 1] = outKeys;
+  Porffor.IR.storeI32(container, 0, outKeys);
   if (vals != 0) {
     const valsArr: any[] = vals;
     valsArr.length = out;
+    // moved entries can land on other cards
     Porffor.IR.gcBarrier(vals, Porffor.TYPES.array);
   }
   Porffor.IR.storeI32(container, 16, 0);
   Porffor.IR.storeI32(container, 20, 0);
+};
 
-  const capacity: i32 = Porffor.IR.loadI32(container, 12);
-  __Porffor_hashtableRebuild(container, capacity);
+export const __Porffor_hashtableClear = (container: any): void => {
+  const keys: any[] = Porffor.IR.loadI32(container, 0);
+  if (keys.length == 0) return;
+
+  const outKeys: any[] = Porffor.array.new(4);
+  keys[0] = outKeys;
+  keys.length = 1;
+  Porffor.IR.storeI32(container, 0, outKeys);
+
+  const vals: i32 = Porffor.IR.loadI32(container, 4);
+  if (vals != 0) {
+    const valsArr: any[] = vals;
+    valsArr.length = 0;
+  }
+
+  Porffor.IR.storeI32(container, 8, 0);
+  Porffor.IR.storeI32(container, 12, 0);
+  Porffor.IR.storeI32(container, 16, 0);
+  Porffor.IR.gcBarrier(container, Porffor.type(container));
+};
+
+// an index into replaced keys as one into the current ones
+export const __Porffor_hashtableForward = (container: any, keys: any[], index: i32): i32 => {
+  const current: i32 = Porffor.IR.loadI32(container, 0);
+  while (Porffor.IR.ptr(keys) != current) {
+    const entries: i32 = Porffor.IR.loadI32(keys, 4);
+    const last: i32 = keys.length - 1;
+    if (index > last) index = last;
+
+    let live: i32 = 0;
+    for (let i: i32 = 0; i < index; i++) {
+      if (Porffor.IR.loadU64(entries + i * 8, 0) != -1) live++;
+    }
+    index = live;
+    keys = keys[last];
+  }
+  return index;
 };
 
 export const __Porffor_hashtableLookup = (container: any, key: any): i32 => {
@@ -157,10 +191,10 @@ export const __Porffor_hashtableAppend = (container: any, key: any, hash: i32): 
   // grow at 0.75 load (tombstones occupy slots)
   if ((index + 1) * 4 > capacity * 3) {
     if (Porffor.IR.loadI32(container, 16) != 0) __Porffor_hashtableCompact(container);
+    const live: i32 = (Porffor.IR.loadI32(container, 0) as any[]).length;
     // else a table held near full compacts on every insert
-    const live: i32 = keys.length;
-    if (live * 8 > capacity * 3) __Porffor_hashtableRebuild(container, capacity * 2);
-    return keys.length - 1;
+    __Porffor_hashtableRebuild(container, live * 8 > capacity * 3 ? capacity * 2 : capacity);
+    return live - 1;
   }
 
   __Porffor_hashtableInsert(container, hash, index);
@@ -204,7 +238,6 @@ export const __Porffor_hashtableTombstone = (container: any, key: any, index: an
     Porffor.IR.storeJv(valPtr, 0, undefined);
   }
 
-  // compacted on the next grow so live iterators keep their indices
   Porffor.IR.storeI32(container, 16, Porffor.IR.loadI32(container, 16) + 1);
 };
 
