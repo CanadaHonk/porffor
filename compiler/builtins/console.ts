@@ -1,4 +1,32 @@
+let groupLevel: i32 = 0;
+export const __Porffor_consoleIndent = (): void => {
+  if (Porffor.comptime.flag`hasFunc.__console_group`) {
+    for (let i: i32 = 0; i < groupLevel; i++) Porffor.printStatic('  ');
+  }
+};
+
 export const __Porffor_printString = (arg: bytestring|string): void => {
+  if (Porffor.comptime.flag`hasFunc.__console_group`) {
+    // later lines are indented too
+    if (groupLevel > 0) {
+      const level: i32 = groupLevel;
+      let start: i32 = 0;
+      let end: i32 = arg.indexOf('\n');
+      while (end != -1) {
+        groupLevel = 0;
+        __Porffor_printString(arg.slice(start, end + 1));
+        groupLevel = level;
+        __Porffor_consoleIndent();
+        start = end + 1;
+        end = arg.indexOf('\n', start);
+      }
+      groupLevel = 0;
+      __Porffor_printString(arg.slice(start));
+      groupLevel = level;
+      return;
+    }
+  }
+
   const ptr: i32 = Porffor.IR.ptr(arg);
   const len: i32 = arg.length;
   if (Porffor.type(arg) == Porffor.TYPES.bytestring) { // latin-1 -> utf-8
@@ -84,6 +112,12 @@ export const __Porffor_printLeave = (): void => {
   stack.length = stack.length - 1;
 };
 
+export const __Porffor_printNewline = (depth: number): void => {
+  Porffor.printStatic('\n');
+  __Porffor_consoleIndent();
+  for (let i: i32 = 0; i < depth; i++) Porffor.printStatic('  ');
+};
+
 export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleColors(), depth: number = 0): void => {
   const __Porffor_printArray = (arg: any[]|Uint8Array|Int8Array|Uint8ClampedArray|Uint16Array|Int16Array|Uint32Array|Int32Array|Float16Array|Float32Array|Float64Array, colors: boolean, length: boolean = false) => {
     const arrLen: i32 = arg.length;
@@ -164,22 +198,21 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
         }
         if (!__Porffor_printEnter(arg)) return;
 
-        Porffor.printStatic('{\n');
+        Porffor.printStatic('{');
         const len: i32 = keys.length - 1;
         for (let i: i32 = 0; i <= len; i++) {
           const x: any = keys[i];
 
-          for (let j: i32 = 0; j <= depth; j++) Porffor.printStatic('  ');
+          __Porffor_printNewline(depth + 1);
           __Porffor_printString(x);
 
           Porffor.printStatic(': ');
           __Porffor_print(Porffor.object.get(arg, ecma262.ToPropertyKey(x)), colors, depth + 1);
 
-          if (i != len) Porffor.printStatic(',\n');
+          if (i != len) Porffor.printStatic(',');
         }
 
-        Porffor.printStatic('\n');
-        for (let j: i32 = 0; j < depth; j++) Porffor.printStatic('  ');
+        __Porffor_printNewline(depth);
         Porffor.printStatic('}');
         __Porffor_printLeave();
       } else {
@@ -257,10 +290,11 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
     case Porffor.TYPES.arraybuffer:
       if (Porffor.type(arg) == Porffor.TYPES.sharedarraybuffer) Porffor.printStatic('SharedArrayBuffer');
         else Porffor.printStatic('ArrayBuffer');
-      Porffor.printStatic(' {\n');
+      Porffor.printStatic(' {');
+      __Porffor_printNewline(depth + 1);
 
       if (colors) Porffor.printStatic('\x1b[34m'); // blue
-      Porffor.printStatic('  [Uint8Contents]');
+      Porffor.printStatic('[Uint8Contents]');
       if (colors) Porffor.printStatic('\x1b[0m');
       Porffor.printStatic('): <');
 
@@ -273,23 +307,32 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
         if (i != bufferLen) Porffor.printStatic(' ');
       }
 
-      Porffor.printStatic('>,\n  byteLength: ');
+      Porffor.printStatic('>,');
+      __Porffor_printNewline(depth + 1);
+      Porffor.printStatic('byteLength: ');
       if (colors) Porffor.printStatic('\x1b[33m'); // yellow
       const byteLength: number = arg.byteLength;
       Porffor.c`printf("%.15g", ${byteLength});`;
       if (colors) Porffor.printStatic('\x1b[0m');
-      Porffor.printStatic('\n}');
+      __Porffor_printNewline(depth);
+      Porffor.printStatic('}');
       return;
 
     case Porffor.TYPES.dataview:
-      Porffor.printStatic('DataView {\n');
-      Porffor.printStatic('  byteLength: ');
+      Porffor.printStatic('DataView {');
+      __Porffor_printNewline(depth + 1);
+      Porffor.printStatic('byteLength: ');
       __Porffor_print(Porffor.callThis(__DataView_prototype_byteLength$get, arg), colors);
-      Porffor.printStatic(',\n  byteOffset: ');
+      Porffor.printStatic(',');
+      __Porffor_printNewline(depth + 1);
+      Porffor.printStatic('byteOffset: ');
       __Porffor_print(Porffor.callThis(__DataView_prototype_byteOffset$get, arg), colors);
-      Porffor.printStatic(',\n  buffer: ');
-      __Porffor_print(Porffor.callThis(__DataView_prototype_buffer$get, arg), colors);
-      Porffor.printStatic('\n}');
+      Porffor.printStatic(',');
+      __Porffor_printNewline(depth + 1);
+      Porffor.printStatic('buffer: ');
+      __Porffor_print(Porffor.callThis(__DataView_prototype_buffer$get, arg), colors, depth + 1);
+      __Porffor_printNewline(depth);
+      Porffor.printStatic('}');
       return;
 
     case Porffor.TYPES.weakmap:
@@ -354,16 +397,9 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
   }
 };
 
-let tabLevel: i32 = 0;
-export const __Porffor_consoleIndent = (): void => {
-  for (let i: i32 = 0; i < tabLevel; i++) {
-    Porffor.printStatic('\t');
-  }
-};
-
 export const __console_clear = (): void => {
   Porffor.printStatic('\x1b[1;1H\x1b[J');
-  tabLevel = 0;
+  groupLevel = 0;
 };
 
 export const __Porffor_consolePrint = (arg: any): void => {
@@ -372,22 +408,6 @@ export const __Porffor_consolePrint = (arg: any): void => {
     return;
   }
   __Porffor_print(arg);
-};
-
-export const __console_group = (label: bytestring): void => {
-  if (Porffor.type(label) != Porffor.TYPES.undefined) {
-    __Porffor_consoleIndent();
-    __Porffor_consolePrint(label);
-  }
-
-  tabLevel++;
-};
-
-export const __console_groupCollapsed = (label: bytestring): void => __console_group(label);
-
-export const __console_groupEnd = (): void => {
-  tabLevel--;
-  if (tabLevel < 0) tabLevel = 0;
 };
 
 // a leading string formats like node's util.format: %s %d %i %f %j %o %O %c %%
@@ -448,6 +468,17 @@ export const __Porffor_consolePrintArgs = (args: any[]): void => {
     if (i != argLen - 1) Porffor.printStatic(' ');
   }
   Porffor.printStatic('\n');
+};
+
+export const __console_group = (...args: any[]): void => {
+  if (args.length > 0) __Porffor_consolePrintArgs(args);
+  groupLevel++;
+};
+
+export const __console_groupCollapsed = (...args: any[]): void => __console_group(...args);
+
+export const __console_groupEnd = (): void => {
+  if (groupLevel > 0) groupLevel--;
 };
 
 export const __console_log = (...args: any[]): void => __Porffor_consolePrintArgs(args);

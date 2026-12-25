@@ -1199,14 +1199,17 @@ ${trim('out')}`);
   }));
 
   // compile-time aware console.log to optimize fast paths
-  // todo: this breaks console.group, etc - disable this if those are used but edge case for now
   comptime('__console_log', TYPES.undefined, (scope, decl, { generate, getNodeType, knownType, printStaticStr, exprStmt }) => {
     const slow = () => {
       decl._noComptime = true;
       return generate(scope, decl);
     };
-    const fast = (name, before = '', after = '\n') => {
-      if (before) for (const x of printStaticStr(scope, before)) exprStmt(scope, x);
+    const fast = name => {
+      exprStmt(scope, generate(scope, {
+        type: 'CallExpression',
+        callee: { type: 'Identifier', name: '__Porffor_consoleIndent' },
+        arguments: []
+      }));
       if (name) exprStmt(scope, generate(scope, {
           ...decl,
           callee: {
@@ -1214,7 +1217,7 @@ ${trim('out')}`);
             name
           }
         }));
-      if (after) for (const x of printStaticStr(scope, after)) exprStmt(scope, x);
+      for (const x of printStaticStr(scope, '\n')) exprStmt(scope, x);
       return JvConst(TYPES.undefined, 0);
     };
 
