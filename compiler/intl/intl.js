@@ -791,7 +791,7 @@ const I$Locale = function Locale(tag, options) {
   I$setSlots(this, I$LOCALE_BRAND, slots);
 };
 const I$localeTail = locale => locale.slice(I$langIdString(I$parseTag(locale)).length);
-const I$REGION_HOUR12 = I$table('US:,CA:,AU:,NZ:,IN:,PK:,BD:,EG:,SA:,PH:,MX:,CO:,KR:,TW:,MY:,AE:,JO:,IQ:,SY:,LB:,KW:,QA:,OM:,BH:,YE:,LY:,SD:,DZ:,TN:,MA:');
+const I$REGION_HOUR12 = I$table('US:,GR:,CY:,CA:,AU:,NZ:,IN:,PK:,BD:,EG:,SA:,PH:,MX:,CO:,KR:,TW:,MY:,AE:,JO:,IQ:,SY:,LB:,KW:,QA:,OM:,BH:,YE:,LY:,SD:,DZ:,TN:,MA:');
 const I$REGION_SUNDAY = I$table('US:,CA:,MX:,BR:,JP:,KR:,TW:,HK:,IN:,IL:,PH:,ZA:,SA:,AU:,AR:,CO:,PE:,VE:,GT:,HN:,NI:,PA:,DO:,PR:,SV:,BO:,PY:,TH:,ID:,KE:,ZW:,BS:,BZ:,JM:,PK:,BT:,KH:,LA:,MM:,NP:,MO:,SG:,WS:,UM:,VI:,GU:,AS:,MH:,ET:,MZ:,YE:');
 const I$RTL_SCRIPTS = I$table('Arab:,Hebr:,Thaa:,Syrc:,Nkoo:,Adlm:,Rohg:,Mand:,Samr:');
 const I$localeRegionOrLikely = s => {
@@ -2269,10 +2269,16 @@ const I$createDateTimeFormat = (locales, options, required, defaults, toLocaleSt
   const timeStyle = I$getOption(options, 'timeStyle', 'string', [ 'full', 'long', 'medium', 'short' ], undefined);
   o.dateStyle = dateStyle;
   o.timeStyle = timeStyle;
+  const english = c => {
+    if (!I$needsEnglish(o.dataLocale, o.calendar, hc, c)) return;
+    o.locale = o.dataLocale = I$DEFAULT_LOCALE;
+    if (hour12 === undefined && !r.hc) hc = o.hc = 'h12';
+  };
   if (dateStyle !== undefined || timeStyle !== undefined) {
     if (hasExplicit) throw new TypeError('Can\'t set option ' + (dateStyle !== undefined ? 'dateStyle' : 'timeStyle') + ' when other date/time components are set');
     if (required === 'date' && timeStyle !== undefined) throw new TypeError('Invalid option : timeStyle');
     if (required === 'time' && dateStyle !== undefined) throw new TypeError('Invalid option : dateStyle');
+    english(I$dtfComponents(o));
     if (timeStyle !== undefined) o.hourCycle = hc;
     return o;
   }
@@ -2293,6 +2299,7 @@ const I$createDateTimeFormat = (locales, options, required, defaults, toLocaleSt
     fmt.minute = 'numeric';
     fmt.second = 'numeric';
   }
+  english(fmt);
   I$bestFitComponents(fmt, hc);
   if (fmt.hour !== undefined) o.hourCycle = hc;
   for (let i = 0; i < I$DTF_COMPONENTS.length; i++) o[I$DTF_COMPONENTS[i][0]] = fmt[I$DTF_COMPONENTS[i][0]];
@@ -2552,11 +2559,43 @@ const I$numStr = (o, n, twoDigit) => {
   if (twoDigit && s.length < 2) s = '0' + s;
   return I$transliterate(o, s);
 };
-const I$NUMERIC_DATES = I$table('de=d.m.y,fr=d/m/y,es=d/m/y,it=d/m/y,ja=y/m/d,ko=y. m. d.,zh=y/m/d,pt=d/m/y,nl=d-m-y,ru=d.m.y,pl=d.m.y,sv=y-m-d,en-GB=d/m/y,en-IN=d/m/y,en-AU=d/m/y,en-NZ=d/m/y,en-IE=d/m/y,en-ZA=y/m/d,hi=d/m/y,tr=d.m.y,th=d/m/y,id=d/m/y,vi=d/m/y,uk=d.m.y,cs=d. m. y,sk=d. m. y,da=d.m.y,fi=d.m.y,nb=d.m.y,no=d.m.y,he=d.m.y,el=d/m/y,hu=y. m. d.,ro=d.m.y,bg=d.m.y,hr=d. m. y.,sl=d. m. y,lt=y-m-d,lv=d.m.y,et=d.m.y,ca=d/m/y,eu=y/m/d,gl=d/m/y', ',', '=');
-const I$numericDatePattern = dataLocale => {
-  const r = I$tagInfo(dataLocale), t = I$NUMERIC_DATES;
-  if (r.region && t[r.lang + '-' + I$asciiUpper(r.region)] !== undefined) return t[r.lang + '-' + I$asciiUpper(r.region)];
-  return t[r.lang] !== undefined ? t[r.lang] : 'm/d/y';
+// numeric patterns: date | year month | month day | short style | date time separator (empty: unsupported) | time separator
+// dd and mm are always two digits, yy is short style only
+const I$NUMERIC_DATES = I$table('en=m/d/y|m/y|m/d|m/d/yy|, ;en-GB=dd/mm/y|mm/y|dd/mm|dd/mm/y|, ;en-AU=dd/mm/y|mm/y|d/m|d/m/yy|, ;en-NZ=d/mm/y|mm/y|d/m|dd/mm/y|, ;en-IE=d/m/y|mm/y|d/m|dd/mm/y|, ;en-IN=d/m/y|mm/y|dd/mm|dd/mm/yy|, ;' +
+  'en-ZA=y/mm/dd|mm/y|mm/dd|y/mm/dd|, ;en-CA=y-mm-dd|y-mm|mm-dd|y-mm-dd|, ;ca=d/m/y|m/y|d/m|d/m/yy| ;cs=d. m. y|m/y|d. m.|dd.mm.yy| ;da=d.m.y|m.y|d.m|dd.mm.y|, |.;de=d.m.y|m/y|d.m.|dd.mm.yy|, ;el=d/m/y|m/y|d/m|d/m/yy|, ;es=d/m/y|m/y|d/m|d/m/yy|, ;' +
+  'et=d.m.y|m.y|d.m|dd.mm.yy|, ;eu=y/m/d|y/m|m/d|yy/m/d|;fi=d.m.y|m.y|d.m.|d.m.y| klo |.;fr=dd/mm/y|mm/y|dd/mm|dd/mm/y| ;gl=d/m/y|m/y|d/m|dd/mm/yy|, ;he=d.m.y|m.y|d.m|d.m.y|, ;hi=d/m/y|m/y|d/m|d/m/yy|, ;' +
+  'hr=dd. mm. y.|mm. y.|dd. mm.|dd. mm. y.| ;hu=y. mm. dd.|y. m.|m. d.|y. mm. dd.| ;id=d/m/y|m/y|d/m|dd/mm/yy|, |.;it=dd/mm/y|mm/y|dd/mm|dd/mm/yy|, ;ja=y/m/d|y/m|m/d|y/mm/dd| ;ko=y. m. d.|y. m.|m. d.|yy. m. d.| ;' +
+  'lt=y-mm-dd|y-mm|mm-d|y-mm-dd| ;lv=d.mm.y.|mm.y.|dd.mm.|dd.mm.yy| ;nb=d.m.y|m.y|d.m.|dd.mm.y|, ;nl=d-m-y|m-y|d-m|dd-mm-y|, ;pl=d.mm.y|mm.y|d.mm|d.mm.y|, ;pt=dd/mm/y|mm/y|dd/mm|dd/mm/y|, ;ro=dd.mm.y|mm.y|dd.mm|dd.mm.y|, ;' +
+  'ru=dd.mm.y|mm.y|dd.mm|dd.mm.y|, ;sk=d. m. y|m/y|d. m.|d. m. y| ;sl=d. m. y|m/y|d. m.|d. m. y|, ;sv=y-mm-dd|y-mm|d/m|y-mm-dd| ;tr=dd.mm.y|mm/y|d/m|d.mm.y| ;uk=dd.mm.y|mm.y|dd.mm|dd.mm.yy|, ;vi=d/m/y|m/y|d/m|d/m/yy|;zh=y/m/d|y/m|m/d|y/m/d| ', ';', '=');
+const I$numericDates = I$memo(dataLocale => {
+  const r = I$tagInfo(dataLocale), row = I$NUMERIC_DATES[r.lang + '-' + I$asciiUpper(r.region || '')] || I$NUMERIC_DATES[r.lang] || I$NUMERIC_DATES.en;
+  return I$splitStr(row, '|');
+});
+// [ d, m or y, two digits, literal after ]
+const I$patternFields = I$memo(pattern => {
+  const out = [];
+  for (let i = 0; i < pattern.length;) {
+    const field = pattern[i++], twoDigit = pattern[i] === field;
+    if (twoDigit) i++;
+    const start = i;
+    while (i < pattern.length && I$indexOf('dmy', pattern[i]) === -1) i++;
+    I$push(out, [ field, twoDigit, pattern.slice(start, i) ]);
+  }
+  return out;
+});
+// day before month, am/pm spelling
+const I$ENGLISH_DATES = { GB: [ true, 'am', 'pm' ], AU: [ true, 'am', 'pm' ], NZ: [ true, 'am', 'pm' ], IE: [ true, 'am', 'pm' ], IN: [ true, 'am', 'pm' ], ZA: [ true, 'am', 'pm' ], CA: [ false, 'a.m.', 'p.m.' ] };
+const I$englishDates = dataLocale => I$ENGLISH_DATES[I$asciiUpper(I$tagInfo(dataLocale).region || '')] || [ false, 'AM', 'PM' ];
+// names only exist in english
+const I$needsEnglish = (dataLocale, calendar, hc, c) => {
+  const lang = I$tagInfo(dataLocale).lang;
+  if (lang === 'en') return false;
+  if (c.weekday !== undefined || c.era !== undefined || c.dayPeriod !== undefined || c.timeZoneName === 'long' || c.timeZoneName === 'longGeneric') return true;
+  if (c.month === 'long' || c.month === 'short' || c.month === 'narrow') return true;
+  if (calendar !== 'gregory' && calendar !== 'iso8601' && !(lang === 'zh' && (calendar === 'chinese' || calendar === 'dangi'))) return true;
+  if (c.hour === undefined && c.minute === undefined && c.second === undefined) return false;
+  if (c.hour !== undefined && (hc === 'h11' || hc === 'h12')) return true;
+  return I$numericDates(dataLocale)[4] === '' && (c.year !== undefined || c.month !== undefined || c.day !== undefined);
 };
 const I$STYLE_DATE = {
   full: { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' },
@@ -2600,7 +2639,9 @@ const I$dtParts = (o, v) => {
   // the hebrew calendar always spells out its months
   const monthWidth = hebrew && (c.month === 'numeric' || c.month === '2-digit') ? 'long' : c.month;
   const textMonth = monthWidth === 'long' || monthWidth === 'short' || monthWidth === 'narrow';
-  const yearStr = c.year === '2-digit' ? I$numStr(o, (year % 100 + 100) % 100, true) : I$transliterate(o, String(year));
+  const numeric = I$numericDates(o.dataLocale), english = I$englishDates(o.dataLocale), region = I$asciiUpper(I$tagInfo(o.dataLocale).region || '');
+  const twoDigitYear = c.year === '2-digit' && (o.dateStyle === undefined || numeric[3].indexOf('yy') !== -1);
+  const yearStr = twoDigitYear ? I$numStr(o, (year % 100 + 100) % 100, true) : I$transliterate(o, String(year));
   // non-gregorian calendars other than hebrew and the lunisolar ones show their era with the year
   const showEra = !lunar && (c.era !== undefined || (x !== null && !hebrew && c.year !== undefined));
   const eraWidth = c.era !== undefined ? c.era : textMonth || c.month === undefined ? 'long' : 'narrow';
@@ -2626,19 +2667,19 @@ const I$dtParts = (o, v) => {
     if (gregMonths) return monthWidth === 'long' ? I$MONTHS_LONG[month - 1] : monthWidth === 'short' ? I$MONTHS_SHORT[month - 1] : I$MONTHS_LONG[month - 1][0];
     return I$calMonthName(calendar, x, monthWidth);
   };
-  const monthNum = () => {
-    const m = I$numStr(o, month, c.month === '2-digit');
+  const monthNum = twoDigit => {
+    const m = I$numStr(o, month, twoDigit || c.month === '2-digit');
     return lunar && x.leap ? m + 'bis' : m;
   };
   if (hasDate) {
     if (c.weekday !== undefined) {
       const wd = c.weekday === 'long' ? I$DAYS_LONG[f.weekday] : c.weekday === 'short' ? I$DAYS_SHORT[f.weekday] : I$DAYS_LONG[f.weekday][0];
       add('weekday', wd, 'date');
-      if (c.year !== undefined || c.month !== undefined || c.day !== undefined) add('literal', ', ', 'date');
+      if (c.year !== undefined || c.month !== undefined || c.day !== undefined) add('literal', (region === 'IE' && monthWidth === 'long') || (region === 'GB' && c.year === undefined) ? ' ' : ', ', 'date');
     }
-    if (textMonth && hebrew) {
+    if (textMonth && (hebrew || english[0])) {
       if (c.day !== undefined) {
-        add('day', I$numStr(o, day, c.day === '2-digit'), 'date');
+        add('day', I$numStr(o, day, c.day === '2-digit' || region === 'ZA'), 'date');
         add('literal', ' ', 'date');
       }
       add('month', monthText(), 'date');
@@ -2657,23 +2698,15 @@ const I$dtParts = (o, v) => {
         addYear();
       }
     } else {
-      const pat = I$numericDatePattern(o.dataLocale), fields = [];
-      for (let k = 0; k < pat.length; k++) {
-        const ch = pat[k];
-        if (ch === 'd' || ch === 'm' || ch === 'y') I$push(fields, [ ch, '' ]);
-        else fields[fields.length - 1][1] += ch;
-      }
-      const shown = [];
-      for (let k = 0; k < fields.length; k++) {
-        const fc = fields[k][0];
-        if ((fc === 'd' && c.day !== undefined) || (fc === 'm' && c.month !== undefined) || (fc === 'y' && c.year !== undefined)) I$push(shown, k);
-      }
+      const y = c.year !== undefined, m = c.month !== undefined, d = c.day !== undefined;
+      const fields = I$patternFields(y && m && d ? numeric[o.dateStyle === 'short' ? 3 : 0] : y && m ? numeric[1] : m && d ? numeric[2] : numeric[0]);
+      const shown = fields.filter(x => x[0] === 'd' ? d : x[0] === 'm' ? m : y);
       for (let k = 0; k < shown.length; k++) {
-        const fld = fields[shown[k]];
-        if (fld[0] === 'd') add('day', I$numStr(o, day, c.day === '2-digit'), 'date');
-        else if (fld[0] === 'm') add('month', monthNum(), 'date');
+        const field = shown[k], twoDigit = field[1] && shown.length > 1;
+        if (field[0] === 'd') add('day', I$numStr(o, day, twoDigit || c.day === '2-digit'), 'date');
+        else if (field[0] === 'm') add('month', monthNum(twoDigit), 'date');
         else addYear();
-        if ((k < shown.length - 1 || shown[k] === fields.length - 1) && fld[1] !== '') add('literal', fld[1], 'date');
+        if (field[2] !== '' && (k < shown.length - 1 || shown.length === fields.length)) add('literal', field[2], 'date');
       }
     }
     if (showEra) {
@@ -2683,8 +2716,8 @@ const I$dtParts = (o, v) => {
   }
   const hasTime = c.hour !== undefined || c.minute !== undefined || c.second !== undefined || c.fractionalSecondDigits !== undefined || c.dayPeriod !== undefined;
   if (hasTime) {
-    if (hasDate) add('literal', c.month === 'long' && c.hour !== undefined ? ' at ' : ', ', 'shared');
-    let hc = o.hc, h = f.hour;
+    if (hasDate) add('literal', c.month === 'long' && c.hour !== undefined ? ' at ' : textMonth || c.weekday !== undefined ? ', ' : numeric[4], 'shared');
+    let hc = o.hc, h = f.hour, colon = numeric[5] || ':';
     let any = false;
     if (c.hour !== undefined) {
       if (hc === 'h11') h = h % 12;
@@ -2694,12 +2727,12 @@ const I$dtParts = (o, v) => {
       any = true;
     }
     if (c.minute !== undefined) {
-      if (any) add('literal', ':', 'time');
+      if (any) add('literal', colon, 'time');
       add('minute', I$numStr(o, f.minute, c.minute === '2-digit'), 'time');
       any = true;
     }
     if (c.second !== undefined) {
-      if (any) add('literal', ':', 'time');
+      if (any) add('literal', colon, 'time');
       add('second', I$numStr(o, f.second, c.second === '2-digit'), 'time');
       any = true;
     }
@@ -2715,7 +2748,7 @@ const I$dtParts = (o, v) => {
       add('dayPeriod', I$dayPeriodName(f.hour, f.minute, c.dayPeriod), 'time');
     } else if (c.hour !== undefined && (hc === 'h11' || hc === 'h12')) {
       add('literal', ' ', 'time');
-      add('dayPeriod', f.hour < 12 ? 'AM' : 'PM', 'time');
+      add('dayPeriod', english[f.hour < 12 ? 1 : 2], 'time');
     }
   }
   if (c.timeZoneName !== undefined && v.zone) {
