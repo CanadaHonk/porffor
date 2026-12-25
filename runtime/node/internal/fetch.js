@@ -262,18 +262,18 @@ const bodyBytes = body => body === null ? new Uint8Array(0) : typeof body === 's
 
 // the whole body once, a stream read to its end first
 // a fetched body read whole skips the web stream
-const readSource = source => new Promise((resolve, reject) => {
+const readSource = (source, toError) => new Promise((resolve, reject) => {
   const chunks = [];
   source.on('data', chunk => chunks.push(chunk));
   source.on('end', () => resolve(concatBytes(chunks)));
-  source.on('error', cause => reject(new TypeError('terminated', { cause })));
-  source.on('close', () => reject(new TypeError('terminated')));
+  source.on('error', error => reject(toError(error)));
+  source.on('close', () => reject(toError()));
 });
 
 const readBody = async target => {
   if (target.bodyUsed) throw new TypeError('Body is unusable: Body has already been read');
   target.bodyUsed = true;
-  if (target._source) return readSource(target._source);
+  if (target._source) return readSource(target._source, target._toError);
   if (!(target._body instanceof ReadableStream)) return target._body;
   const chunks = [];
   for await (const chunk of target._body) chunks.push(chunk);
@@ -389,7 +389,7 @@ Object.defineProperty(Request.prototype, 'headers', {
 // a fetched body stays a node stream until something needs the web stream
 const streamBody = target => {
   if (target._source) {
-    target._body = target._toWeb(target._source);
+    target._body = target._toWeb(target._source, { toError: target._toError });
     target._source = null;
   }
   if (target._body === null || target._body instanceof ReadableStream) return target._body;

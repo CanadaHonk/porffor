@@ -78,6 +78,7 @@ const send = (request, url, redirects, resolve, reject) => {
     if (!empty) {
       response._source = res;
       response._toWeb = newReadableStreamFromStreamReadable;
+      response._toError = cause => signal?.aborted ? signal.reason : new TypeError('terminated', { cause });
     }
     response.url = url.href;
     response.redirected = redirects > 0;

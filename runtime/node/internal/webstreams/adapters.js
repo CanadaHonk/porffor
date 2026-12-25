@@ -3,7 +3,7 @@ import { Readable, finished } from '../../stream.js';
 import { abortError } from '../errors.js';
 import { ReadableStream } from './readablestream.js';
 
-export const newReadableStreamFromStreamReadable = streamReadable => {
+export const newReadableStreamFromStreamReadable = (streamReadable, { toError = error => error.code === 'ERR_STREAM_PREMATURE_CLOSE' ? abortError(error) : error } = {}) => {
   const objectMode = streamReadable.readableObjectMode;
   let controller, done = false;
   const stream = new ReadableStream({
@@ -22,8 +22,7 @@ export const newReadableStreamFromStreamReadable = streamReadable => {
   finished(streamReadable, { writable: false }, error => {
     if (done) return;
     done = true;
-    if (error?.code === 'ERR_STREAM_PREMATURE_CLOSE') error = abortError(error);
-    if (error) controller.error(error);
+    if (error) controller.error(toError(error));
       else controller.close();
   });
 
