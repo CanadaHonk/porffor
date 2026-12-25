@@ -6646,6 +6646,13 @@ const flatLocals = locals => {
   return out;
 };
 
+const MAX_GENERATE_DEPTH = 32;
+let generateDepth = 0, deferredFuncs = [];
+const generateDeferred = () => {
+  for (const func of deferredFuncs) func.generate?.();
+  deferredFuncs = [];
+};
+
 const generateFunc = (scope, decl, forceNoExpr = false) => {
   doNotMarkFuncRef = false;
 
@@ -6709,7 +6716,14 @@ const generateFunc = (scope, decl, forceNoExpr = false) => {
     returnType: topLevel ? TYPES.undefined : undefined,
 
     generate() {
-      if (func.body) return func.body;
+      if (func.body) return;
+      // past this depth functions wait for generateDeferred instead of recursing
+      if (generateDepth === MAX_GENERATE_DEPTH) return void deferredFuncs.push(func);
+      generateDepth++;
+      try { func.generateBody(); } finally { generateDepth--; }
+    },
+
+    generateBody() {
       initBuilder(func);
       for (const p of func.params) func.locals[p.name] = { type: p.type, metadata: { param: true } };
 
@@ -6859,10 +6873,8 @@ const generateFunc = (scope, decl, forceNoExpr = false) => {
           func.locals = flatLocals(func.locals);
           func.tmpPool = func.tmpBusy = func.tmpCount = func.blockStack = func.hoists = null;
         }
-        func.generate = null;
+        func.generate = func.generateBody = null;
       }
-
-      return func.body;
     }
   };
   decl._porfforFunc = func;
@@ -7333,6 +7345,7 @@ export default (program, opts = {}) => {
   }
 
   for (const f of funcs.slice()) if (f.referenced || f.export) f.generate?.();
+  generateDeferred();
 
   for (let pass = 0; pass < 64; pass++) {
     const beforeFinalizers = irFinalizerCount;
@@ -7346,6 +7359,7 @@ export default (program, opts = {}) => {
     }
     irFinalizers.length = w;
     for (const f of funcs.slice()) if (f.referenced || f.export) f.generate?.();
+    generateDeferred();
 
     if (irFinalizerCount === beforeFinalizers && funcs.length === beforeFuncs && usedTypes.size === beforeTypes) {
       if (irLateFinalizers.length === 0) break;
