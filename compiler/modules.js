@@ -15,8 +15,11 @@ const joinPath = (dir, rel) => {
 };
 const isFile = p => { try { return fs.statSync(p).isFile(); } catch { return false; } };
 const isDir = p => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
-const readJson = p => JSON.parse(fs.readFileSync(p, 'utf8'));
-
+let packages = new Map();
+const readPackage = dir => {
+  if (!packages.has(dir)) packages.set(dir, JSON.parse(fs.readFileSync(dir + '/package.json', 'utf8')));
+  return packages.get(dir);
+};
 
 export const hashId = str => {
   let h = 0x811c9dc5;
@@ -87,7 +90,7 @@ const resolveFile = p => {
 };
 // a directory is its package.json "main", or its index
 const resolveDir = p => {
-  const main = isFile(p + '/package.json') ? readJson(p + '/package.json').main : null;
+  const main = isFile(p + '/package.json') ? readPackage(p).main : null;
   const index = dir => EXTENSIONS.map(ext => dir + '/index' + ext).find(isFile) ?? null;
   if (typeof main === 'string') {
     const m = joinPath(p, main);
@@ -165,7 +168,7 @@ const RUNTIME_ROOT = '/@porffor-runtime';
 const sideEffectFree = file => {
   if (file.startsWith('data:') || file.startsWith(RUNTIME_ROOT)) return false;
   const pkgDir = nearestPackage(dirname(file));
-  const sideEffects = pkgDir && readJson(pkgDir + '/package.json').sideEffects;
+  const sideEffects = pkgDir && readPackage(pkgDir).sideEffects;
   if (sideEffects === false) return true;
   if (!Array.isArray(sideEffects)) return false;
   const rel = file.slice(pkgDir.length + 1);
@@ -229,7 +232,7 @@ const resolve = (spec, from, cjs, runtime, aliased = false) => {
   if (spec[0] === '.' || spec[0] === '/') out = (/(?:^|\/)\.{0,2}$/.test(spec) ? resolveDir : resolveFile)(joinPath(dirname(from), spec));
   else if (spec[0] === '#') {
     const pkgDir = nearestPackage(dirname(from));
-    const target = pkgDir && resolveMap(readJson(pkgDir + '/package.json').imports ?? {}, spec, conditions);
+    const target = pkgDir && resolveMap(readPackage(pkgDir).imports ?? {}, spec, conditions);
     out = target ? resolveFile(joinPath(pkgDir, target)) : null;
   } else {
     const scoped = spec[0] === '@';
@@ -238,10 +241,10 @@ const resolve = (spec, from, cjs, runtime, aliased = false) => {
     const subpath = nameEnd === -1 ? '.' : '.' + spec.slice(nameEnd);
     // a package can import itself by name through its "exports"
     const own = nearestPackage(dirname(from));
-    const ownPkg = own && readJson(own + '/package.json');
+    const ownPkg = own && readPackage(own);
     const pkgDir = ownPkg?.name === name && ownPkg.exports != null ? own : findPackage(dirname(from), name);
     if (pkgDir) {
-      const pkg = isFile(pkgDir + '/package.json') ? readJson(pkgDir + '/package.json') : {};
+      const pkg = isFile(pkgDir + '/package.json') ? readPackage(pkgDir) : {};
       if (pkg.exports != null) {
         const target = resolveExports(pkg.exports, subpath, conditions);
         // no . .. or node_modules segments, the runtime resolver throws node's error
@@ -266,7 +269,7 @@ export const isEsmSource = (file, src) => {
   if (/\.m[jt]s$/.test(file) || file.startsWith('data:')) return true;
   if (/\.c[jt]s$/.test(file)) return false;
   const pkgDir = nearestPackage(dirname(file));
-  if (pkgDir && readJson(pkgDir + '/package.json').type === 'module') return true;
+  if (pkgDir && readPackage(pkgDir).type === 'module') return true;
   // like node, esm when only module syntax parses (import() is fine in cjs, a statement in a string is not a declaration)
   if (!/(?:^|[;}])\s*(?:import\b(?!\s*\()|export\b)/m.test(src) && !/\bimport\.meta\b|\bawait\b/.test(src)) return false;
   try {
@@ -931,6 +934,7 @@ const vmModule = (code, id) => {
 
 export default (entrySource, entryFile, opts = {}) => {
   const modules = new Map(), ids = new Set();
+  packages = new Map();
   const vmSources = new Map();
   const requireSites = [];
   const runtimeImportSites = [];
