@@ -48,6 +48,7 @@ import internalIpcChild from './internal/ipc-child.js' with { type: 'text' };
 import internalLoop from './internal/loop.js' with { type: 'text' };
 import internalReadlineCallbacks from './internal/readline/callbacks.js' with { type: 'text' };
 import internalServe from './internal/serve.js' with { type: 'text' };
+import internalSignals from './internal/signals.js' with { type: 'text' };
 import internalStatus from './internal/status.js' with { type: 'text' };
 import internalStdin from './internal/stdin.js' with { type: 'text' };
 import internalStreamsCompose from './internal/streams/compose.js' with { type: 'text' };
@@ -154,6 +155,7 @@ export default {
   [root + 'internal/loop.js']: internalLoop,
   [root + 'internal/readline/callbacks.js']: internalReadlineCallbacks,
   [root + 'internal/serve.js']: internalServe,
+  [root + 'internal/signals.js']: internalSignals,
   [root + 'internal/status.js']: internalStatus,
   [root + 'internal/stdin.js']: internalStdin,
   [root + 'internal/streams/compose.js']: internalStreamsCompose,

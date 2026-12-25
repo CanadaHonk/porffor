@@ -1741,6 +1741,12 @@ export default (entrySource, entryFile, opts = {}) => {
       entryMod.deps.unshift(load(RUNTIME_ROOT + '/node/internal/globals.js', src));
       renamePending();
     }
+
+    // process.on needs libuv for signals, so only programs naming one link it
+    if ([ ...modules.values() ].some(mod => !mod.file.startsWith(RUNTIME_ROOT) && /\bSIG(?!N)[A-Z12]+\b/.test(mod.src))) {
+      entryMod.deps.unshift(load(RUNTIME_ROOT + '/node/internal/signals.js'));
+      renamePending();
+    }
   }
 
 

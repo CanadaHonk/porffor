@@ -326,10 +326,9 @@ const step = () => {
   // timers that ran may have settled a top-level await, so no waiting
   const next = peekTimer();
   const timeout = immediates.length > 0 || invoked !== before ? 0 : next ? Math.max(0, next[0] - performance.now()) : -1;
-  // only message ports alive: nothing can wake the loop, so it sleeps for good
-  if (timeout < 0 && (backend === null || !backend.alive())) sleep(1e9);
-    else if (backend) backend.poll(timeout);
-    else if (timeout > 0) sleep(timeout);
+  // without a backend nothing wakes message ports
+  if (backend) backend.poll(timeout);
+    else if (timeout !== 0) sleep(timeout < 0 ? 1e9 : timeout);
   drain();
 
   runImmediates();

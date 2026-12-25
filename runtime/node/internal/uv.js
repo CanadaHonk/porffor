@@ -8,7 +8,7 @@ Porffor.link`static libuv`;
 Porffor.c`
 #include <uv.h>
 
-enum { PORF_UV_READ = 1, PORF_UV_CONNECTION, PORF_UV_CONNECT, PORF_UV_WRITE, PORF_UV_SHUTDOWN, PORF_UV_CLOSE, PORF_UV_DNS, PORF_UV_EXIT, PORF_UV_WORK, PORF_UV_RECV, PORF_UV_SEND, PORF_UV_FS_EVENT, PORF_UV_FS_POLL };
+enum { PORF_UV_READ = 1, PORF_UV_CONNECTION, PORF_UV_CONNECT, PORF_UV_WRITE, PORF_UV_SHUTDOWN, PORF_UV_CLOSE, PORF_UV_DNS, PORF_UV_EXIT, PORF_UV_WORK, PORF_UV_RECV, PORF_UV_SEND, PORF_UV_FS_EVENT, PORF_UV_FS_POLL, PORF_UV_SIGNAL };
 
 typedef struct { i32 kind, id; i64 status; char *data; size_t len; } porf_uv_event;
 static porf_uv_event *porf_uv_events;
@@ -23,7 +23,7 @@ static void porf_uv_push(i32 kind, i32 id, i64 status, char *data, size_t len) {
 }
 
 typedef struct {
-  union { uv_handle_t handle; uv_stream_t stream; uv_tcp_t tcp; uv_pipe_t pipe; uv_process_t process; uv_udp_t udp; uv_fs_event_t fs_event; uv_fs_poll_t fs_poll; } h;
+  union { uv_handle_t handle; uv_stream_t stream; uv_tcp_t tcp; uv_pipe_t pipe; uv_process_t process; uv_udp_t udp; uv_fs_event_t fs_event; uv_fs_poll_t fs_poll; uv_signal_t signal; } h;
   i32 id;
 } porf_uv_handle;
 
@@ -36,6 +36,7 @@ typedef struct { struct sockaddr_storage addr; char data[]; } porf_uv_datagram;
 static uv_loop_t *porf_uv_loop;
 static uv_timer_t porf_uv_wake;
 static char *porf_uv_buf;
+static i32 porf_uv_signals;
 
 #define PORF_UV_ID(x) ((porf_uv_handle*)(x))->id
 #define PORF_UV_H(v) ((porf_uv_handle*)(u64)porf_jv_val((v)))
@@ -82,6 +83,7 @@ static void porf_uv_shutdown_cb(uv_shutdown_t *req, i32 status) {
 }
 
 static void porf_uv_close_cb(uv_handle_t *h) {
+  if (h->type == UV_SIGNAL) porf_uv_signals--;
   porf_uv_push(PORF_UV_CLOSE, PORF_UV_ID(h), 0, NULL, 0);
   free(h);
 }
@@ -125,6 +127,10 @@ static void porf_uv_send_cb(uv_udp_send_t *req, i32 status) {
 
 static void porf_uv_exit_cb(uv_process_t *p, i64 status, i32 signal) {
   porf_uv_push(PORF_UV_EXIT, PORF_UV_ID(p), status, NULL, signal);
+}
+
+static void porf_uv_signal_cb(uv_signal_t *h, i32 signum) {
+  porf_uv_push(PORF_UV_SIGNAL, PORF_UV_ID(h), signum, NULL, 0);
 }
 
 // addresses as "<family> <ip>\n" lines
@@ -213,12 +219,11 @@ static i32 porf_uv_sockaddr(jsval host, f64 port, struct sockaddr_storage *addr)
 const init = () => {
   Porffor.c`porf_uv_loop = uv_default_loop();
 porf_uv_buf = malloc(65536);
-uv_timer_init(porf_uv_loop, &porf_uv_wake);
-uv_unref((uv_handle_t*)&porf_uv_wake);`;
+uv_timer_init(porf_uv_loop, &porf_uv_wake);`;
 };
 init();
 
-export const READ = 1, CONNECTION = 2, CONNECT = 3, WRITE = 4, SHUTDOWN = 5, CLOSE = 6, DNS = 7, EXIT = 8, WORK = 9, RECV = 10, SEND = 11, FS_EVENT = 12, FS_POLL = 13;
+export const READ = 1, CONNECTION = 2, CONNECT = 3, WRITE = 4, SHUTDOWN = 5, CLOSE = 6, DNS = 7, EXIT = 8, WORK = 9, RECV = 10, SEND = 11, FS_EVENT = 12, FS_POLL = 13, SIGNAL = 14;
 export const EOF = -4095;
 export const [ ETIMEDOUT, EADDRINUSE, EBADF, EINVAL ] = (() => {
   let timedOut = 0, inUse = 0, badFd = 0, invalid = 0;
@@ -307,23 +312,28 @@ const pollEvents = () => {
 
 // wait for i/o, at most timeout ms (-1 forever)
 const poll = timeout => {
-  Porffor.c`if (!uv_loop_alive(porf_uv_loop)) {
-  if (porf_jv_val(${timeout}) > 0) porf_idle_sleep(porf_jv_val(${timeout}));
-} else if (porf_jv_val(${timeout}) == 0) {
+  Porffor.c`f64 wait = porf_jv_val(${timeout});
+const int alive = uv_loop_alive(porf_uv_loop);
+if (!alive && wait < 0) wait = 1e9;
+if (!alive && !porf_uv_signals) {
+  if (wait > 0) porf_idle_sleep(wait);
+} else if (wait == 0) {
+  // libuv only polls for signals while the timer runs
+  if (!alive) uv_timer_start(&porf_uv_wake, porf_uv_noop, 0, 0);
   porf_scrub_stack();
   uv_run(porf_uv_loop, UV_RUN_NOWAIT);
-}
-else {
+  uv_timer_stop(&porf_uv_wake);
+} else {
   // idle gc once a second passes without minor gcs, waking for it if the wait runs past
   i64 idle_in = porf_gc_idle_due();
   if (idle_in == 0) {
     porf_gc_idle();
     idle_in = -1;
   }
-  const int idle = idle_in > 0 && (porf_jv_val(${timeout}) < 0 || porf_jv_val(${timeout}) > idle_in);
-  if (porf_jv_val(${timeout}) > 0 || idle) {
+  const int idle = idle_in > 0 && (wait < 0 || wait > idle_in);
+  if (wait > 0 || idle) {
     uv_update_time(porf_uv_loop);
-    uv_timer_start(&porf_uv_wake, idle ? porf_uv_idle : porf_uv_noop, idle ? (u64)idle_in : (u64)ceil(porf_jv_val(${timeout})), 0);
+    uv_timer_start(&porf_uv_wake, idle ? porf_uv_idle : porf_uv_noop, idle ? (u64)idle_in : (u64)ceil(wait), 0);
   }
   porf_uv_idled = 0;
   porf_scrub_stack();
@@ -403,6 +413,23 @@ export const processNew = id => {
   let p = 0;
   Porffor.c`${p} = (f64)(u64)porf_uv_new(porf_jv_val(${id}));`;
   return p;
+};
+
+export const signalNew = id => {
+  let p = 0;
+  Porffor.c`{
+  porf_uv_handle *h = porf_uv_new(porf_jv_val(${id}));
+  uv_signal_init(porf_uv_loop, &h->h.signal);
+  porf_uv_signals++;
+  ${p} = (f64)(u64)h;
+}`;
+  return p;
+};
+
+export const signalStart = (handle, signum) => {
+  let err = 0;
+  Porffor.c`${err} = uv_signal_start(&PORF_UV_H(${handle})->h.signal, porf_uv_signal_cb, (i32)porf_jv_val(${signum}));`;
+  return err;
 };
 
 const setStdio = (modes, handles, i, mode, handle) => {
