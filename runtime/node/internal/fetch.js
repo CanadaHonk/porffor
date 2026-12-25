@@ -2,6 +2,7 @@
 import { decodeUtf8, decodeLatin1, encodeUtf8, encodeLatin1, concatBytes } from './bytes.js';
 import { Blob, File, blobBytes } from './blob.js';
 import { AbortController } from './event_target.js';
+import { errInvalidArgType } from './errors.js';
 import { URL, URLSearchParams } from '../url.js';
 import { ReadableStream } from './webstreams/readablestream.js';
 
@@ -244,16 +245,34 @@ const parseMultipart = (bytes, boundary) => {
   return form;
 };
 
+const extractBytes = value => typeof value === 'string' ? encodeUtf8(value) : value instanceof Uint8Array ? value : ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : new Uint8Array(value);
+
+// async iterables as bytes, node streams too
+const iterableStream = iterable => {
+  const iterator = iterable[Symbol.asyncIterator]();
+  return new ReadableStream({
+    async pull(controller) {
+      const { value, done } = await iterator.next();
+      if (done) return controller.close();
+      if (typeof value !== 'string' && !ArrayBuffer.isView(value) && !(value instanceof ArrayBuffer)) throw errInvalidArgType('chunk', [ 'string', 'ArrayBuffer', 'Buffer', 'TypedArray', 'DataView' ], value);
+      controller.enqueue(extractBytes(value));
+    },
+    cancel(reason) {
+      return iterator.return?.(reason);
+    }
+  }, { highWaterMark: 0 });
+};
+
 // bodies are kept as a string, bytes or a stream; [ body, default content-type ]
 const extractBody = body => {
   if (body == null) return [ null, null ];
   if (body instanceof ReadableStream || body instanceof Uint8Array) return [ body, null ];
   if (typeof body === 'string') return [ body, 'text/plain;charset=UTF-8' ];
-  if (ArrayBuffer.isView(body)) return [ new Uint8Array(body.buffer, body.byteOffset, body.byteLength), null ];
-  if (body instanceof ArrayBuffer) return [ new Uint8Array(body), null ];
+  if (ArrayBuffer.isView(body) || body instanceof ArrayBuffer) return [ extractBytes(body), null ];
   if (body instanceof Blob) return [ blobBytes(body), body.type || null ];
   if (body instanceof URLSearchParams) return [ body.toString(), 'application/x-www-form-urlencoded;charset=UTF-8' ];
   if (body instanceof FormData) return serializeFormData(body);
+  if (typeof body[Symbol.asyncIterator] === 'function') return [ iterableStream(body), null ];
   return [ String(body), 'text/plain;charset=UTF-8' ];
 };
 

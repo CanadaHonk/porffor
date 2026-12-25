@@ -4,7 +4,9 @@ import https from '../https.js';
 import { Buffer } from '../buffer.js';
 import { URL } from '../url.js';
 import { Headers, Request, Response } from './fetch.js';
-import { newReadableStreamFromStreamReadable } from './webstreams/adapters.js';
+import { pipeline } from '../stream.js';
+import { newReadableStreamFromStreamReadable, newStreamReadableFromReadableStream } from './webstreams/adapters.js';
+import { ReadableStream } from './webstreams/readablestream.js';
 
 const redirectStatuses = [ 301, 302, 303, 307, 308 ];
 const nullBodyStatuses = [ 101, 204, 205, 304 ];
@@ -37,7 +39,11 @@ const send = (request, url, redirects, resolve, reject) => {
   const headers = {};
   for (const [ name, value ] of request.headers) headers[name] = value;
   const body = request._body;
-  if (body !== null && headers['content-length'] === undefined) headers['content-length'] = String(Buffer.byteLength(body));
+  const streaming = body instanceof ReadableStream;
+  if (body !== null && headers['content-length'] === undefined) {
+    if (streaming) headers['transfer-encoding'] = 'chunked';
+      else headers['content-length'] = String(Buffer.byteLength(body));
+  }
   headers['user-agent'] ??= 'node';
 
   const signal = request._signal;
@@ -47,6 +53,7 @@ const send = (request, url, redirects, resolve, reject) => {
       res.resume();
       if (request.redirect === 'error') return reject(fetchFailed(new TypeError('unexpected redirect')));
       if (redirects >= 20) return reject(fetchFailed(new TypeError('redirect count exceeded')));
+      if (streaming && status !== 303) return reject(fetchFailed(new TypeError('a streamed body can not be sent again')));
 
       let next;
       try {
@@ -94,7 +101,11 @@ const send = (request, url, redirects, resolve, reject) => {
     signal.addEventListener('abort', onAbort, { once: true });
     req.once('close', () => signal.removeEventListener('abort', onAbort));
   }
-  req.end(body ?? undefined);
+  if (!streaming) return req.end(body ?? undefined);
+  request.bodyUsed = true;
+  const source = newStreamReadableFromReadableStream(body);
+  source.on('error', err => reject(fetchFailed(err)));
+  pipeline(source, req, () => {});
 };
 
 export function fetch(input, init = undefined) {
