@@ -157,8 +157,9 @@ export const __Porffor_hashtableAppend = (container: any, key: any, hash: i32): 
   // grow at 0.75 load (tombstones occupy slots)
   if ((index + 1) * 4 > capacity * 3) {
     if (Porffor.IR.loadI32(container, 16) != 0) __Porffor_hashtableCompact(container);
+    // else a table held near full compacts on every insert
     const live: i32 = keys.length;
-    if (live * 4 > capacity * 3) __Porffor_hashtableRebuild(container, capacity * 2);
+    if (live * 8 > capacity * 3) __Porffor_hashtableRebuild(container, capacity * 2);
     return keys.length - 1;
   }
 
