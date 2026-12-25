@@ -274,7 +274,7 @@ export const mkError = (name, message, stack, code) => ({ name, message, stack: 
 
 // error is what the compiler threw, res how its C ran
 // result: 0 pass, 2 nativeError, 3 compileError, 4 fail, 5 timeout, 6 runtimeError
-export const judge = ({ negative }, error, res) => {
+export const judge = ({ flags, negative }, error, res) => {
   let stage = 0;
   if (!error) {
     const stderr = res.stderr.trim();
@@ -297,6 +297,9 @@ export const judge = ({ negative }, error, res) => {
     if (res.stdout.includes('Test262:AsyncTestFailure')) {
       stage = 1;
       error = mkError('Error', 'Test262 AsyncTestFailure');
+    } else if (stage === 2 && flags.async && !res.stdout.includes('Test262:AsyncTestComplete')) {
+      stage = 1;
+      error = mkError('Error', 'async test never completed');
     }
   }
 
