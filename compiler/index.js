@@ -74,13 +74,50 @@ const progressClear = () => {
 };
 
 // builds of one entry share its dir, the lock goes with its last holder
-const lockBuild = dir => {
-  const { O_RDWR, O_CREAT } = fs.constants;
+const lockDir = (dir, wait) => {
+  const { O_RDWR, O_CREAT, O_NONBLOCK } = fs.constants;
   const linux = process.platform === 'linux';
   // O_EXLOCK is missing from node's constants
-  const fd = fs.openSync(`${dir}/.lock`, O_RDWR | O_CREAT | (linux ? 0 : 0x20));
-  if (linux && spawnSync('flock', [ '0' ], { stdio: [ fd, 'ignore', 'inherit' ] }).status !== 0) throw new Error('locking the build directory needs flock (util-linux)');
+  const fd = fs.openSync(`${dir}/.lock`, O_RDWR | O_CREAT | (wait ? 0 : O_NONBLOCK) | (linux ? 0 : 0x20));
+  if (linux && spawnSync('flock', [ ...(wait ? [] : [ '-n' ]), '0' ], { stdio: [ fd, 'ignore', 'inherit' ] }).status !== 0) {
+    fs.closeSync(fd);
+    throw new Error('locking the build directory needs flock (util-linux)');
+  }
   return fd;
+};
+const lockBuild = dir => {
+  for (;;) {
+    if (fs.mkdirSync(dir, { recursive: true })) removeOldBuilds(path.dirname(dir));
+    const fd = lockDir(dir, true);
+    // else removed as an old build while waiting
+    if (fs.statSync(`${dir}/.lock`, { throwIfNoEntry: false })?.ino === fs.fstatSync(fd).ino) {
+      fs.futimesSync(fd, new Date(), new Date());
+      return fd;
+    }
+    fs.closeSync(fd);
+  }
+};
+
+// drop builds unused for two weeks unless their program still runs
+const removeOldBuilds = root => {
+  const old = Date.now() - 14 * 24 * 60 * 60 * 1000;
+  const isOld = dir => (fs.statSync(`${dir}/.lock`, { throwIfNoEntry: false }) ?? fs.statSync(dir)).mtimeMs < old;
+  let running;
+  for (const name of fs.readdirSync(root)) {
+    const dir = `${root}/${name}`;
+    try {
+      if (!isOld(dir)) continue;
+      running ??= execSync('ps -axo comm=,args=', { encoding: 'utf8', maxBuffer: 1 << 28 });
+      if (running.includes(`${dir}/`)) continue;
+      const lock = lockDir(dir, false);
+      if (isOld(dir)) {
+        // move it away at once for new builds
+        fs.renameSync(dir, `${dir}.old`);
+        fs.rmSync(`${dir}.old`, { recursive: true, force: true });
+      }
+      fs.closeSync(lock);
+    } catch {} // in use, or another build is removing it
+  }
 };
 
 export default (code, module = Prefs.module, opts = {}) => {
@@ -219,7 +256,6 @@ export default (code, module = Prefs.module, opts = {}) => {
   if (target === 'native') {
     outFile ??= file.split('/').at(-1).split('.')[0];
     const buildDir = buildDirOf(globalThis.file[0] === '/' ? globalThis.file : process.cwd() + '/' + globalThis.file);
-    if (split || Prefs.run) fs.mkdirSync(buildDir, { recursive: true });
     const lock = split || Prefs.run ? lockBuild(buildDir) : null;
     const native = () => {
       // clang where installed unless given: gcc builds are much slower
