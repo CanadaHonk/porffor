@@ -7,37 +7,120 @@ import { ReadableStream } from './webstreams/readablestream.js';
 import { setInterval, clearInterval } from '../timers.js';
 import { uvExceptionWithHostPort } from './uv.js';
 
-const HTTP_1_0 = 8, NO_HOST = 16;
+const HAS_BODY = 1, HTTP_1_0 = 8, NO_HOST = 16;
+
+// bun's default maxRequestBodySize
+const maxBodySize = 128 * 1024 * 1024;
 
 const statusLines = [];
 const statusLine = response => response.statusText ? `${response.status} ${response.statusText}` : statusLines[response.status] ??= `${response.status} ${STATUS_CODES[response.status] ?? ''}`;
 
-// a stream body goes out chunked as it is read (waiting out backpressure), the slot is released once it ends
-const pipeBody = async (slot, reader) => {
-  let aborted = false, writable = null;
-  uws.own(slot, {
-    _uwsAborted() {
-      aborted = true;
-      reader.cancel();
-      writable?.();
-      uws.release(slot);
-    },
-    _uwsWritable() {
-      writable?.();
+// held until the body is in and the response is out
+class Exchange {
+  constructor(slot, receiving) {
+    this.slot = slot;
+    this.receiving = receiving;
+    this.responding = true;
+    this.piping = false;
+    this.aborted = false;
+    this.received = 0;
+    this.body = null;
+    this.controller = null;
+    this.onAborted = null;
+    this.onWritable = null;
+    uws.own(slot, this);
+  }
+
+  // read from the connection on demand
+  stream() {
+    return this.body = new ReadableStream({
+      start: controller => {
+        this.controller = controller;
+      },
+      pull: () => {
+        if (this.receiving && !this.aborted) uws.pause(this.slot, 0);
+      },
+      cancel: () => this.discard()
+    });
+  }
+
+  discard() {
+    this.controller = null;
+    if (this.receiving && !this.aborted) uws.pause(this.slot, 0);
+  }
+
+  responded() {
+    this.responding = false;
+    if (this.controller !== null && !this.body.locked) {
+      this.controller.error(new TypeError('The response was sent before the body was read'));
+      this.discard();
     }
-  });
+    this.release();
+  }
+
+  release() {
+    if (!this.receiving && !this.responding) uws.release(this.slot);
+  }
+
+  _uwsData(chunk, last) {
+    this.received += chunk.length;
+    if (this.received > maxBodySize) return this.tooLarge();
+    if (this.controller !== null && chunk.length > 0) {
+      this.controller.enqueue(chunk);
+      if (!last && this.controller.desiredSize <= 0) uws.pause(this.slot, 1);
+    }
+    if (!last) return;
+    this.receiving = false;
+    this.controller?.close();
+    this.controller = null;
+    this.release();
+  }
+
+  // the slot is released once the connection closes
+  tooLarge() {
+    if (this.aborted) return;
+    this.aborted = true;
+    this.controller?.error(new TypeError('Request body is too large'));
+    this.controller = null;
+    if (this.responding && !this.piping) uws.end(this.slot, '413 Payload Too Large', [ 'connection', 'close' ], '', false, -1, true, true);
+      else uws.finish(this.slot, '', -1, true);
+  }
+
+  _uwsTrailers() {}
+
+  _uwsAborted() {
+    this.aborted = true;
+    this.controller?.error(new TypeError('terminated'));
+    this.controller = null;
+    this.onAborted?.();
+    uws.release(this.slot);
+  }
+
+  _uwsWritable() {
+    this.onWritable?.();
+  }
+}
+
+// chunked as it is read, with backpressure
+const pipeBody = async (exchange, reader) => {
+  const { slot } = exchange;
+  exchange.piping = true;
+  exchange.onAborted = () => {
+    reader.cancel();
+    exchange.onWritable?.();
+  };
   let failed = false;
   try {
-    for (let chunk; !aborted && !(chunk = await reader.read()).done;) {
-      if (!uws.write(slot, chunk.value, -1)) await new Promise(resolve => writable = resolve);
+    for (let chunk; !exchange.aborted && !(chunk = await reader.read()).done;) {
+      if (!uws.write(slot, chunk.value, -1)) await new Promise(resolve => exchange.onWritable = resolve);
     }
   } catch {
     // a body that errors cuts the response off
     failed = true;
   }
-  if (aborted) return;
+  if (exchange.aborted) return;
   uws.finish(slot, '', -1, failed);
-  uws.release(slot);
+  exchange.responded();
 };
 
 // headers to send, without the ones the server sets itself
@@ -51,17 +134,23 @@ const sendHeaders = response => {
   return out;
 };
 
-// a pending stream body releases the slot itself
-const respond = (slot, method, response) => {
+const done = (slot, exchange) => {
+  if (exchange === null) uws.release(slot);
+    else exchange.responded();
+};
+
+const respond = (slot, method, response, exchange) => {
   if (!(response instanceof Response)) response = new Response(`fetch handler did not return a Response (got ${typeof response})`, { status: 500 });
   const headers = sendHeaders(response);
   const body = response._source ? response.body : response._body ?? '';
   const noBody = method === 'HEAD' || response.status === 204 || response.status === 304;
   if (body instanceof ReadableStream && !noBody) {
     uws.writeHead(slot, statusLine(response), headers, -1, true, true);
-    return pipeBody(slot, body.getReader());
+    pipeBody(exchange ?? new Exchange(slot, false), body.getReader());
+    return;
   }
   uws.end(slot, statusLine(response), headers, body, noBody, noBody && method === 'HEAD' ? (typeof body === 'string' ? utf8Length(body) : body.byteLength) : -1, false, true);
+  done(slot, exchange);
 };
 
 export const serve = options => {
@@ -70,16 +159,17 @@ export const serve = options => {
   const host = options.hostname ?? '';
   const server = { port, hostname: host || '0.0.0.0', development: false, pendingRequests: 0 };
 
-  const failed = (slot, err) => {
+  const failed = (slot, err, exchange) => {
     if (typeof options.error === 'function') {
       let response;
       try {
         response = options.error.call(server, err);
       } catch {}
-      if (response instanceof Response) return respond(slot, 'GET', response);
+      if (response instanceof Response) return respond(slot, 'GET', response, exchange);
     }
     writeFd(2, `${err?.stack ?? err}\n`);
     uws.end(slot, '500 Internal Server Error', [], 'Internal Server Error', false, -1, false, true);
+    done(slot, exchange);
   };
 
   const conns = new Set();
@@ -96,46 +186,35 @@ export const serve = options => {
       uws.end(slot, '400 Bad Request', [ 'connection', 'close' ], '', false, -1, true, true);
       return uws.release(slot);
     }
-    const request = incomingRequest(method, `http://${host ?? `localhost:${server.port}`}${url}`, raw, body);
+    let exchange = (flags & HAS_BODY) !== 0 && body === null ? new Exchange(slot, true) : null;
+    const request = incomingRequest(method, `http://${host ?? `localhost:${server.port}`}${url}`, raw, exchange === null ? body : exchange.stream());
     let result;
     try {
       result = fetch.call(options, request, server);
     } catch (err) {
-      if (!failed(slot, err)) uws.release(slot);
-      return;
+      return failed(slot, err, exchange);
     }
-    if (result === null || typeof result !== 'object' || typeof result.then !== 'function') {
-      if (!respond(slot, method, result)) uws.release(slot);
-      return;
-    }
+    if (result === null || typeof result !== 'object' || typeof result.then !== 'function') return respond(slot, method, result, exchange);
     // an async handler that never waited is settled already: answer now rather than from a job
     if (Object.getPrototypeOf(result) === Promise.prototype && __Porffor_promise_state(result) !== 0) {
-      if (__Porffor_promise_state(result) === 1) {
-        if (!respond(slot, method, __Porffor_promise_result(result))) uws.release(slot);
-      } else {
-        __Porffor_promise_setHandled(result);
-        if (!failed(slot, __Porffor_promise_result(result))) uws.release(slot);
-      }
-      return;
+      if (__Porffor_promise_state(result) === 1) return respond(slot, method, __Porffor_promise_result(result), exchange);
+      __Porffor_promise_setHandled(result);
+      return failed(slot, __Porffor_promise_result(result), exchange);
     }
 
-    let aborted = false;
+    exchange ??= new Exchange(slot, false);
     server.pendingRequests++;
-    uws.own(slot, {
-      _uwsAborted() {
-        aborted = true;
-        server.pendingRequests--;
-        uws.release(slot);
-      }
-    });
+    exchange.onAborted = () => server.pendingRequests--;
+    const settled = () => {
+      if (exchange.aborted) return false;
+      exchange.onAborted = null;
+      server.pendingRequests--;
+      return true;
+    };
     result.then(response => {
-      if (aborted) return;
-      server.pendingRequests--;
-      if (!respond(slot, method, response)) uws.release(slot);
+      if (settled()) respond(slot, method, response, exchange);
     }, err => {
-      if (aborted) return;
-      server.pendingRequests--;
-      if (!failed(slot, err)) uws.release(slot);
+      if (settled()) failed(slot, err, exchange);
     });
   };
 

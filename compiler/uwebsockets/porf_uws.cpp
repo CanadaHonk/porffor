@@ -9,6 +9,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <cerrno>
+#include <charconv>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -46,9 +47,6 @@ struct Socket : uWS::AsyncSocket<SSL> {
   using uWS::AsyncSocket<SSL>::getBufferedAmount;
 };
 
-// bun's default maxRequestBodySize
-const size_t MAX_BUFFERED_BODY = 128 << 20;
-
 struct Slot {
   void *res = nullptr;
   bool ssl = false;
@@ -64,7 +62,6 @@ struct Slot {
   std::string pending;
   size_t pending_sent = 0;
   uintmax_t total = 0;
-  std::string body;
 };
 
 struct Conn {
@@ -86,7 +83,7 @@ struct App {
   bool ssl = false;
   us_listen_socket_t *listen = nullptr;
   size_t max_header_size = 16384;
-  bool buffer_bodies = false;
+  bool whole_bodies = false;
   bool sni = false;
 };
 
@@ -150,7 +147,6 @@ void maybe_free(int slot) {
   s.res = nullptr;
   s.pending.clear();
   s.pending_sent = 0;
-  s.body.clear();
   free_slots.push_back(slot);
 }
 
@@ -289,41 +285,15 @@ void on_request(int app, uWS::HttpResponse<SSL> *res, uWS::HttpRequest *req) {
     return;
   }
 
-  if (apps[app].buffer_bodies) {
-    // the request (and its headers) die with this callback: keep what the js side gets once the body is in
-    std::vector<std::string> parts;
-    parts.emplace_back(req->getCaseSensitiveMethod());
-    parts.emplace_back(req->getFullUrl());
-    for (auto [key, value] : *req) {
-      parts.emplace_back(key);
-      parts.emplace_back(value);
+  // a body that came whole with the head
+  if (apps[app].whole_bodies && !content_length.empty()) {
+    const char *end = content_length.data() + content_length.size();
+    size_t length;
+    const auto [parsed, error] = std::from_chars(content_length.data(), end, length);
+    if (error == std::errc() && parsed == end && length <= uWS::httpRemaining.size()) {
+      dispatch(app, conn, slot, req, flags, uWS::httpRemaining.substr(0, length));
+      return;
     }
-    watch_abort(slot);
-    res->onData([app, conn, slot, flags, parts = std::move(parts), res](std::string_view chunk, bool last) {
-      Slot &s = slots[slot];
-      if (s.aborted || s.done) return;
-      if (s.body.size() + chunk.size() > MAX_BUFFERED_BODY) {
-        // the slot is freed once the connection closes
-        s.body = std::string();
-        s.done = s.released = true;
-        res->writeStatus("413 Payload Too Large")->end({}, true);
-        return;
-      }
-      s.body.append(chunk.data(), chunk.size());
-      if (!last) return;
-      uWS::httpTrailers = {};
-      const char *names[UWS_HTTP_MAX_HEADERS_COUNT * 2];
-      size_t lens[UWS_HTTP_MAX_HEADERS_COUNT * 2];
-      int count = 0;
-      for (size_t i = 2; i < parts.size(); i++) {
-        names[count] = parts[i].data();
-        lens[count++] = parts[i].size();
-      }
-      const std::string body = std::move(s.body);
-      s.body.clear();
-      porf_uws_on_request(app, conn, slot, parts[0].data(), parts[0].size(), parts[1].data(), parts[1].size(), names, lens, count, flags, body.data(), body.size());
-    });
-    return;
   }
 
   res->onData([slot](std::string_view chunk, bool last) {
@@ -494,14 +464,14 @@ bool responded(int slot, bool close) {
 
 extern "C" {
 
-int porf_uws_app_new(void *uv_loop, int buffer_bodies, int ssl) {
+int porf_uws_app_new(void *uv_loop, int whole_bodies, int ssl) {
   uWS::Loop::get(uv_loop);
   loop = (uv_loop_t *)uv_loop;
   uWS::httpDataHandler = on_data;
   uWS::httpErrorHandler = on_client_error;
   const int id = (int)apps.size();
   apps.emplace_back();
-  apps[id].buffer_bodies = buffer_bodies != 0;
+  apps[id].whole_bodies = whole_bodies != 0;
 #ifdef PORF_UWS_SSL
   // its SSL_CTX is set up by the js side (porf_uws_ssl_ctx)
   apps[id].ssl = ssl != 0;

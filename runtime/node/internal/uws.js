@@ -7,7 +7,7 @@ import { decodeLatin1 } from './bytes.js';
 Porffor.link`uws`;
 
 Porffor.c`
-int porf_uws_app_new(void *uv_loop, int buffer_bodies, int ssl);
+int porf_uws_app_new(void *uv_loop, int whole_bodies, int ssl);
 void porf_uws_max_header_size(int app, double size);
 int porf_uws_listen(int app, const char *host, int port, const char *path, int flags, int backlog, int fd);
 void porf_uws_close(int app);
@@ -190,11 +190,11 @@ porf_gc_native_root_add(porf_jv_val(${request}), porf_jv_type(${request}));
 porf_gc_native_root_add(porf_jv_val(${event}), porf_jv_type(${event}));`;
 };
 
-// bufferBodies: whole bodies come with the request, else they stream to the slot's owner
-export const createApp = (bufferBodies, server, ssl = false) => {
+// wholeBodies gives a body that came with the head along
+export const createApp = (wholeBodies, server, ssl = false) => {
   if (apps.length === 0) init();
   let id = 0;
-  Porffor.c`${id} = porf_uws_app_new(porf_uv_loop, (int)porf_jv_val(${bufferBodies}), (int)porf_jv_val(${ssl}));`;
+  Porffor.c`${id} = porf_uws_app_new(porf_uv_loop, (int)porf_jv_val(${wholeBodies}), (int)porf_jv_val(${ssl}));`;
   adopt(id, server);
   return id;
 };
