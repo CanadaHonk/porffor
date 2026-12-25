@@ -2119,8 +2119,50 @@ const I$asciiRanks = I$lazy(() => {
   return out;
 });
 const I$primaryRank = c => c < 0x80 ? I$asciiRanks()[c] : I$isSpaceOrPunct(c) ? c : 0x20000 + c;
+// primary (-1: slow path), secondary and case up to \u024f
+const I$latinRanks = I$lazy(() => {
+  const primary = [], secondary = [], upper = [], o = { dataLocale: 'en', collation: 'default', usage: 'sort', ignorePunctuation: false, numeric: false };
+  for (let c = 0; c < 0x250; c++) {
+    const e = I$collationElements(o, String.fromCharCode(c)), one = e.length === 1 && e[0][1].length < 2;
+    I$push(primary, one ? I$primaryRank(e[0][0]) : -1);
+    I$push(secondary, one && e[0][1] !== '' ? e[0][1].charCodeAt(0) : 0);
+    I$push(upper, one && e[0][2]);
+  }
+  return [ primary, secondary, upper ];
+});
+// undefined when the strings need collation elements
+const I$compareLatin = (o, x, y) => {
+  const ranks = I$latinRanks(), primary = ranks[0], secondary = ranks[1], upper = ranks[2];
+  const n = x.length < y.length ? x.length : y.length;
+  let accents = 0, cases = 0;
+  for (let i = 0; i < n; i++) {
+    const a = x.charCodeAt(i), b = y.charCodeAt(i);
+    if (a === b) continue;
+    if (a >= 0x250 || b >= 0x250) return undefined;
+    // whole numbers are compared
+    if (o.numeric && ((a >= 48 && a <= 57) || (b >= 48 && b <= 57))) return undefined;
+    const pa = primary[a], pb = primary[b];
+    if (pa === -1 || pb === -1) return undefined;
+    if (pa !== pb) return pa < pb ? -1 : 1;
+    if (accents === 0 && secondary[a] !== secondary[b]) accents = secondary[a] < secondary[b] ? -1 : 1;
+    if (cases === 0 && upper[a] !== upper[b]) cases = upper[a] ? 1 : -1;
+  }
+  if (x.length !== y.length) {
+    const next = (x.length > n ? x : y).charCodeAt(n);
+    if (next >= 0x250 || primary[next] === -1 || (o.numeric && next >= 48 && next <= 57)) return undefined;
+    return x.length < y.length ? -1 : 1;
+  }
+  const sens = o.sensitivity;
+  if (accents !== 0 && (sens === 'accent' || sens === 'variant')) return accents;
+  if (cases !== 0 && (sens === 'case' || sens === 'variant')) return o.caseFirst === 'upper' ? -cases : cases;
+  return 0;
+};
 const I$compareStrings = (o, x, y) => {
   if (x === y) return 0;
+  if (!o.ignorePunctuation && o.usage === 'sort' && o.collation !== 'phonebk') {
+    const order = I$compareLatin(o, x, y);
+    if (order !== undefined) return order;
+  }
   const a = I$collationElements(o, x), b = I$collationElements(o, y);
   const n = a.length < b.length ? a.length : b.length;
   for (let i = 0; i < n; i++) {
@@ -2192,6 +2234,9 @@ I$defineService(I$Collator, 0, 'Collator', {
     };
   }
 });
+
+// options of the default collator for a locale
+const I$localeCollator = I$memo(locale => I$internalSlots.get(new I$Collator(locale)));
 
 const I$MONTHS_LONG = [ 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December' ];
 const I$MONTHS_SHORT = [ 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec' ];
@@ -3743,6 +3788,7 @@ $IntlHooks$ = {
   localeCompare(x, that, locales, options) {
     const s = I$requireCoercibleString(x, 'localeCompare');
     that = I$toStr(that);
+    if (options === undefined && (locales === undefined || typeof locales === 'string')) return I$compareStrings(I$localeCollator(locales === undefined ? I$DEFAULT_LOCALE : locales), s, that);
     return I$compareStrings(I$internalSlots.get(new I$Collator(locales, options)), s, that);
   },
   lower(x, locales) { return I$transformCase(I$requireCoercibleString(x, 'toLocaleLowerCase'), locales, false); },
