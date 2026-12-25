@@ -172,8 +172,11 @@ class TestContext extends SuiteContext {
     return this._test.subtest(name, options, fn, false);
   }
 
+  // subtests wait for this
   before(fn) {
-    this._test.hooks.before.push(fn);
+    const run = (async () => fn.call(this, this))();
+    run.catch(() => {});
+    this._test.beforeRuns.push(run);
   }
 
   after(fn) {
@@ -218,6 +221,7 @@ class Test {
     this.children = [];
     this.pending = [];
     this.hooks = { before: [], after: [], beforeEach: [], afterEach: [] };
+    this.beforeRuns = [];
     this.diagnostics = [];
     this.result = null;
     this.only = options.only ?? parent?.only;
@@ -293,10 +297,12 @@ class Test {
           while (this.pending.length > 0) await this.pending.shift().run();
           await this.runHooks('after');
         } else {
+          await this.settle(Promise.all(this.parent.beforeRuns));
           await this.parent.runHooks('beforeEach', this);
           const context = new TestContext(this);
           try {
             await this.withTimeout(this.call(context));
+            await this.settle(Promise.all(this.beforeRuns));
             // subtests left running are waited for
             await Promise.all(this.children.map(child => child.completion));
           } finally {
