@@ -178,6 +178,7 @@ export const errFalsyValueRejection = reason => Object.assign(make(Error, 'ERR_F
 export const errThrottled = () => make(Error, 'ERR_THROTTLED', 'The call was dropped by the throttled function');
 export const errUncaughtExceptionCaptureAlreadySet = () => make(Error, 'ERR_UNCAUGHT_EXCEPTION_CAPTURE_ALREADY_SET',
   '`process.setupUncaughtExceptionCapture()` was called while a capture callback was already active');
+export const errTrailingJunkAfterStreamEnd = () => make(TypeError, 'ERR_TRAILING_JUNK_AFTER_STREAM_END', 'Trailing junk found after the end of the compressed stream');
 export const errZlibInitializationFailed = (message = 'Initialization failed') => make(Error, 'ERR_ZLIB_INITIALIZATION_FAILED', message);
 
 export const abortError = (cause, message = 'The operation was aborted') => {

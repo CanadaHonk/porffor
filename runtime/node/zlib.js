@@ -3,8 +3,8 @@ import { Buffer } from './buffer.js';
 import { Transform, finished } from './stream.js';
 import { nextTick } from './internal/loop.js';
 import { queueWork } from './internal/uv.js';
-import { errBufferTooLarge, errZlibInitializationFailed } from './internal/errors.js';
-import { validateFunction, validateNumber } from './internal/validators.js';
+import { errBufferTooLarge, errTrailingJunkAfterStreamEnd, errZlibInitializationFailed } from './internal/errors.js';
+import { validateBoolean, validateFunction, validateNumber } from './internal/validators.js';
 
 Porffor.link`zlib`;
 Porffor.link`static libbrotlienc`;
@@ -25,6 +25,8 @@ enum {
 
 typedef struct {
   i32 mode, flush, err;
+  // one: anything after the first gzip member or zstd frame is garbage
+  i32 one, ended;
   const u8 *in;
   u8 *out;
   size_t in_len, out_len;
@@ -70,6 +72,7 @@ static void porf_z_reset(porf_z *s) {
     ZSTD_CCtx_reset(s->cctx, ZSTD_reset_session_only);
   } else if (s->mode == PORF_Z_ZSTD_DECOMPRESS) {
     ZSTD_DCtx_reset(s->dctx, ZSTD_reset_session_only);
+    s->ended = 0;
   } else if (s->mode >= PORF_Z_BROTLI_DECODE) {
     porf_z_brotli_init(s);
   } else {
@@ -97,7 +100,7 @@ static void porf_z_run(void *arg) {
           else if (s->err == Z_DATA_ERROR) s->err = Z_NEED_DICT;
       }
       // more gzip members, unless what follows is zero padding
-      while (s->err == Z_STREAM_END && z->avail_in > 0 && (s->mode == PORF_Z_GUNZIP ? z->next_in[0] != 0x00 : s->mode == PORF_Z_UNZIP && z->next_in[0] == 0x1f)) {
+      while (!s->one && s->err == Z_STREAM_END && z->avail_in > 0 && (s->mode == PORF_Z_GUNZIP ? z->next_in[0] != 0x00 : s->mode == PORF_Z_UNZIP && z->next_in[0] == 0x1f)) {
         inflateReset(z);
         s->err = inflate(z, s->flush);
       }
@@ -112,12 +115,13 @@ static void porf_z_run(void *arg) {
     s->out_len = out.size - out.pos;
   } else if (s->mode == PORF_Z_ZSTD_DECOMPRESS) {
     // between frames with no input left
-    if (s->result == 0 && s->in_len == 0) return;
+    if ((s->result == 0 && s->in_len == 0) || (s->one && s->ended)) return;
     ZSTD_inBuffer in = { s->in, s->in_len, 0 };
     ZSTD_outBuffer out = { s->out, s->out_len, 0 };
     // a finished frame stops decoding, carry on into the next
     do s->result = ZSTD_decompressStream(s->dctx, &out, &in);
-    while (s->result == 0 && in.pos < in.size && out.pos < out.size);
+    while (!s->one && s->result == 0 && in.pos < in.size && out.pos < out.size);
+    s->ended = s->result == 0;
     s->in_len = in.size - in.pos;
     s->out_len = out.size - out.pos;
   } else {
@@ -246,11 +250,12 @@ const newContext = (mode, opts) => {
   const level = opts?.level ?? -1, memLevel = opts?.memLevel ?? 8, strategy = opts?.strategy ?? 0;
   const dictionary = opts?.dictionary === undefined ? Buffer.alloc(0) : toBuffer(opts.dictionary), length = dictionary.byteLength;
   // -1 for unknown
-  const pledgedSrcSize = opts?.pledgedSrcSize ?? -1;
+  const pledgedSrcSize = opts?.pledgedSrcSize ?? -1, one = opts?.rejectGarbageAfterEnd ? 1 : 0;
   let ctx = 0;
   Porffor.c`{
   porf_z *s = calloc(1, sizeof(porf_z));
   s->mode = (i32)porf_jv_val(${mode});
+  s->one = porf_jv_val(${one}) != 0;
   s->dict_len = (size_t)porf_jv_val(${length});
   s->dict = malloc(s->dict_len + 1);
   memcpy(s->dict, porf_node_u8(${dictionary}), s->dict_len);
@@ -350,6 +355,7 @@ const flushiness = [ 0, 2, 3, 4, 5, 1 ];
 class ZlibBase extends Transform {
   constructor(opts, mode) {
     if (opts?.maxOutputLength !== undefined) validateNumber(opts.maxOutputLength, 'options.maxOutputLength', 1);
+    if (opts?.rejectGarbageAfterEnd !== undefined) validateBoolean(opts.rejectGarbageAfterEnd, 'options.rejectGarbageAfterEnd');
     const ctx = newContext(mode, opts);
     super({ autoDestroy: true, ...opts, encoding: null, objectMode: false, writableObjectMode: false, decodeStrings: true });
     const zlib = mode <= UNZIP;
@@ -371,6 +377,7 @@ class ZlibBase extends Transform {
     this._defaultFullFlushFlag = zlib ? Z_FULL_FLUSH : 1;
     this._info = opts?.info;
     this._maxOutputLength = opts?.maxOutputLength ?? Infinity;
+    this._rejectGarbageAfterEnd = opts?.rejectGarbageAfterEnd === true;
     this._writing = false;
     this._pendingClose = false;
   }
@@ -501,7 +508,14 @@ const processResult = self => {
   }
 
   // input left over after the end of the stream
-  if (self._availIn > 0) self.push(null);
+  if (self._availIn > 0) {
+    if (self._rejectGarbageAfterEnd) {
+      const err = errTrailingJunkAfterStreamEnd();
+      self.destroy(err);
+      return callback(err);
+    }
+    self.push(null);
+  }
   self._chunk = null;
   callback();
 };
@@ -538,6 +552,7 @@ const processChunkSync = (self, chunk, flushFlag) => {
   }
   self.bytesWritten = inOff;
   closeEngine(self);
+  if (availIn > 0 && self._rejectGarbageAfterEnd) throw errTrailingJunkAfterStreamEnd();
   return buffers.length === 1 ? buffers[0] : Buffer.concat(buffers);
 };
 

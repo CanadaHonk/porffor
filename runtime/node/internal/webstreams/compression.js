@@ -45,6 +45,6 @@ export class CompressionStream extends ZlibStream {
 export class DecompressionStream extends ZlibStream {
   constructor(format) {
     if (!decompressors[format]) throw errInvalidArgValue('format', format);
-    super(decompressors[format]());
+    super(decompressors[format]({ rejectGarbageAfterEnd: true }));
   }
 }
