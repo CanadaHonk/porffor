@@ -1035,10 +1035,16 @@ export default (entrySource, entryFile, opts = {}) => {
       else if (!mod.deps.includes(d)) mod.deps.push(d);
     return d;
   };
-  const asyncGraph = (mod, seen = new Set()) => {
-    if (seen.has(mod)) return false;
-    seen.add(mod);
-    return mod.esm && (hasTopLevelAwait(mod.body) || mod.deps.some(d => asyncGraph(d, seen)));
+  const asyncGraph = mod => {
+    if (mod.asyncGraph != null) return mod.asyncGraph;
+    const seen = new Set([ mod ]);
+    for (const x of seen) {
+      if (!x.esm || x.asyncGraph === false) continue;
+      if (x.asyncGraph || hasTopLevelAwait(x.body)) return mod.asyncGraph = true;
+      for (const d of x.deps) seen.add(d);
+    }
+    for (const x of seen) x.asyncGraph = false;
+    return false;
   };
   // names node's cjs-module-lexer finds, through reexported modules too
   const cjsReexported = mod => mod.cjsExports.reexports.flatMap(spec => {
