@@ -6528,6 +6528,12 @@ ${sti}i32 porf_loose_eq_raw(jsval a, jsval b) {
   return 0;
 }
 
+// number entries of an array, for qsort
+${sti}int porf_num_cmp(const void* a, const void* b) {
+  const f64 x = porf_unpack(*(const jsbits*)a).val, y = porf_unpack(*(const jsbits*)b).val;
+  return (x > y) - (x < y);
+}
+
 // === : numbers as f64, strings by content, else identity
 ${sti}i32 porf_strict_eq(jsval a, jsval b) {
   if (porf_jv_is_num(a)) return porf_jv_is_num(b) && a.val == b.val;

@@ -66,6 +66,8 @@ export const __Porffor_object_ownKeys = (_obj: any, kind: i32): any[] => {
     const size: i32 = __Porffor_object_size(obj);
 
     if (wantIndices) {
+      let last: i32 = denseLen == 0 ? 0 : indices[denseLen - 1];
+      let sorted: boolean = true;
       for (let n: i32 = 0; n < size; n++) {
         const key: any = __Porffor_object_slotKey(obj, n);
         if (Porffor.type(key) == Porffor.TYPES.symbol) continue;
@@ -73,15 +75,14 @@ export const __Porffor_object_ownKeys = (_obj: any, kind: i32): any[] => {
 
         const index: i32 = __Porffor_array_propertyKeyIndex(key);
         if (index != -1) {
-          // insertion sort into the (mostly sorted) index list
-          let k: i32 = indicesLen++;
-          while (k > 0) {
-            if (indices[k - 1] < index) break;
-            indices[k] = indices[k - 1];
-            k--;
-          }
-          indices[k] = index;
+          if (index < last) sorted = false;
+          last = index;
+          indices[indicesLen++] = index;
         }
+      }
+      if (!sorted) {
+        const entries: i32 = Porffor.IR.loadI32(indices, 4);
+        Porffor.c`qsort(MEM + (u32)${entries}, (size_t)${indicesLen}, sizeof(jsbits), porf_num_cmp);`;
       }
     }
 
