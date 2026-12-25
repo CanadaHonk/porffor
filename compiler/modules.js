@@ -2040,9 +2040,17 @@ export default (entrySource, entryFile, opts = {}) => {
     const tree = indexRefs(x, targets);
     if (tree) statements.set(x, { targets, tree });
   }
+  // declarations go once only they mention their name
+  const decls = Object.create(null), unused = [];
+  const checkUnused = name => {
+    const x = decls[name];
+    if (x && refs[name] <= (x.declarations?.[0].init?.id?.name === name ? 2 : 1)) unused.push(name);
+  };
   const unref = ({ node, list }) => {
-    if (node.type === 'Identifier') refs[node.name]--;
-    else for (const x of list) unref(x);
+    if (node.type === 'Identifier') {
+      refs[node.name]--;
+      checkUnused(node.name);
+    } else for (const x of list) unref(x);
   };
   const remove = x => {
     const item = statements.get(x);
@@ -2130,20 +2138,23 @@ export default (entrySource, entryFile, opts = {}) => {
   const cryptoMod = modules.get(RUNTIME_ROOT + '/node/crypto.js');
   const randomBytes = cryptoMod && globalName(cryptoMod, 'randomBytes');
   const globalsUnit = order.find(mod => mod.file === RUNTIME_ROOT + '/node/internal/globals.js')?.id;
+  for (const x of body) {
+    const name = declName(x, srcs[x._unit] ?? '');
+    if (name?.includes('#m')) decls[name] = x;
+  }
+  for (const name in decls) checkUnused(name);
   for (let dropped = true; dropped;) {
     dropped = shakeExports();
-    for (let again = true; again;) {
-      again = false;
-      let w = 0;
-      for (let i = 0; i < body.length; i++) {
-        const x = body[i], name = declName(x, srcs[x._unit] ?? '');
-        const self = x.declarations?.[0].init?.id?.name === name ? 2 : 1;
-        if (!name?.includes('#m') || refs[name] > self) { body[w++] = x; continue; }
-        remove(x);
-        again = dropped = true;
-      }
-      body.length = w;
+    while (unused.length > 0) {
+      const name = unused.pop(), x = decls[name];
+      if (!x) continue;
+      decls[name] = null;
+      x._dead = dropped = true;
+      remove(x);
     }
+    let w = 0;
+    for (let i = 0; i < body.length; i++) if (!body[i]._dead) body[w++] = body[i];
+    body.length = w;
   }
 
   // runtime and side effect free package code kept by reachability: decls wait for a reference, modules for a read of their names, members for their key
