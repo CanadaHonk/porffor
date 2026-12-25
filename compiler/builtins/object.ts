@@ -533,19 +533,6 @@ export const __Object_getOwnPropertyDescriptor = (obj: any, prop: any): object|u
       return out;
     }
 
-    if (Porffor.type(obj) == Porffor.TYPES.function) {
-      // hack: function .name and .length
-      const v: any = obj[p];
-      if (v != null) {
-        const out: object = {};
-        out.value = v;
-        out.writable = false;
-        out.enumerable = false;
-        out.configurable = true;
-        return out;
-      }
-    }
-
     return undefined;
   }
 
