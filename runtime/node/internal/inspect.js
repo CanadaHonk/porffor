@@ -5,7 +5,7 @@ import { setInspect } from './errors.js';
 const customInspect = Symbol.for('nodejs.util.inspect.custom');
 
 const defaultOptions = {
-  showHidden: false, depth: 2, colors: false, customInspect: true, maxArrayLength: 100, maxStringLength: 10000, breakLength: 80, compact: 3, sorted: false
+  showHidden: false, depth: 2, colors: false, customInspect: true, maxArrayLength: 100, maxStringLength: 10000, breakLength: 80, compact: 3, sorted: false, getters: false
 };
 
 const styles = Object.assign(Object.create(null), {
@@ -238,6 +238,26 @@ const formatPromise = (ctx, value, recurseTimes) => {
   return [ state === 2 ? `${ctx.stylize('<rejected>', 'special')} ${str}` : str ];
 };
 
+const formatGetter = (ctx, value, recurseTimes, desc) => {
+  const label = desc.set !== undefined ? 'Getter/Setter' : 'Getter';
+  if (ctx.getters !== true && ctx.getters !== (desc.set !== undefined ? 'set' : 'get')) return ctx.stylize(`[${label}]`, 'special');
+
+  let result;
+  ctx.indentationLvl += 2;
+  try {
+    const got = desc.get.call(value);
+    if ((typeof got === 'object' && got !== null) || typeof got === 'function') {
+      return `${ctx.stylize(`[${label}]`, 'special')} ${formatValue(ctx, got, recurseTimes)}`;
+    }
+    result = formatValue(ctx, got, recurseTimes);
+  } catch (err) {
+    result = `<Inspection threw (${formatValue(ctx, err, recurseTimes)})>`;
+  } finally {
+    ctx.indentationLvl -= 2;
+  }
+  return `${ctx.stylize(`[${label}:`, 'special')} ${result}${ctx.stylize(']', 'special')}`;
+};
+
 const formatProperty = (ctx, value, recurseTimes, key, type, desc = Object.getOwnPropertyDescriptor(value, key) ?? { value: value[key], enumerable: false }) => {
   let str, extra = ' ';
   if (desc.value !== undefined) {
@@ -247,7 +267,7 @@ const formatProperty = (ctx, value, recurseTimes, key, type, desc = Object.getOw
     if (diff === 3 && ctx.breakLength < removeColors(str).length) extra = `\n${' '.repeat(ctx.indentationLvl)}`;
     ctx.indentationLvl -= diff;
   } else if (desc.get !== undefined) {
-    str = ctx.stylize(desc.set !== undefined ? '[Getter/Setter]' : '[Getter]', 'special');
+    str = formatGetter(ctx, value, recurseTimes, desc);
   } else if (desc.set !== undefined) {
     str = ctx.stylize('[Setter]', 'special');
   } else {
