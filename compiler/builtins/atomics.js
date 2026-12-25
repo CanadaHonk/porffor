@@ -1,5 +1,6 @@
 export default () => {
-  let out = `
+  let out = `// @porf --closures
+
 export const __Atomics_isLockFree = (size: any): boolean => {
   switch (ecma262.ToIntegerOrInfinity(size)) {
     case 1:
@@ -129,11 +130,24 @@ export const __Atomics_wait = (ta: any, index: any, value: any, timeout: any): a
   return 'timed-out';
 };
 
+// pending waitAsync calls, oldest first: [ typed array, byte index in its buffer, promise, timeout canceller ]
+const asyncWaiters: any[] = [];
+
+// (callback, ms) => canceller, from the event loop
+let startWaitTimer: any = undefined;
+export const __Porffor_atomics_setWaitTimer = (start: any): void => {
+  startWaitTimer = start;
+};
+
+export const __Porffor_atomics_byteIndex = (ta: any, i: number): number =>
+  Porffor.IR.loadI32(ta, 8) + i * (Porffor.type(ta) == Porffor.TYPES.bigint64array ? 8 : 4);
+
 export const __Atomics_waitAsync = (ta: any, index: any, value: any, timeout: any): object => {
   __Porffor_atomics_validate(ta, true, false);
   if (!__Porffor_arraybuffer_isShared(__Porffor_typedArray_buffer(ta))) throw new TypeError('Atomics.waitAsync requires a shared typed array');
 
-  const t: number = __Porffor_atomics_waitTimeout(ta, index, value, timeout);
+  const i: number = __Porffor_atomics_index(ta, index, true, false);
+  const t: number = __Porffor_atomics_waitTimeout(ta, i, value, timeout);
   const out: object = {};
   if (t < 0) {
     out.async = false;
@@ -142,17 +156,54 @@ export const __Atomics_waitAsync = (ta: any, index: any, value: any, timeout: an
     out.async = false;
     out.value = 'timed-out';
   } else {
+    const promise: any = __Porffor_promise_create();
+    const waiter: any[] = Porffor.array.new(4);
+    waiter[0] = ta;
+    waiter[1] = __Porffor_atomics_byteIndex(ta, i);
+    waiter[2] = promise;
+    waiter[3] = undefined;
+    Porffor.array.fastPush(asyncWaiters, waiter);
+    // only notify settles it without an event loop
+    if (t != Infinity && startWaitTimer !== undefined) waiter[3] = startWaitTimer((): void => {
+      let kept: i32 = 0;
+      for (let n: i32 = 0; n < asyncWaiters.length; n++) {
+        if (asyncWaiters[n] !== waiter) asyncWaiters[kept++] = asyncWaiters[n];
+      }
+      asyncWaiters.length = kept;
+      __Porffor_promise_resolve('timed-out', promise);
+    }, t);
+
     out.async = true;
-    out.value = __Porffor_promise_create();
+    out.value = promise;
   }
 
   return out;
 };
 
 export const __Atomics_notify = (ta: any, index: any, count: any): number => {
-  __Porffor_atomics_index(ta, index, true, false);
-  if (Porffor.type(count) != Porffor.TYPES.undefined) ecma262.ToIntegerOrInfinity(count);
-  return 0;
+  const i: number = __Porffor_atomics_index(ta, index, true, false);
+  let max: number = Infinity;
+  if (Porffor.type(count) != Porffor.TYPES.undefined) max = ecma262.ToIntegerOrInfinity(count);
+
+  let woken: number = 0;
+  if (Porffor.comptime.flag\`hasFunc.__Atomics_waitAsync\`) {
+    const at: number = __Porffor_atomics_byteIndex(ta, i);
+    let kept: i32 = 0;
+    for (let n: i32 = 0; n < asyncWaiters.length; n++) {
+      const waiter: any[] = asyncWaiters[n];
+      if (woken >= max || waiter[1] != at || __Porffor_typedArray_buffer(waiter[0]) != __Porffor_typedArray_buffer(ta)) {
+        asyncWaiters[kept++] = waiter;
+        continue;
+      }
+
+      woken++;
+      const cancel: any = waiter[3];
+      if (cancel !== undefined) cancel();
+      __Porffor_promise_resolve('ok', waiter[2]);
+    }
+    asyncWaiters.length = kept;
+  }
+  return woken;
 };
 
 export const __Atomics_pause = (n: any = undefined): void => {

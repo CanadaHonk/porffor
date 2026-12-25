@@ -20,6 +20,7 @@ import http from './http.js' with { type: 'text' };
 import http2 from './http2.js' with { type: 'text' };
 import https from './https.js' with { type: 'text' };
 import inspector from './inspector.js' with { type: 'text' };
+import internalAtomics from './internal/atomics.js' with { type: 'text' };
 import internalBlob from './internal/blob.js' with { type: 'text' };
 import internalBlocklist from './internal/blocklist.js' with { type: 'text' };
 import internalBytes from './internal/bytes.js' with { type: 'text' };
@@ -129,6 +130,7 @@ export default {
   [root + 'http2.js']: http2,
   [root + 'https.js']: https,
   [root + 'inspector.js']: inspector,
+  [root + 'internal/atomics.js']: internalAtomics,
   [root + 'internal/blob.js']: internalBlob,
   [root + 'internal/blocklist.js']: internalBlocklist,
   [root + 'internal/bytes.js']: internalBytes,
@@ -257,6 +259,7 @@ export const globals = {
   PerformanceEntry: [ 'perf_hooks', 'PerformanceEntry' ],
   PerformanceMark: [ 'perf_hooks', 'PerformanceMark' ],
   PerformanceMeasure: [ 'perf_hooks', 'PerformanceMeasure' ],
+  'Atomics.waitAsync': [ 'internal/atomics' ],
   'Error.captureStackTrace': [ 'internal/web', 'captureStackTrace' ],
   ReadableStream: [ 'internal/webstreams/readablestream', 'ReadableStream' ],
   ReadableStreamDefaultReader: [ 'internal/webstreams/readablestream', 'ReadableStreamDefaultReader' ],
