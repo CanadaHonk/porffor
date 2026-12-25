@@ -416,6 +416,91 @@ for (const prop of STRPROPS) {
 }
 console.error(`string properties: ${strBytes.length} bytes`);
 
+console.error('building normalization data...');
+// single step decompositions: page and record unit counts, then runs of cps with the same flags (gap, flags, length - 1, deltas per column)
+// flags: 1 compat, 2 not composed back, then mapping length - 1. deltas are from the last run's column, 1 repeats: delta, count - 3
+// then ccc runs (gap, length - 1, ccc), 0 for starters that can follow in a composition
+const normBytes = [];
+{
+  const ucd = async file => (await (await fetch(`https://www.unicode.org/Public/${UNICODE_VERSION}/ucd/${file}`)).text()).split('\n').map(x => x.split('#')[0].trim()).filter(x => x);
+  const excluded = new Set((await ucd('CompositionExclusions.txt')).map(x => parseInt(x, 16)));
+  const ccc = new Map(), decomps = [];
+  for (const line of await ucd('UnicodeData.txt')) {
+    const [ hex, , , cls, , mapping ] = line.split(';'), cp = parseInt(hex, 16);
+    if (cls !== '0') ccc.set(cp, +cls);
+    if (mapping) decomps.push({ cp, compat: mapping[0] === '<', cps: mapping.replace(/^<.*> /, '').split(' ').map(x => parseInt(x, 16)) });
+  }
+
+  const pages = new Set(), runs = [], cccStarters = new Map();
+  let units = 1;
+  for (const x of decomps) {
+    const composes = !x.compat && x.cps.length === 2 && !excluded.has(x.cp) && !ccc.has(x.cp) && !ccc.has(x.cps[0]);
+    if (composes && !ccc.has(x.cps[1])) cccStarters.set(x.cps[1], 0);
+    if (x.compat && ccc.has(x.cp)) throw new Error('compat decomposition with a ccc');
+
+    x.flags = x.compat | !composes << 1 | (x.cps.length - 1) << 2;
+    units += 1 + x.cps.length;
+    pages.add(x.cp >> 8);
+    const last = runs.at(-1);
+    if (last && last[0].flags === x.flags && last.at(-1).cp === x.cp - 1) last.push(x);
+      else runs.push([ x ]);
+  }
+  // hangul vowels and trailing consonants
+  for (let i = 0; i < 21; i++) cccStarters.set(0x1161 + i, 0);
+  for (let i = 1; i < 28; i++) cccStarters.set(0x11A7 + i, 0);
+
+  const mapped = new Set(decomps.map(x => x.cp)), cccRuns = [];
+  for (const [ cp, cls ] of [ ...ccc, ...cccStarters ].filter(x => !mapped.has(x[0])).sort((a, b) => a[0] - b[0])) {
+    pages.add(cp >> 8);
+    const last = cccRuns.at(-1);
+    if (last && last.cls === cls && last.end === cp - 1) last.end = cp;
+      else {
+        cccRuns.push({ start: cp, end: cp, cls });
+        units++;
+      }
+  }
+  if (pages.size > 255 || units > 0xffff || Math.max(...pages) >= 0x300) throw new Error('normalization data does not fit its tables');
+
+  varint(normBytes, pages.size);
+  varint(normBytes, units);
+  varint(normBytes, runs.length);
+  const column = new Array(18).fill(0);
+  let end = 0;
+  for (const run of runs) {
+    varint(normBytes, run[0].cp - end);
+    varint(normBytes, run[0].flags);
+    varint(normBytes, run.length - 1);
+    end = run.at(-1).cp + 1;
+    for (let j = 0; j < run[0].cps.length; j++) {
+      const deltas = run.map(x => {
+        const delta = zigzag(x.cps[j] - column[j]);
+        column[j] = x.cps[j];
+        return delta;
+      });
+      for (let i = 0; i < deltas.length;) {
+        let n = 1;
+        while (deltas[i + n] === deltas[i]) n++;
+        if (n > 2) {
+          normBytes.push(1);
+          varint(normBytes, deltas[i]);
+          varint(normBytes, n - 3);
+        } else for (let k = 0; k < n; k++) varint(normBytes, deltas[i] && deltas[i] + 1);
+        i += n;
+      }
+    }
+  }
+
+  varint(normBytes, cccRuns.length);
+  end = 0;
+  for (const x of cccRuns) {
+    varint(normBytes, x.start - end);
+    varint(normBytes, x.end - x.start);
+    normBytes.push(x.cls);
+    end = x.end + 1;
+  }
+  console.error(`normalization: ${decomps.length} decompositions, ${pages.size} pages, ${units} units, ${normBytes.length} bytes`);
+}
+
 // property name directory: "name=code" entries joined by ';', code b<idx> = binary prop, g<hex> = gc mask
 
 const GC_LONG = {
@@ -502,9 +587,11 @@ export const __Porffor_regex_ucdScx = (): bytestring => ${wrap(escStr(scxBytes))
 export const __Porffor_regex_ucdScDir = (): bytestring => ${wrap(scDirStr)};
 
 export const __Porffor_regex_ucdStrs = (): bytestring => ${wrap(escStr(strBytes))};
+
+export const __Porffor_regex_ucdNorm = (): bytestring => ${wrap(escStr(normBytes))};
 `;
 
-const total = gcBytes.length + propBytes.length + propOffsetsBytes.length + dirStr.length + foldEnc.bytes.length + canonEnc.bytes.length + upperEnc.bytes.length + upperEnc.specials.length + lowerEnc.bytes.length + lowerEnc.specials.length + casedBytes.length + caseIgnorableBytes.length + scBytes.length + scxBytes.length + scDirStr.length + strBytes.length;
+const total = gcBytes.length + propBytes.length + propOffsetsBytes.length + dirStr.length + foldEnc.bytes.length + canonEnc.bytes.length + upperEnc.bytes.length + upperEnc.specials.length + lowerEnc.bytes.length + lowerEnc.specials.length + casedBytes.length + caseIgnorableBytes.length + scBytes.length + scxBytes.length + scDirStr.length + strBytes.length + normBytes.length;
 console.error(`total data: ${total} bytes (${(total / 1024).toFixed(1)}KB)`);
 
 fs.writeFileSync(new URL('../builtins/regexp_unicode.ts', import.meta.url), out);

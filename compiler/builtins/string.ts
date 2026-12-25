@@ -1515,21 +1515,295 @@ export const __ByteString_prototype_split = function (this: bytestring, separato
 };
 
 
-// todo: unicode normalization
-export const __Porffor_string_normalizeForm = (form: any): void => {
-  if (Porffor.type(form) == Porffor.TYPES.undefined) return;
-  form = ecma262.ToString(form);
-  if (form != 'NFC' && form != 'NFD' && form != 'NFKC' && form != 'NFKD') throw new RangeError('Invalid normalization form');
+// decoded normalization data: page number per cp >> 8 (u8), pages of record indices (u16),
+// records (i32 mapping length << 10 | not composed back << 9 | compat << 8 | ccc, then its cps), hash of composed cps (i32)
+let __Porffor_string_normData: any = 0;
+let __Porffor_string_normPages: i32 = 0;
+let __Porffor_string_normRecords: i32 = 0;
+let __Porffor_string_normPairs: i32 = 0;
+let __Porffor_string_normPos: i32 = 0;
+
+export const __Porffor_string_normVarint = (): i32 => {
+  let v: i32 = 0;
+  let shift: i32 = 0;
+  while (true) {
+    const b: i32 = Porffor.IR.loadU8(__Porffor_string_normPos, 0);
+    __Porffor_string_normPos += 1;
+    v |= (b & 127) << shift;
+    if (b < 128) return v;
+    shift += 7;
+  }
 };
 
-export const __String_prototype_normalize = function (this: string, form: any = undefined) {
-  __Porffor_string_normalizeForm(form);
-  return this;
+export const __Porffor_string_normSetRecord = (cp: i32, index: i32): void => {
+  const data: i32 = Porffor.IR.ptr(__Porffor_string_normData);
+  let page: i32 = Porffor.IR.loadU8(data + (cp >> 8), 0);
+  if (page == 0) {
+    page = ++__Porffor_string_normPages;
+    Porffor.IR.storeU8(data + (cp >> 8), 0, page);
+  }
+  Porffor.IR.storeU16(data + 768 + page * 512 + (cp & 255) * 2, 0, index);
 };
-export const __ByteString_prototype_normalize = function (this: bytestring, form: any = undefined) {
-  __Porffor_string_normalizeForm(form);
-  return this;
+
+// address of cp's record, an empty one for most
+export const __Porffor_string_normRecord = (cp: i32): i32 => {
+  if (cp >= 0x30000) return __Porffor_string_normRecords;
+  const data: i32 = Porffor.IR.ptr(__Porffor_string_normData);
+  return __Porffor_string_normRecords + Porffor.IR.loadU16(data + 768 + Porffor.IR.loadU8(data + (cp >> 8), 0) * 512 + (cp & 255) * 2, 0) * 4;
 };
+
+export const __Porffor_string_normPair = (a: i32, b: i32): i32 => (a * 67 + b * 3) & 2047;
+
+// see compiler/gen/unicode.mjs for the encoding
+export const __Porffor_string_normInit = (): void => {
+  if (__Porffor_string_normData != 0) return;
+  __Porffor_string_normPos = Porffor.IR.ptr(__Porffor_regex_ucdNorm()) + 4;
+  const pagesSize: i32 = 768 + (__Porffor_string_normVarint() + 1) * 512;
+  const recordsSize: i32 = __Porffor_string_normVarint() * 4;
+  __Porffor_string_normData = __Porffor_regex_alloc(pagesSize + recordsSize + 2048 * 4);
+  const data: i32 = Porffor.IR.ptr(__Porffor_string_normData);
+  Porffor.IR.fill(data, 0, pagesSize + recordsSize + 2048 * 4);
+  __Porffor_string_normRecords = data + pagesSize;
+  __Porffor_string_normPairs = data + pagesSize + recordsSize;
+
+  const column: i32 = Porffor.malloc(18 * 4);
+  Porffor.IR.fill(column, 0, 18 * 4);
+  let next: i32 = 1;
+  let cp: i32 = 0;
+  for (let runs: i32 = __Porffor_string_normVarint(); runs > 0; runs--) {
+    cp += __Porffor_string_normVarint();
+    const flags: i32 = __Porffor_string_normVarint();
+    const count: i32 = __Porffor_string_normVarint() + 1;
+    const len: i32 = (flags >> 2) + 1;
+    for (let i: i32 = 0; i < count; i++) {
+      __Porffor_string_normSetRecord(cp + i, next + i * (len + 1));
+      Porffor.IR.storeI32(__Porffor_string_normRecords + (next + i * (len + 1)) * 4, 0, len << 10 | (flags & 3) << 8);
+    }
+
+    for (let j: i32 = 0; j < len; j++) {
+      let x: i32 = Porffor.IR.loadI32(column + j * 4, 0);
+      let delta: i32 = 0;
+      let repeats: i32 = 0;
+      for (let i: i32 = 0; i < count; i++) {
+        if (repeats > 0) repeats--;
+          else {
+            delta = __Porffor_string_normVarint();
+            if (delta == 1) {
+              delta = __Porffor_string_normVarint();
+              repeats = __Porffor_string_normVarint() + 2;
+            } else if (delta > 0) delta--;
+          }
+
+        if (delta & 1) x -= (delta + 1) >> 1;
+          else x += delta >> 1;
+        Porffor.IR.storeI32(__Porffor_string_normRecords + (next + i * (len + 1) + j) * 4, 4, x);
+      }
+      Porffor.IR.storeI32(column + j * 4, 0, x);
+    }
+
+    if ((flags & 3) == 0) for (let i: i32 = 0; i < count; i++) {
+      const record: i32 = __Porffor_string_normRecord(cp + i);
+      let slot: i32 = __Porffor_string_normPair(Porffor.IR.loadI32(record, 4), Porffor.IR.loadI32(record, 8));
+      while (Porffor.IR.loadI32(__Porffor_string_normPairs + slot * 4, 0) != 0) slot = (slot + 1) & 2047;
+      Porffor.IR.storeI32(__Porffor_string_normPairs + slot * 4, 0, cp + i);
+    }
+
+    next += count * (len + 1);
+    cp += count;
+  }
+
+  cp = 0;
+  for (let runs: i32 = __Porffor_string_normVarint(); runs > 0; runs--) {
+    cp += __Porffor_string_normVarint();
+    const end: i32 = cp + __Porffor_string_normVarint() + 1;
+    // starters here can follow in a composition
+    const ccc: i32 = Porffor.IR.loadU8(__Porffor_string_normPos, 0);
+    __Porffor_string_normPos += 1;
+    Porffor.IR.storeI32(__Porffor_string_normRecords + next * 4, 0, 0x200 | ccc);
+    for (; cp < end; cp++) __Porffor_string_normSetRecord(cp, next);
+    next++;
+  }
+};
+
+// buffer: count, capacity, then cp << 8 | ccc in canonical order, moves to grow
+export const __Porffor_string_normPush = (_buffer: i32, cp: i32, ccc: i32): i32 => {
+  let buffer: i32 = _buffer;
+  let i: i32 = Porffor.IR.loadI32(buffer, 0);
+  if (i == Porffor.IR.loadI32(buffer, 4)) {
+    buffer = Porffor.malloc(8 + i * 8);
+    Porffor.IR.copy(buffer, _buffer, 8 + i * 4);
+    Porffor.IR.storeI32(buffer, 4, i * 2);
+  }
+  Porffor.IR.storeI32(buffer, 0, i + 1);
+
+  if (ccc != 0) while (i > 0) {
+    const last: i32 = Porffor.IR.loadI32(buffer + i * 4, 4);
+    if ((last & 255) <= ccc) break;
+    Porffor.IR.storeI32(buffer + i * 4, 8, last);
+    i--;
+  }
+  Porffor.IR.storeI32(buffer + i * 4, 8, cp << 8 | ccc);
+  return buffer;
+};
+
+export const __Porffor_string_normDecompose = (_buffer: i32, cp: i32, compat: boolean): i32 => {
+  let buffer: i32 = _buffer;
+  if (Porffor.fastAnd(cp >= 0xAC00, cp <= 0xD7A3)) {
+    const s: i32 = cp - 0xAC00;
+    const t: i32 = s % 28;
+    buffer = __Porffor_string_normPush(buffer, 0x1100 + Math.floor(s / 588), 0);
+    buffer = __Porffor_string_normPush(buffer, 0x1161 + Math.floor((s % 588) / 28), 0);
+    if (t != 0) buffer = __Porffor_string_normPush(buffer, 0x11A7 + t, 0);
+    return buffer;
+  }
+
+  const record: i32 = __Porffor_string_normRecord(cp);
+  const flags: i32 = Porffor.IR.loadI32(record, 0);
+  const len: i32 = flags >> 10;
+  if (len == 0 || ((flags & 0x100) != 0 && !compat)) return __Porffor_string_normPush(buffer, cp, flags & 255);
+  for (let i: i32 = 0; i < len; i++) buffer = __Porffor_string_normDecompose(buffer, Porffor.IR.loadI32(record + i * 4, 4), compat);
+  return buffer;
+};
+
+// 0 if a and b do not compose
+export const __Porffor_string_normCompose = (a: i32, b: i32): i32 => {
+  if (Porffor.fastAnd(a >= 0x1100, a <= 0x1112, b >= 0x1161, b <= 0x1175)) return 0xAC00 + ((a - 0x1100) * 21 + (b - 0x1161)) * 28;
+  if (Porffor.fastAnd(a >= 0xAC00, a <= 0xD7A3, b >= 0x11A8, b <= 0x11C2)) return (a - 0xAC00) % 28 == 0 ? a + (b - 0x11A7) : 0;
+
+  let slot: i32 = __Porffor_string_normPair(a, b);
+  while (true) {
+    const cp: i32 = Porffor.IR.loadI32(__Porffor_string_normPairs + slot * 4, 0);
+    if (cp == 0) return 0;
+    const record: i32 = __Porffor_string_normRecord(cp);
+    if (Porffor.fastAnd(Porffor.IR.loadI32(record, 4) == a, Porffor.IR.loadI32(record, 8) == b)) return cp;
+    slot = (slot + 1) & 2047;
+  }
+};
+
+export const __Porffor_string_cpAt = (str: string, i: i32): i32 => {
+  const c: i32 = str.charCodeAt(i);
+  if (Porffor.fastAnd(c >= 0xD800, c <= 0xDBFF, i + 1 < str.length)) {
+    const lo: i32 = str.charCodeAt(i + 1);
+    if (Porffor.fastAnd(lo >= 0xDC00, lo <= 0xDFFF)) return 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00);
+  }
+  return c;
+};
+
+// may miss some normalized strings
+export const __Porffor_string_isNormalized = (str: string, i: i32, compat: boolean, compose: boolean): boolean => {
+  const len: i32 = str.length;
+  for (; i < len; i++) {
+    const cp: i32 = __Porffor_string_cpAt(str, i);
+    if (cp > 0xFFFF) i++;
+    if (Porffor.fastAnd(!compose, cp >= 0xAC00, cp <= 0xD7A3)) return false;
+    let record: i32 = __Porffor_string_normRecord(cp);
+    let flags: i32 = Porffor.IR.loadI32(record, 0);
+    while (flags != 0) {
+      if (compat || !compose || (flags & 0x300) != 0) return false;
+      // composed, but its first part could follow in another composition
+      record = __Porffor_string_normRecord(Porffor.IR.loadI32(record, 4));
+      flags = Porffor.IR.loadI32(record, 0);
+    }
+  }
+  return true;
+};
+
+export const __Porffor_string_normalize = (_str: any, form: any): any => {
+  let compat: boolean = false;
+  let compose: boolean = true;
+  if (form !== undefined) {
+    form = ecma262.ToString(form);
+    compat = form == 'NFKC' || form == 'NFKD';
+    compose = form == 'NFC' || form == 'NFKC';
+    if (!compat && !compose && form != 'NFD') throw new RangeError('Invalid normalization form');
+  }
+
+  // the first char the form could change
+  let limit: i32 = 0xC0;
+  if (compat) limit = 0xA0;
+    else if (compose) limit = 0x300;
+
+  const len: i32 = _str.length;
+  let start: i32 = 0;
+  while (start < len && _str.charCodeAt(start) < limit) start++;
+  if (start == len) return _str;
+
+  __Porffor_string_normInit();
+  let str: string = _str;
+  if (Porffor.type(_str) == Porffor.TYPES.bytestring) str = Porffor.bytestringToString(_str);
+  if (__Porffor_string_isNormalized(str, start, compat, compose)) return _str;
+
+  let buffer: i32 = Porffor.malloc(8 + (len + 16) * 4);
+  Porffor.IR.storeI32(buffer, 0, 0);
+  Porffor.IR.storeI32(buffer, 4, len + 16);
+  for (let i: i32 = 0; i < len; i++) {
+    const cp: i32 = __Porffor_string_cpAt(str, i);
+    if (cp > 0xFFFF) i++;
+    if (cp < 0xA0) buffer = __Porffor_string_normPush(buffer, cp, 0);
+      else buffer = __Porffor_string_normDecompose(buffer, cp, compat);
+  }
+
+  let count: i32 = Porffor.IR.loadI32(buffer, 0);
+  if (compose) {
+    const all: i32 = count;
+    let starter: i32 = 0; // address of the last starter
+    let lastCcc: i32 = 0;
+    count = 0;
+    for (let i: i32 = 0; i < all; i++) {
+      const x: i32 = Porffor.IR.loadI32(buffer + i * 4, 8);
+      const ccc: i32 = x & 255;
+      // blocked by a mark of the same or a higher class in between
+      if (starter != 0 && (lastCcc == 0 || lastCcc < ccc)) {
+        const cp: i32 = __Porffor_string_normCompose(Porffor.IR.loadI32(starter, 8) >> 8, x >> 8);
+        if (cp != 0) {
+          Porffor.IR.storeI32(starter, 8, cp << 8);
+          continue;
+        }
+      }
+
+      Porffor.IR.storeI32(buffer + count * 4, 8, x);
+      if (ccc == 0) starter = buffer + count * 4;
+      lastCcc = ccc;
+      count++;
+    }
+  }
+
+  let units: i32 = count;
+  let bits: i32 = 0;
+  for (let i: i32 = 0; i < count; i++) {
+    const cp: i32 = Porffor.IR.loadI32(buffer + i * 4, 8) >> 8;
+    bits |= cp;
+    if (cp > 0xFFFF) units++;
+  }
+
+  if (bits < 0x100) {
+    const out: bytestring = Porffor.malloc(6 + units);
+    for (let i: i32 = 0; i < count; i++) Porffor.IR.storeU8(Porffor.IR.ptr(out) + i, 4, Porffor.IR.loadI32(buffer + i * 4, 8) >> 8);
+    out.length = units;
+    return out;
+  }
+
+  const out: string = Porffor.malloc(6 + units * 2);
+  let ptr: i32 = Porffor.IR.ptr(out);
+  for (let i: i32 = 0; i < count; i++) {
+    let cp: i32 = Porffor.IR.loadI32(buffer + i * 4, 8) >> 8;
+    if (cp > 0xFFFF) {
+      cp -= 0x10000;
+      Porffor.IR.storeU16(ptr, 4, 0xD800 + (cp >> 10));
+      ptr += 2;
+      cp = 0xDC00 + (cp & 0x3FF);
+    }
+    Porffor.IR.storeU16(ptr, 4, cp);
+    ptr += 2;
+  }
+  out.length = units;
+  return out;
+};
+
+// 22.1.3.15 String.prototype.normalize ([ form ])
+// https://tc39.es/ecma262/#sec-string.prototype.normalize
+export const __String_prototype_normalize = function (this: string, form: any = undefined) { return __Porffor_string_normalize(this, form); };
+export const __ByteString_prototype_normalize = function (this: bytestring, form: any = undefined) { return __Porffor_string_normalize(this, form); };
 
 
 // replaced by intl when the program names localeCompare
