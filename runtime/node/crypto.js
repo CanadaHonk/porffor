@@ -13,7 +13,6 @@ Porffor.link`static libcrypto`;
 
 Porffor.c`
 #include <ctype.h>
-#include <sys/random.h>
 #include <openssl/evp.h>
 #include <openssl/err.h>
 #include <openssl/rand.h>
@@ -641,7 +640,7 @@ export const getCipherInfo = (nameOrNid, options) => {
 };
 
 const fillRandom = view => {
-  Porffor.c`for (u32 at = 0, n = porf_crypto_len(${view}); at < n; at += 256) if (getentropy((unsigned char*)porf_crypto_in(${view}) + at, n - at < 256 ? n - at : 256)) abort();`;
+  Porffor.c`if (RAND_bytes_ex(NULL, (unsigned char*)porf_crypto_in(${view}), porf_crypto_len(${view}), 0) <= 0) abort();`;
   return view;
 };
 
