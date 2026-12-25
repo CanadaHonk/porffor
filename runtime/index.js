@@ -15,6 +15,39 @@ if (typeof process === 'undefined' && typeof Deno !== 'undefined') {
 
 const ansi = code => process.stdout.isTTY ? `\x1B[${code}m` : '';
 
+// flag: help text
+const flags = {
+  'O(0|1|2|3)': 'Optimization level (default: 3)',
+  t: 'Force parsing input as TypeScript',
+  d: 'Debug mode (include names and debug logs)',
+  safe: 'Safe mode (error on unsafe Porffor features)'
+};
+const moreFlags = {
+  o: 'Output path',
+  module: 'Parse input as a module (detected like node otherwise)',
+  jN: 'Parallel C compile jobs for module builds (default: CPU count)',
+  'define:a.b=x': 'Replace reads of a.b with x',
+  'alias:pkg=target': 'Resolve pkg to another package or file, or with no target to an empty module',
+  'conditions=a,b': 'Extra package.json export conditions',
+  'include=dir,...': 'Also compile the files in these directories, for computed requires',
+  'expose-gc': 'Define gc()',
+  'no-gc': 'Never collect garbage',
+  'compress-data': 'Compress static data in the output',
+  'compiler=cmd': 'C compiler (default: $CC, or clang or cc)',
+  'cxx=cmd': 'C++ compiler (default: $CXX, or clang++ or c++)',
+  'march=cpu': 'Passed to the C compiler',
+  'flto[=thin]': 'Link time optimization',
+  musl: 'Static x86_64 linux binary, built with zig',
+  s: 'Strip the binary',
+  'no-lld': 'Do not link with lld on linux',
+  'pgo[=/a,/b]': 'Build, train on a run (servers load the given paths), and rebuild with its profile',
+  'pgo-gen[=dir]': 'Build a binary that writes profiles',
+  'pgo-use=path': 'Build with a profile, or a directory of them',
+  'parse-only': 'Stop after parsing',
+  'profile-compiler': 'Log general compiler performance (on by default when compiling to a file)',
+  quiet: 'Do not log'
+};
+
 const help = () => {
   // description + version
   console.log(`${ansi('1;38;2;156;96;224')}Porffor${ansi(0)} is a JavaScript/TypeScript engine/compiler/runtime. ${ansi(2)}(${globalThis.version})${ansi(0)}`);
@@ -37,33 +70,12 @@ const help = () => {
 
   // flags
   console.log(`\n${ansi(1)}${ansi(4)}Flags${ansi(0)}`);
-  for (let [ flag, desc ] of Object.entries({
-    'On': `Optimization level, use -O(0|${ansi(1)}1${ansi(0)}|2|3)`,
-    t: 'Force parsing input as TypeScript',
-    d: 'Debug mode (include names and debug logs)',
-    safe: 'Safe mode (error on unsafe Porffor features)'
-  })) {
-    flag = '-' + flag;
-    if (flag.length > 3) flag = '-' + flag;
-
+  const all = process.argv.includes('all');
+  for (let [ flag, desc ] of Object.entries(all ? { ...flags, ...moreFlags } : flags)) {
+    flag = (/^(?:.|O\(.*|jN)$/.test(flag) ? '-' : '--') + flag;
     console.log(`  ${ansi(1)}${flag}${ansi(0)}${' '.repeat(36 - flag.length)}${desc}`);
   }
-
-  // niche flags
-  if (process.argv.includes('all')) {
-    for (let [ flag, desc ] of Object.entries({
-      'profile-compiler': 'Log general compiler performance (on by default when compiling to a file)',
-      module: 'Parse input as a module (detected like node otherwise)',
-      'jN': 'Parallel C compile jobs for module builds (default: CPU count)',
-    })) {
-      flag = '-' + flag;
-      if (flag.length > 3) flag = '-' + flag;
-
-      console.log(`  ${ansi(1)}${flag}${ansi(0)}${' '.repeat(36 - flag.length)}${desc}`);
-    }
-  } else {
-    console.log(`  ${ansi(90)}(To view all flags use --help all)${ansi(0)}`);
-  }
+  if (!all) console.log(`  ${ansi(90)}(To view all flags use --help all)${ansi(0)}`);
 
   console.log();
   process.exit(0);
@@ -72,9 +84,9 @@ const help = () => {
 const compile = async (source, module, opts) => (await import('../compiler/index.js')).default(source, module, { runtimeImports, runtimeGlobals, ...opts });
 
 // node style: porf [...options] [script.js | -e code | -p code | -] [...args]
-const VALUE_OPTIONS = [ '-e', '--eval', '-p', '--print', '-pe', '-r', '--require', '--import', '--input-type', '-C', '--conditions', '--loader', '--experimental-loader', '--env-file', '--title', '--disable-warning', '--redirect-warnings', '--test-reporter', '--test-reporter-destination', '--watch-path', '--inspect-port' ];
+const VALUE_OPTIONS = [ '-e', '--eval', '-p', '--print', '-pe', '-r', '--require', '--import', '--input-type', '-C', '--conditions', '--loader', '--experimental-loader', '--env-file', '--env-file-if-exists', '--title', '--disable-warning', '--redirect-warnings', '--test-reporter', '--test-reporter-destination', '--watch-path', '--inspect-port' ];
 
-const execArgv = [], prefArgs = [], preload = [], conditions = [];
+const execArgv = [], prefArgs = [], preload = [], conditions = [], envFiles = [];
 let evalSource = null, print = false, check = false, inputType = null;
 const readOptions = (list, record) => {
   let i = 0;
@@ -92,6 +104,9 @@ const readOptions = (list, record) => {
     prefArgs.push(name !== arg && !VALUE_OPTIONS.includes(name) ? arg : name);
 
     switch (name) {
+      case '--env-file': case '--env-file-if-exists':
+        envFiles.push([ value, name === '--env-file' ]);
+        break;
       case '-C': case '--conditions':
         conditions.push(value);
         break;
@@ -220,6 +235,15 @@ try {
   await compile(source, module, { file: entry });
 } catch (e) {
   syntaxError(e, entry);
+}
+
+// set variables win
+for (const [ file, required ] of envFiles.reverse()) {
+  if (fs.existsSync(file)) process.loadEnvFile(file);
+    else if (required) {
+      console.error(`porf: ${file}: not found`);
+      process.exit(9);
+    }
 }
 
 // the program replaces this process, its argv node's: options, then the script, then its arguments

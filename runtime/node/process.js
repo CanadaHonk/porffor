@@ -534,6 +534,10 @@ setCwd(() => process.cwd());
 // node's default 'warning' listener, unless --no-warnings
 let traceHintShown = false;
 if (!execArgv.includes('--no-warnings') && env.NODE_NO_WARNINGS !== '1') process.on('warning', warning => {
+  for (let i = 0; i < execArgv.length; i++) {
+    const option = execArgv[i] === '--disable-warning' ? `--disable-warning=${execArgv[i + 1]}` : execArgv[i];
+    if (option === `--disable-warning=${warning.name}` || option === `--disable-warning=${warning.code}`) return;
+  }
   let message = `(node:${process.pid}) ${warning.code ? `[${warning.code}] ` : ''}${warning}`;
   if (typeof warning.detail === 'string') message += `\n${warning.detail}`;
   if (!traceHintShown) {
