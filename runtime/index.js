@@ -1,4 +1,4 @@
-#!/usr/bin/env -S node --experimental-import-text --disable-warning=ExperimentalWarning
+#!/usr/bin/env -S node --experimental-import-text --disable-warning=ExperimentalWarning --stack-size=7000
 import fs from 'node:fs';
 import { isatty } from 'node:tty';
 import { spawnSync } from 'node:child_process';
