@@ -1,6 +1,6 @@
 import {
   T, K, FX, KNames,
-  N_KIND, N_TYPE, N_FX, N_A, N_B, N_C,
+  irHdr, nKind, nType, nFx, isIrNode, N_A, N_B, N_C, N_D, N_E,
   FN_ASYNC, FN_GENERATOR, FN_ASYNC_GENERATOR,
   CONVERT_RANGE_KNOWN, CONVERT_SIGNED, CONVERT_CHECKED
 } from './ir.js';
@@ -35,13 +35,13 @@ const BIN_PREC = {
 
 // inlining these has little perf benefit and significantly increases binary size
 const NEVER_INLINE = new Set([
-  '__Porffor_object_get_icMiss', '__Porffor_object_set_icMiss', '__Porffor_object_get_withHash', '__Porffor_array_holeGet', '__Porffor_array_undefinedGet',
+  '__Porffor_object_get_icSlow', '__Porffor_object_get_icMiss', '__Porffor_object_set_icMiss', '__Porffor_object_get_withHash', '__Porffor_array_holeGet', '__Porffor_array_undefinedGet',
   '__ecma262_ToNumeric', '__RegExp_prototype_exec'
 ]);
 
 // hot property lookup helpers: inlined into the generic get/set paths
 const ALWAYS_INLINE = new Set([
-  '__Porffor_object_lookup', '__Porffor_object_lookupEntry', '__Porffor_object_hash', '__Porffor_object_underlyingPtr',
+  '__Porffor_object_lookup', '__Porffor_object_lookupEntry', '__Porffor_object_hash', '__Porffor_object_hashAvalanche', '__Porffor_object_underlyingPtr',
   '__Porffor_object_find', '__Porffor_object_shapeFind', '__Porffor_object_shapeDescriptors', '__Porffor_object_valueAt', '__Porffor_object_typeAt',
   '__Porffor_object_slotFlags', '__Porffor_object_slotValue', '__Porffor_object_slotWrite', '__Porffor_object_slotRead', '__Porffor_object_entryIs', '__Porffor_strcmp'
 ]);
@@ -61,14 +61,26 @@ const ryuInv = Array.from({ length: RYU_INV_N }, (_, i) => {
 
 // split builds: about how much C goes in a file, and the biggest function copied into other files to inline
 const SPLIT_BYTES = 128 * 1024;
-const STREAM_FUNCS = 8192;
+// programs with this many functions compile while they render
+export const STREAM_FUNCS = 8192;
 const INLINE_BYTES = 2048;
 
+const cleanIdentRe = /\W/;
+// builtins the c runtime calls
+const RUNTIME_BUILTINS = { toStr: '__ecma262_ToString', iterClose: '__Porffor_iterator_close', fatal: '__Porffor_fatal', compare: '__Porffor_compare', getIc: '__Porffor_object_get_ic' };
+const MATH_UNARY = new Set([ 'abs', 'floor', 'ceil', 'trunc', 'sqrt', 'round', 'nearest', 'touint32' ]);
 const uniqueName = (name, used) => {
-  name = name.replace(/\W/g, '_');
-  while (used.has(name)) name += '_';
-  used.add(name);
-  return name;
+  if (cleanIdentRe.test(name)) name = name.replace(/\W/g, '_');
+  const prev = used[name];
+  if (prev === undefined) {
+    used[name] = name;
+    return name;
+  }
+  let cur = prev + '_';
+  while (used[cur] !== undefined) cur += '_';
+  used[name] = cur;
+  used[cur] = cur;
+  return cur;
 };
 
 // jsval encoding constants (must match runtime header below)
@@ -222,12 +234,12 @@ const f64Lit = value => {
   return `porf_bits_to_f64(0x${hex}ull)`;
 };
 
-export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, prefs = {}, usedTypes = null, units = null, bigints = true }) => {
+export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, prefs = {}, usedTypes = null, units = null, bigints = true, onWrite = null, onFile = null }) => {
   // split: one C file per unit sharing a header, link-time constants as externs
   const split = !!prefs.split;
   const st = split ? '' : 'static ';
 
-  const syms = [], symsUsed = new Set();
+  const syms = [], symsUsed = Object.create(null);
   const globalNames = Object.create(null), globalTypes = Object.create(null);
   for (const g of globals) {
     globalNames[g.name] = uniqueName('g_' + g.name, symsUsed);
@@ -278,7 +290,7 @@ export default ({ funcs, data = [], dataUnits = [], globals = [], entry = null, 
   const needsCoro = f => !!(f && (f.generator || (f.async && f.hasAwait)));
   const isSyncAsync = f => !!(f && f.async && !f.generator && !needsCoro(f));
   const fnFlags = f => f ? (coroFlags(f) | (f.returnType != null ? 1 << 3 : 0) | (f.constr ? 1 << 4 : 0) | (f.constr && !f.strict && !f.internal ? 1 << 6 : 0) | (f._onlyConstr ? 1 << 7 : 0)) : 0;
-  const jsArg = n => n[N_TYPE] === T.jsval ? rx(n, P_COMMA) : `porf_box_num(${rx(n, P_COMMA)})`;
+  const jsArg = n => nType(n) === T.jsval ? rx(n, P_COMMA) : `porf_box_num(${rx(n, P_COMMA)})`;
   const packArg = n => `porf_pack(${jsArg(n)})`;
 
   // dynamic calls with few args pass them in registers to a per-func thunk, found through a table
@@ -336,21 +348,33 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
   // static layout: each unit's data and function records, then name strings, then all-zero segments (not stored)
   const align8 = x => (x + 7) & ~7;
   const dataOffsets = [], fnrecOff = [];
-  const zeroed = data.map(seg => !seg.staticArray && seg.every(b => b === 0));
+  const zeroed = new Uint8Array(data.length);
+  const dataByUnit = Object.create(null);
+  for (let i = 0; i < data.length; i++) {
+    const seg = data[i];
+    let z = 0;
+    if (seg.zero) z = 1;
+    else if (!seg.staticArray) {
+      z = 1;
+      for (let k = 0; k < seg.length; k++) if (seg[k] !== 0) { z = 0; break; }
+    }
+    zeroed[i] = z;
+    const u = dataUnits[i];
+    (dataByUnit[u] ??= []).push(i);
+  }
   let off = 16; // 0 reserved (null), small pad
   // units packed, padding between them would grow the image
-  const unitData = new Map();
-  for (let i = 0; i < data.length; i++) {
-    const list = unitData.get(dataUnits[i]);
-    if (list) list.push(i);
-      else unitData.set(dataUnits[i], [ i ]);
-  }
   const placeData = zero => {
+    const zflag = zero ? 1 : 0;
     for (const u of unitOrder) {
-      for (const i of unitData.get(u) ?? []) {
-        if (zeroed[i] !== zero) continue;
-        dataOffsets[i] = off;
-        off += align8(data[i].length);
+      const idxs = dataByUnit[u];
+      if (idxs) {
+        for (let k = 0; k < idxs.length; k++) {
+          const i = idxs[k];
+          if (zeroed[i] !== zflag) continue;
+          dataOffsets[i] = off;
+          off += align8(data[i].length);
+        }
       }
       if (!zero) for (let i = fnBase[u], n = funcsByUnit.get(u)?.length ?? 0; n > 0; i++, n--) {
         fnrecOff[i] = off;
@@ -382,8 +406,12 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
     if (name.length === 0) { fnNameOff.push(0); continue; }
     if (fnNameAt.has(name)) { fnNameOff.push(fnNameAt.get(name)); continue; }
     fnNameAt.set(name, off);
-    const bytes = [ name.length & 0xff, (name.length >>> 8) & 0xff, (name.length >>> 16) & 0xff, (name.length >>> 24) & 0xff ];
-    for (let k = 0; k < name.length; k++) bytes.push(name.charCodeAt(k) & 0xff);
+    const bytes = new Uint8Array(4 + name.length);
+    bytes[0] = name.length & 0xff;
+    bytes[1] = (name.length >>> 8) & 0xff;
+    bytes[2] = (name.length >>> 16) & 0xff;
+    bytes[3] = (name.length >>> 24) & 0xff;
+    for (let k = 0; k < name.length; k++) bytes[4 + k] = name.charCodeAt(k) & 0xff;
     fnNameOff.push(off);
     fnNameSegs.push({ off, bytes });
     off += align8(bytes.length);
@@ -404,10 +432,11 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
     parts.refs.push(f);
   };
   const partsOf = u => unitParts[u] ??= newParts();
-  let cur = partsOf('main');
+  let cur = partsOf('main'), streamEmit = null;
   let emitBuf = null;
   const emit = s => {
     if (emitBuf) { emitBuf.push(s); return; }
+    if (streamEmit) { streamEmit(s); return; }
     cur.out.push(s);
     if (cur.out.length === 4096) {
       cur.chunks.push(cur.out.join(''));
@@ -424,8 +453,9 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
     return `(porf_fnbase_${u} + ${linkIdx[f.index] - fnBase[u]}u)`;
   };
 
+  const INDENTS = Array.from({ length: 32 }, (_, i) => '\t'.repeat(i));
   let depth = 1;
-  const ind = () => '\t'.repeat(depth);
+  const ind = () => depth < 32 ? INDENTS[depth] : '\t'.repeat(depth);
 
   // break/continue lower to plain C when targeting the innermost breakable, else goto,
   // labels are only emitted when goto'd
@@ -436,32 +466,28 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
   let activeTryDepth = 0;
   let usedLabels = new Set();
 
-  const paren = (s, p, need) => p < need ? `(${s})` : s;
-
-  const isNode = node => Array.isArray(node) && typeof node[0] === 'number' &&
-    KNames[node[0]] !== undefined && node.length === 6;
+  const isNode = isIrNode;
 
   // a naked break here would bind to the enclosing C construct (loops/switches rebind it: don't descend)
   const hasNakedBreak = node => {
     if (!Array.isArray(node)) return false;
     if (isNode(node)) {
-      const k = node[N_KIND];
+      const k = nKind(node);
       if (k === K.Break) return !node[N_A];
       if (k === K.Loop || k === K.TypeSwitch) return false;
-      return hasNakedBreak(node[N_A]) || hasNakedBreak(node[N_B]) || hasNakedBreak(node[N_C]);
+      for (let i = 1; i < node.length; i++) if (hasNakedBreak(node[i])) return true;
+      return false;
     }
-    return node.some(hasNakedBreak);
+    for (let i = 0; i < node.length; i++) if (hasNakedBreak(node[i])) return true;
+    return false;
   };
 
-  const hasKind = (node, kind) => {
+  const hasRawC = node => {
     if (!Array.isArray(node)) return false;
-    if (isNode(node)) {
-      if (node[N_KIND] === kind) return true;
-      return hasKind(node[N_A], kind) || hasKind(node[N_B], kind) || hasKind(node[N_C], kind);
-    }
-    return node.some(x => hasKind(x, kind));
+    if (isNode(node) && nKind(node) === K.RawC) return true;
+    for (let i = 0; i < node.length; i++) if (hasRawC(node[i])) return true;
+    return false;
   };
-  const hasRawC = node => hasKind(node, K.RawC), hasTry = node => hasKind(node, K.Try);
 
   // locals written in a try and read past its longjmp (C11 7.13.2.1p3)
   const tryVolatiles = body => {
@@ -470,30 +496,29 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
     const each = (node, fn) => {
       if (!Array.isArray(node)) return;
       if (!isNode(node)) {
-        for (const x of node) each(x, fn);
+        for (let i = 0; i < node.length; i++) each(node[i], fn);
         return;
       }
-      if (node[N_KIND] === K.Local) return fn(node[N_A], false);
-      if (node[N_KIND] === K.Assign) {
+      const k = nKind(node);
+      if (k === K.Local) return fn(node[N_A], false);
+      if (k === K.Assign) {
         each(node[N_B], fn);
-        if (node[N_A][N_KIND] === K.Local) return fn(node[N_A][N_A], true);
+        if (nKind(node[N_A]) === K.Local) return fn(node[N_A][N_A], true);
         return;
       }
-      each(node[N_A], fn);
-      each(node[N_B], fn);
-      each(node[N_C], fn);
+      for (let i = 1; i < node.length; i++) each(node[i], fn);
       // inline c can also write through any of its references
-      if (node[N_KIND] === K.RawC) for (const ref of node[N_B]) if (ref[N_KIND] === K.Local) fn(ref[N_A], true);
+      if (k === K.RawC) for (const ref of node[N_B]) if (isNode(ref) && nKind(ref) === K.Local) fn(ref[N_A], true);
     };
     each(body, name => refs.set(name, (refs.get(name) ?? 0) + 1));
-
     const findTries = (node, inLoop) => {
       if (!Array.isArray(node)) return;
       if (!isNode(node)) {
-        for (const x of node) findTries(x, inLoop);
+        for (let i = 0; i < node.length; i++) findTries(node[i], inLoop);
         return;
       }
-      if (node[N_KIND] === K.Try) {
+      const k = nKind(node);
+      if (k === K.Try) {
         const inner = new Map(), written = new Set(), liveIn = new Set();
         each(node[N_A], (name, write) => {
           if (!inner.has(name) && !write) liveIn.add(name);
@@ -503,10 +528,8 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
         // expression temps (#61) never outlive a throw
         for (const name of written) if (!/^#\d+$/.test(name) && (refs.get(name) > inner.get(name) || (inLoop && liveIn.has(name)))) out.add(name);
       }
-      const loop = inLoop || node[N_KIND] === K.Loop;
-      findTries(node[N_A], loop);
-      findTries(node[N_B], loop);
-      findTries(node[N_C], loop);
+      const loop = inLoop || k === K.Loop;
+      for (let i = 1; i < node.length; i++) findTries(node[i], loop);
     };
     findTries(body, false);
     return out;
@@ -517,257 +540,341 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
   const guardOf = f => {
     if (guards[f.index] !== undefined) return guards[f.index];
     const s = f.body?.[0];
+    if (isCoro(f) || !isNode(s) || nKind(s) !== K.If || s[N_C]?.length || s[N_B].length !== 1 || !isNode(s[N_B][0]) || nKind(s[N_B][0]) !== K.Return) {
+      return guards[f.index] = null;
+    }
     const params = new Set(f.params.map(p => p.name));
     let size = 0;
     const simple = n => {
       if (!Array.isArray(n)) return true;
-      if (!isNode(n)) return n.every(simple);
-      if (++size > 16 || n[N_KIND] === K.RawC || (n[N_FX] & (FX.call | FX.writeMem | FX.writeLocal)) !== 0) return false;
-      if (n[N_KIND] === K.Local && !params.has(n[N_A])) return false;
-      return simple(n[N_A]) && simple(n[N_B]) && simple(n[N_C]);
+      if (!isNode(n)) {
+        for (let i = 0; i < n.length; i++) if (!simple(n[i])) return false;
+        return true;
+      }
+      const k = nKind(n);
+      if (++size > 16 || k === K.RawC || (nFx(n) & (FX.call | FX.writeMem | FX.writeLocal)) !== 0) return false;
+      if (k === K.Local && !params.has(n[N_A])) return false;
+      for (let i = 1; i < n.length; i++) if (!simple(n[i])) return false;
+      return true;
     };
-    return guards[f.index] = !isCoro(f) && isNode(s) && s[N_KIND] === K.If && !s[N_C]?.length &&
-      s[N_B].length === 1 && isNode(s[N_B][0]) && s[N_B][0][N_KIND] === K.Return && simple(s[N_A]) && simple(s[N_B][0][N_A]) ? s : null;
+    return guards[f.index] = simple(s[N_A]) && simple(s[N_B][0][N_A]) ? s : null;
   };
 
   // code after these in a list is unreachable
   const TERMINATOR_KINDS = new Set([ K.Return, K.Throw, K.ThrowNew, K.Break, K.Continue ]);
 
+  let exprPrec = 0;
   const renderExpr = node => {
-    switch (node[N_KIND]) {
+    const k = nKind(node);
+    switch (k) {
       case K.Const: {
-        const t = node[N_TYPE], v = node[N_A];
-        if (t === T.jsval) return [`porf_box_num(${f64Lit(v)})`, P_POSTFIX]; // number jsval = its f64 bits
-        if (t === T.f64) return [f64Lit(v), v < 0 ? P_UNARY : P_PRIM];
-        if (t === T.i64) return [`${v}ll`, v < 0 ? P_UNARY : P_PRIM];
-        if (t === T.u64) return [`${v}ull`, P_PRIM];
-        if (t === T.u32 || t === T.ptr) return [`${v >>> 0}u`, P_PRIM];
-        return [String(v | 0), v < 0 ? P_UNARY : P_PRIM];
+        const t = nType(node), v = node[N_A];
+        if (t === T.jsval) { exprPrec = P_POSTFIX; return `porf_box_num(${f64Lit(v)})`; } // number jsval = its f64 bits
+        if (t === T.f64) { exprPrec = v < 0 ? P_UNARY : P_PRIM; return f64Lit(v); }
+        if (t === T.i64) { exprPrec = v < 0 ? P_UNARY : P_PRIM; return `${v}ll`; }
+        if (t === T.u64) { exprPrec = P_PRIM; return `${v}ull`; }
+        if (t === T.u32 || t === T.ptr) { exprPrec = P_PRIM; return `${v >>> 0}u`; }
+        exprPrec = v < 0 ? P_UNARY : P_PRIM;
+        return String(v | 0);
       }
 
       case K.JvConst:
-        return [`porf_box((f64)${node[N_B] >>> 0}u, ${node[N_A]})`, P_POSTFIX];
+        exprPrec = P_POSTFIX;
+        return `porf_box((f64)${node[N_B] >>> 0}u, ${node[N_A]})`;
 
-      case K.DataRef: {
-        return [`${dataOffsets[node[N_A]]}u`, P_PRIM];
-      }
+      case K.DataRef:
+        exprPrec = P_PRIM;
+        return `${dataOffsets[node[N_A]]}u`;
 
       case K.FuncIdx:
-        return [fnIdxExpr(funcOf(node[N_A])), P_PRIM];
+        exprPrec = P_PRIM;
+        return fnIdxExpr(funcOf(node[N_A]));
       case K.FuncRec: {
         const f = funcOf(node[N_A]);
-        return [`${f ? fnrecOff[linkIdx[f.index]] : shakenRec}u`, P_PRIM];
+        exprPrec = P_PRIM;
+        return `${f ? fnrecOff[linkIdx[f.index]] : shakenRec}u`;
       }
 
       case K.Global:
-        return [globalRef(node[N_A]), P_PRIM];
+        exprPrec = P_PRIM;
+        return globalRef(node[N_A]);
       case K.Local:
-        return [local(node[N_A]), P_PRIM];
+        exprPrec = P_PRIM;
+        return local(node[N_A]);
 
       case K.Bin: {
-        const op = node[N_A], t = node[N_B][N_TYPE] === T.none ? node[N_TYPE] : node[N_B][N_TYPE];
+        const op = node[N_A], lhs = node[N_B], rhs = node[N_C];
+        const lt = nType(lhs), rt = nType(rhs);
+        const t = lt === T.none ? nType(node) : lt;
         // special spellings
-        if (op === 'rotl') return [`porf_rotl64(${rx(node[N_B], P_COMMA)}, ${rx(node[N_C], P_COMMA)})`, P_POSTFIX];
+        if (op === 'rotl') {
+          const s = `porf_rotl64(${rx(lhs, P_COMMA)}, ${rx(rhs, P_COMMA)})`;
+          exprPrec = P_POSTFIX;
+          return s;
+        }
         if (op === 'min' || op === 'max') {
-          usesMath = true;
-          return [`porf_f64_${op}(${rx(node[N_B], P_COMMA)}, ${rx(node[N_C], P_COMMA)})`, P_POSTFIX];
+          const s = `porf_f64_${op}(${rx(lhs, P_COMMA)}, ${rx(rhs, P_COMMA)})`;
+          exprPrec = P_POSTFIX;
+          return s;
         }
         if (op === '%' && t === T.f64) {
-          usesMath = true;
-          return [`porf_mod(${rx(node[N_B], P_COMMA)}, ${rx(node[N_C], P_COMMA)})`, P_POSTFIX];
+          const s = `porf_mod(${rx(lhs, P_COMMA)}, ${rx(rhs, P_COMMA)})`;
+          exprPrec = P_POSTFIX;
+          return s;
         }
-        if ((op === '==' || op === '!=') && (node[N_B][N_TYPE] === T.jsval || node[N_C][N_TYPE] === T.jsval)) {
-          const eq = `porf_jv_eq(${rx(node[N_B], P_COMMA)}, ${rx(node[N_C], P_COMMA)})`;
-          return [op === '==' ? eq : `!${eq}`, op === '==' ? P_POSTFIX : P_UNARY];
+        if ((op === '==' || op === '!=') && (lt === T.jsval || rt === T.jsval)) {
+          const eq = `porf_jv_eq(${rx(lhs, P_COMMA)}, ${rx(rhs, P_COMMA)})`;
+          exprPrec = op === '==' ? P_POSTFIX : P_UNARY;
+          return op === '==' ? eq : `!${eq}`;
         }
         const prec = BIN_PREC[op];
-        let l = rx(node[N_B], prec);
-        let r = rx(node[N_C], prec + 1);
+        let l = rx(lhs, prec);
+        let r = rx(rhs, prec + 1);
         if (op === '<<' || op === '>>') {
-          if (node[N_B][N_KIND] === K.Bin && BIN_PREC[node[N_B][N_A]] === P_ADD) l = `(${l})`;
-          if (node[N_C][N_KIND] === K.Bin && BIN_PREC[node[N_C][N_A]] === P_ADD) r = `(${r})`;
+          if (nKind(lhs) === K.Bin && BIN_PREC[lhs[N_A]] === P_ADD) l = `(${l})`;
+          if (nKind(rhs) === K.Bin && BIN_PREC[rhs[N_A]] === P_ADD) r = `(${r})`;
         }
         // shifts: C UB on overshift; IR guarantees masked shift via codegen
-        return [`${l} ${op} ${r}`, prec];
+        exprPrec = prec;
+        return `${l} ${op} ${r}`;
       }
 
       case K.Un: {
         const op = node[N_A], v = node[N_B];
+        let s;
         switch (op) {
-          case 'neg': return [`-${rx(v, P_CAST)}`, P_UNARY];
-          case '!': return [`!${rx(v, P_UNARY)}`, P_UNARY];
-          case '~': return [`~${rx(v, P_UNARY)}`, P_UNARY];
-          case 'abs': usesMath = true; return [`fabs(${rx(v, P_COMMA)})`, P_POSTFIX];
-          case 'floor': case 'ceil': case 'trunc': case 'sqrt':
-            usesMath = true; return [`${op}(${rx(v, P_COMMA)})`, P_POSTFIX];
-          case 'round': usesMath = true; return [`porf_round(${rx(v, P_COMMA)})`, P_POSTFIX];
-          case 'nearest': usesMath = true; return [`porf_nearest(${rx(v, P_COMMA)})`, P_POSTFIX];
-          case 'clz': return [`porf_clz32(${rx(v, P_COMMA)})`, P_POSTFIX];
-          case 'ctz': return [`porf_ctz32(${rx(v, P_COMMA)})`, P_POSTFIX];
-          case 'popcnt': return [`__builtin_popcount(${rx(v, P_COMMA)})`, P_POSTFIX];
-          case 'bitsToF32': return [`porf_bits_to_f32(${rx(v, P_COMMA)})`, P_POSTFIX];
-          case 'f32ToBits': return [`porf_f32_to_bits(${rx(v, P_COMMA)})`, P_POSTFIX];
-          case 'touint32': usesMath = true; return [`porf_to_uint32(${rx(v, P_COMMA)})`, P_POSTFIX];
+          case 'neg': s = `-${rx(v, P_CAST)}`; exprPrec = P_UNARY; return s;
+          case '!': s = `!${rx(v, P_UNARY)}`; exprPrec = P_UNARY; return s;
+          case '~': s = `~${rx(v, P_UNARY)}`; exprPrec = P_UNARY; return s;
+          case 'abs': s = `fabs(${rx(v, P_COMMA)})`; exprPrec = P_POSTFIX; return s;
+          case 'floor': case 'ceil': case 'trunc': case 'sqrt': s = `${op}(${rx(v, P_COMMA)})`; exprPrec = P_POSTFIX; return s;
+          case 'round': s = `porf_round(${rx(v, P_COMMA)})`; exprPrec = P_POSTFIX; return s;
+          case 'nearest': s = `porf_nearest(${rx(v, P_COMMA)})`; exprPrec = P_POSTFIX; return s;
+          case 'clz': s = `porf_clz32(${rx(v, P_COMMA)})`; exprPrec = P_POSTFIX; return s;
+          case 'ctz': s = `porf_ctz32(${rx(v, P_COMMA)})`; exprPrec = P_POSTFIX; return s;
+          case 'popcnt': s = `__builtin_popcount(${rx(v, P_COMMA)})`; exprPrec = P_POSTFIX; return s;
+          case 'bitsToF32': s = `porf_bits_to_f32(${rx(v, P_COMMA)})`; exprPrec = P_POSTFIX; return s;
+          case 'f32ToBits': s = `porf_f32_to_bits(${rx(v, P_COMMA)})`; exprPrec = P_POSTFIX; return s;
+          case 'touint32': s = `porf_to_uint32(${rx(v, P_COMMA)})`; exprPrec = P_POSTFIX; return s;
         }
         throw new Error(`render: unknown unary op ${op}`);
       }
 
-      case K.Select:
-        return [`${rx(node[N_A], P_LOR)} ? ${rx(node[N_B], P_TERNARY)} : ${rx(node[N_C], P_TERNARY)}`, P_TERNARY];
+      case K.Select: {
+        const s = `${rx(node[N_A], P_LOR)} ? ${rx(node[N_B], P_TERNARY)} : ${rx(node[N_C], P_TERNARY)}`;
+        exprPrec = P_TERNARY;
+        return s;
+      }
 
       case K.Convert: {
-        const to = node[N_TYPE], from = node[N_A], v = node[N_B], flags = node[N_C];
+        const to = nType(node), from = node[N_A], v = node[N_B], flags = node[N_C];
         // f64 -> int without range knowledge: saturate (JS ToInt semantics live above this)
         if (from === T.f64 && (to === T.i32 || to === T.u32 || to === T.ptr) && !(flags & CONVERT_RANGE_KNOWN)) {
           // an int that went through f64 clamps as an int
-          if (v[N_KIND] === K.Convert && (v[N_A] === T.i32 || v[N_A] === T.u32 || v[N_A] === T.ptr)) {
+          if (nKind(v) === K.Convert && (v[N_A] === T.i32 || v[N_A] === T.u32 || v[N_A] === T.ptr)) {
             const signed = v[N_A] === T.i32;
-            if (signed === (to === T.i32)) return [`(${CT[to]})${rx(v[N_B], P_CAST)}`, P_CAST];
-            return [`${signed ? 'porf_i32_to_u32' : 'porf_u32_to_i32'}(${rx(v[N_B], P_COMMA)})`, P_POSTFIX];
+            if (signed === (to === T.i32)) { const s = `(${CT[to]})${rx(v[N_B], P_CAST)}`; exprPrec = P_CAST; return s; }
+            const s = `${signed ? 'porf_i32_to_u32' : 'porf_u32_to_i32'}(${rx(v[N_B], P_COMMA)})`;
+            exprPrec = P_POSTFIX;
+            return s;
           }
-          if (flags & CONVERT_CHECKED) return [`porf_sat_u32(${rx(v, P_COMMA)})`, P_POSTFIX];
-          return [`${to === T.i32 ? 'porf_f64_to_i32' : 'porf_f64_to_u32'}(${rx(v, P_COMMA)})`, P_POSTFIX];
+          if (flags & CONVERT_CHECKED) { const s = `porf_sat_u32(${rx(v, P_COMMA)})`; exprPrec = P_POSTFIX; return s; }
+          const s = `${to === T.i32 ? 'porf_f64_to_i32' : 'porf_f64_to_u32'}(${rx(v, P_COMMA)})`;
+          exprPrec = P_POSTFIX;
+          return s;
         }
         if (to === T.f64 && (from === T.u32 || from === T.ptr) && !(flags & CONVERT_SIGNED)) {
-          return [`(f64)${rx(v, P_CAST)}`, P_CAST];
+          const s = `(f64)${rx(v, P_CAST)}`;
+          exprPrec = P_CAST;
+          return s;
         }
-        return [`(${CT[to]})${rx(v, P_CAST)}`, P_CAST];
+        const s = `(${CT[to]})${rx(v, P_CAST)}`;
+        exprPrec = P_CAST;
+        return s;
       }
 
       case K.Box: {
         const v = node[N_A], tExpr = node[N_B];
-        const payload = v[N_TYPE] === T.jsval ? `(${rx(v, P_POSTFIX)}.val)` : rx(v, P_COMMA);
-        if (tExpr[N_KIND] === K.Const) {
+        const payload = nType(v) === T.jsval ? `(${rx(v, P_POSTFIX)}.val)` : rx(v, P_COMMA);
+        let s;
+        if (nKind(tExpr) === K.Const) {
           const tid = tExpr[N_A];
-          if (tid === TYPES.number) return [`porf_box_num(${payload})`, P_POSTFIX];
-          return [`porf_box(${payload}, ${tid})`, P_POSTFIX];
+          s = tid === TYPES.number ? `porf_box_num(${payload})` : `porf_box(${payload}, ${tid})`;
+        } else {
+          s = `porf_box(${payload}, ${rx(tExpr, P_COMMA)})`;
         }
-        return [`porf_box(${payload}, ${rx(tExpr, P_COMMA)})`, P_POSTFIX];
+        exprPrec = P_POSTFIX;
+        return s;
       }
-      case K.JvType: return [`porf_jv_type(${rx(node[N_A], P_COMMA)})`, P_POSTFIX];
-      case K.JvNum: return [`(${rx(node[N_A], P_POSTFIX)}.val)`, P_POSTFIX];
-      case K.JvPtr: return [`(u32)${rx(node[N_A], P_POSTFIX)}.val`, P_CAST];
-      case K.JvBits: return [`porf_pack(${rx(node[N_A], P_COMMA)})`, P_POSTFIX];
-      case K.JvIsNum: return [`porf_jv_is_num(${rx(node[N_A], P_COMMA)})`, P_POSTFIX];
-      case K.Eq: return [`${node[N_A] === 2 ? 'porf_loose_eq_raw' : node[N_A] ? 'porf_strict_eq' : 'porf_loose_eq'}(${jsArg(node[N_B])}, ${jsArg(node[N_C])})`, P_POSTFIX];
-      case K.Add: return [`porf_add(${jsArg(node[N_A])}, ${jsArg(node[N_B])})`, P_POSTFIX];
-      case K.Cmp: return [`porf_cmp(${jsArg(node[N_A])}, ${jsArg(node[N_B])})`, P_POSTFIX];
-      case K.JvTruthy: return [`porf_truthy(${jsArg(node[N_A])})`, P_POSTFIX];
-      case K.JvFalsy: return [`porf_falsy(${jsArg(node[N_A])})`, P_POSTFIX];
-      case K.JvNullish: return [`porf_nullish(${jsArg(node[N_A])})`, P_POSTFIX];
+      case K.JvType: { const s = `porf_jv_type(${rx(node[N_A], P_COMMA)})`; exprPrec = P_POSTFIX; return s; }
+      case K.JvNum: { const s = `(${rx(node[N_A], P_POSTFIX)}.val)`; exprPrec = P_POSTFIX; return s; }
+      case K.JvPtr: { const s = `(u32)${rx(node[N_A], P_POSTFIX)}.val`; exprPrec = P_CAST; return s; }
+      case K.JvBits: { const s = `porf_pack(${rx(node[N_A], P_COMMA)})`; exprPrec = P_POSTFIX; return s; }
+      case K.JvIsNum: { const s = `porf_jv_is_num(${rx(node[N_A], P_COMMA)})`; exprPrec = P_POSTFIX; return s; }
+      case K.Eq: { const s = `${node[N_A] === 2 ? 'porf_loose_eq_raw' : node[N_A] ? 'porf_strict_eq' : 'porf_loose_eq'}(${jsArg(node[N_B])}, ${jsArg(node[N_C])})`; exprPrec = P_POSTFIX; return s; }
+      case K.Add: { const s = `porf_add(${jsArg(node[N_A])}, ${jsArg(node[N_B])})`; exprPrec = P_POSTFIX; return s; }
+      case K.Cmp: { const s = `${node[N_C] ? CMP_JS[node[N_C]] : 'porf_cmp'}(${jsArg(node[N_A])}, ${jsArg(node[N_B])})`; exprPrec = P_POSTFIX; return s; }
+      case K.JvTruthy: { const s = `porf_truthy(${jsArg(node[N_A])})`; exprPrec = P_POSTFIX; return s; }
+      case K.JvFalsy: { const s = `porf_falsy(${jsArg(node[N_A])})`; exprPrec = P_POSTFIX; return s; }
+      case K.JvNullish: { const s = `porf_nullish(${jsArg(node[N_A])})`; exprPrec = P_POSTFIX; return s; }
 
       case K.Load: {
-        const ctype = node[N_A];
-        const [off, unaligned] = node[N_C];
+        const ctype = node[N_A], off = node[N_C], unaligned = node[N_D];
         const addr = `MEM + ${rx(node[N_B], P_ADD)}${off ? ` + ${off}u` : ''}`;
         if (unaligned) {
           // signed unaligned: load unsigned width, cast (u8/i8 are always aligned)
-          if (ctype === 'i16') return [`(int16_t)porf_load_un_u16(${addr})`, P_CAST];
-          if (ctype === 'i32') return [`(i32)porf_load_un_u32(${addr})`, P_CAST];
-          if (ctype === 'i64') return [`(i64)porf_load_un_u64(${addr})`, P_CAST];
-          if (ctype === 'jsval') return [`porf_unpack(porf_load_un_u64(${addr}))`, P_POSTFIX];
-          return [`porf_load_un_${ctype}(${addr})`, P_POSTFIX];
+          if (ctype === 'i16') { exprPrec = P_CAST; return `(int16_t)porf_load_un_u16(${addr})`; }
+          if (ctype === 'i32') { exprPrec = P_CAST; return `(i32)porf_load_un_u32(${addr})`; }
+          if (ctype === 'i64') { exprPrec = P_CAST; return `(i64)porf_load_un_u64(${addr})`; }
+          if (ctype === 'jsval') { exprPrec = P_POSTFIX; return `porf_unpack(porf_load_un_u64(${addr}))`; }
+          exprPrec = P_POSTFIX;
+          return `porf_load_un_${ctype}(${addr})`;
         }
-        if (ctype === 'jsval') return [`porf_unpack(*(jsbits*)(${addr}))`, P_POSTFIX];
-        return [`*(${ctype === 'i8' ? 'int8_t' : ctype === 'i16' ? 'int16_t' : ctype}*)(${addr})`, P_UNARY];
+        if (ctype === 'jsval') { exprPrec = P_POSTFIX; return `porf_unpack(*(jsbits*)(${addr}))`; }
+        exprPrec = P_UNARY;
+        return `*(${ctype === 'i8' ? 'int8_t' : ctype === 'i16' ? 'int16_t' : ctype}*)(${addr})`;
       }
 
       case K.Call: {
-        if (node[N_A] === '__Porffor_coroutine_resume' || node[N_A] === '__Porffor_coroutine_value') usesCoro = true;
         const f = funcOf(node[N_A]);
-        if (f) refer(cur, f);
+        if (split && f) refer(cur, f);
         // direct call to a coroutine starts it instead of running the body: split args into the invocation shape
         if (f && isCoro(f)) {
           let callee = 'JV_UNDEFINED', env = '0', thisv = 'JV_UNDEFINED', newtv = 'JV_UNDEFINED';
           const rawArgv = Array.isArray(node[N_C]) ? node[N_C] : null;
           const argv = rawArgv ?? [];
-          node[N_B].forEach((a, i) => {
+          const callArgs = node[N_B];
+          for (let i = 0; i < callArgs.length; i++) {
+            const a = callArgs[i];
             const s = rx(a, P_COMMA), pn = f.params[i]?.name;
             if (pn === '#callee') callee = s;
             else if (pn === '#env') env = s;
             else if (pn === '#this') thisv = s;
             else if (pn === '#newtarget') newtv = s;
             else if (!rawArgv) argv.push(a);
-          });
+          }
           // static (envless) generators still know their function: instances get its .prototype
           if (callee === 'JV_UNDEFINED' && f.generator && !f.params.some(p => p.name === '#env'))
             callee = `porf_box((f64)${fnrecOff[linkIdx[f.index]]}u, ${TYPES.function})`;
-          const argvArr = argv.length ? `(jsbits[]){ ${argv.map(a => packArg(a)).join(', ')} }` : '(jsbits[]){JV_UNDEFINED_BITS}';
-          return [needsCoro(f)
+          let argvArr = '(jsbits[]){JV_UNDEFINED_BITS}';
+          if (argv.length) {
+            let joined = '';
+            for (let i = 0; i < argv.length; i++) {
+              if (i !== 0) joined += ', ';
+              joined += packArg(argv[i]);
+            }
+            argvArr = `(jsbits[]){ ${joined} }`;
+          }
+          exprPrec = P_POSTFIX;
+          return needsCoro(f)
             ? `porf_coro_start(${coroFlags(f)}u, ${fnIdxExpr(f)}, ${callee}, ${env}, ${thisv}, ${newtv}, ${argv.length}, ${argvArr})`
-            : `porf_async_call_sync(${fnIdxExpr(f)}, ${callee}, ${env}, ${thisv}, ${newtv}, ${argv.length}, ${argvArr})`, P_POSTFIX];
+            : `porf_async_call_sync(${fnIdxExpr(f)}, ${callee}, ${env}, ${thisv}, ${newtv}, ${argv.length}, ${argvArr})`;
         }
         const name = f ? (guardOf(f) ? 'guard_' : '') + fnSym(f) : String(node[N_A]);
-        const args = node[N_B].map(a => rx(a, P_COMMA)).join(', ');
-        return [`${name}(${args})`, P_POSTFIX];
+        const argsArr = node[N_B];
+        let args = '';
+        for (let i = 0; i < argsArr.length; i++) {
+          if (i !== 0) args += ', ';
+          args += rx(argsArr[i], P_COMMA);
+        }
+        exprPrec = P_POSTFIX;
+        if (f) {
+          if (f.name === '__Porffor_object_get_ic' && name === fnSym(f)) return node[N_C] === 1 ? `porf_ic_get_inline(${args}, ${name})` : `porf_ic_get(${args})`;
+          if (f.name === '__Porffor_object_set_ic' && node[N_C] === 1) return `porf_ic_set_inline(${args}, ${name})`;
+        }
+        return `${name}(${args})`;
       }
 
-      case K.StrJoin:
-        return [`porf_str_join(${node[N_A].length}, (jsval[]){ ${node[N_A].map(jsArg).join(', ')} })`, P_POSTFIX];
+      case K.StrJoin: {
+        const parts = node[N_A];
+        let s = '';
+        for (let i = 0; i < parts.length; i++) {
+          if (i !== 0) s += ', ';
+          s += jsArg(parts[i]);
+        }
+        exprPrec = P_POSTFIX;
+        return `porf_str_join(${parts.length}, (jsval[]){ ${s} })`;
+      }
 
       case K.CallDynamic: {
-        const [args, newTarget, spreadArr] = node[N_C];
+        const args = node[N_C], newTarget = node[N_D], spreadArr = node[N_E];
         const newt = newTarget ? rx(newTarget, P_COMMA) : 'JV_UNDEFINED';
         if (spreadArr) {
-          return [`porf_call_dynamic_arr(${rx(node[N_A], P_COMMA)}, ${rx(node[N_B], P_COMMA)}, ${newt}, ${rx(spreadArr, P_COMMA)})`, P_POSTFIX];
+          const s = `porf_call_dynamic_arr(${rx(node[N_A], P_COMMA)}, ${rx(node[N_B], P_COMMA)}, ${newt}, ${rx(spreadArr, P_COMMA)})`;
+          exprPrec = P_POSTFIX;
+          return s;
         }
         if (!newTarget && args.length <= DYN_REGS) {
-          usesDynReg = true;
-          return [`porf_call${args.length}(${[ node[N_A], node[N_B] ].map(a => rx(a, P_COMMA)).concat(args.map(jsArg)).join(', ')})`, P_POSTFIX];
+          let joined = `${rx(node[N_A], P_COMMA)}, ${rx(node[N_B], P_COMMA)}`;
+          for (let i = 0; i < args.length; i++) joined += ', ' + jsArg(args[i]);
+          exprPrec = P_POSTFIX;
+          return `porf_call${args.length}(${joined})`;
         }
-        const argv = args.length === 0 ? '(jsbits[]){JV_UNDEFINED_BITS}'
-          : `(jsbits[]){ ${args.map(packArg).join(', ')} }`;
-        return [`porf_call_dynamic(${rx(node[N_A], P_COMMA)}, ${rx(node[N_B], P_COMMA)}, ${newt}, ${args.length}, ${argv})`, P_POSTFIX];
+        let argv = '(jsbits[]){JV_UNDEFINED_BITS}';
+        if (args.length !== 0) {
+          let joined = '';
+          for (let i = 0; i < args.length; i++) {
+            if (i !== 0) joined += ', ';
+            joined += packArg(args[i]);
+          }
+          argv = `(jsbits[]){ ${joined} }`;
+        }
+        const s = `porf_call_dynamic(${rx(node[N_A], P_COMMA)}, ${rx(node[N_B], P_COMMA)}, ${newt}, ${args.length}, ${argv})`;
+        exprPrec = P_POSTFIX;
+        return s;
       }
 
       case K.Await:
       case K.Yield:
-        throw new Error(`render: ${KNames[node[N_KIND]]} outside a coroutine body`);
+        throw new Error(`render: ${KNames[k]} outside a coroutine body`);
 
-      case K.Alloc: return [`porf_alloc(${rx(node[N_A], P_COMMA)}, ${node[N_B]}u)`, P_POSTFIX];
+      case K.Alloc: { const s = `porf_alloc(${rx(node[N_A], P_COMMA)}, ${node[N_B]}u)`; exprPrec = P_POSTFIX; return s; }
 
-      case K.ArrGet: return [`porf_arr_get(${rx(node[N_A], P_COMMA)}, ${rx(node[N_B], P_COMMA)})`, P_POSTFIX];
-      case K.LenGet: return [`*(i32*)(MEM + ${rx(node[N_A], P_ADD)})`, P_UNARY];
+      case K.ArrGet: { const s = `porf_arr_get(${rx(node[N_A], P_COMMA)}, ${rx(node[N_B], P_COMMA)})`; exprPrec = P_POSTFIX; return s; }
+      case K.LenGet: { const s = `*(i32*)(MEM + ${rx(node[N_A], P_ADD)})`; exprPrec = P_UNARY; return s; }
 
       default:
-        throw new Error(`render: cannot render ${KNames[node[N_KIND]]} as expression`);
+        throw new Error(`render: cannot render ${KNames[k]} as expression`);
     }
   };
 
   const rx = (node, need) => {
-    const [code, prec] = renderExpr(node);
-    return paren(code, prec, need);
+    const code = renderExpr(node);
+    return exprPrec < need ? `(${code})` : code;
   };
 
+  const hasRawCAfter = (stmts, from) => {
+    for (let j = from; j < stmts.length; j++) if (hasRawC(stmts[j])) return true;
+    return false;
+  };
   const renderStmts = stmts => {
     for (let i = 0; i < stmts.length; i++) {
       const s = stmts[i];
       renderStmt(s);
-      if (s != null && isNode(s) && TERMINATOR_KINDS.has(s[N_KIND]) &&
-          !stmts.slice(i + 1).some(hasRawC)) return;
+      if (s != null && isNode(s) && TERMINATOR_KINDS.has(nKind(s)) &&
+          !hasRawCAfter(stmts, i + 1)) return;
     }
   };
 
   const globalRef = name => {
-    cur.globals[name] = true;
+    if (split) cur.globals[name] = true;
     return globalNames[name];
   };
 
   let localNames, usedLocals;
   const local = name => localNames[name] ??= uniqueName(name[0] === '#' ? 't' + name.slice(1) : 'v_' + name, usedLocals);
-  const lvalue = node => node[N_KIND] === K.Global ? globalRef(node[N_A]) : local(node[N_A]);
+  const lvalue = node => nKind(node) === K.Global ? globalRef(node[N_A]) : local(node[N_A]);
 
   const renderStmt = node => {
     if (node == null) return;
-    switch (node[N_KIND]) {
+    switch (nKind(node)) {
       case K.Assign:
         if (coro && isSuspend(node[N_B])) return renderSuspend(node[N_A], node[N_B]);
         emit(`${ind()}${lvalue(node[N_A])} = ${rx(node[N_B], P_COMMA)};\n`);
         return;
 
       case K.Store: {
-        const ctype = node[N_A];
-        const [off, unaligned, value] = node[N_C];
+        const ctype = node[N_A], off = node[N_C], value = node[N_D], unaligned = node[N_E];
         const addr = `MEM + ${rx(node[N_B], P_ADD)}${off ? ` + ${off}u` : ''}`;
         if (unaligned) {
           const un = { i16: 'u16', i32: 'u32', i64: 'u64', jsval: 'u64' }[ctype] ?? ctype;
@@ -778,7 +885,7 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
       }
 
       case K.MemCopy: {
-        const [bytes, mayOverlap] = node[N_C];
+        const bytes = node[N_C], mayOverlap = node[N_D];
         emit(`${ind()}${mayOverlap ? 'memmove' : 'memcpy'}(MEM + ${rx(node[N_A], P_ADD)}, MEM + ${rx(node[N_B], P_ADD)}, ${rx(bytes, P_COMMA)});\n`);
         return;
       }
@@ -799,10 +906,9 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
       }
 
       case K.Loop: {
-        const cond = node[N_A], update = node[N_B];
-        const [stmts, label] = node[N_C];
+        const cond = node[N_A], update = node[N_B], stmts = node[N_C], label = node[N_D] ?? null;
         const updateC = update == null ? null
-          : update[N_KIND] === K.Assign
+          : nKind(update) === K.Assign
             ? `${lvalue(update[N_A])} = ${rx(update[N_B], P_COMMA)}`
             : rx(update, P_COMMA);
         // resume through the header, a second loop entry would make the cfg irreducible
@@ -856,7 +962,7 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
         if (node[N_A].length === 0 && !node[N_B]) return;
         // left-nested blocks (lowered switches) go thousands deep, so the inner ones render flat
         const chain = [ node ];
-        for (let first = node[N_A][0]; isNode(first) && first[N_KIND] === K.Block; first = first[N_A][0]) chain.push(first);
+        for (let first = node[N_A][0]; isNode(first) && nKind(first) === K.Block; first = first[N_A][0]) chain.push(first);
         for (const block of chain) if (block[N_B]) labelTry.set(block[N_B], activeTryDepth);
         emit(`${ind()}{\n`);
         depth++;
@@ -883,18 +989,19 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
         // 0/1 surviving cases: if/else instead of switch. blocked by a naked break (must
         // bind to the switch) and re-evaluation hazards: dropping the subject needs it
         // effect-free, repeating it (multi-value condition) needs it trivial
-        const subjTrivial = subj[N_KIND] === K.Local || subj[N_KIND] === K.Global || subj[N_KIND] === K.Const;
+        const sk = nKind(subj);
+        const subjTrivial = sk === K.Local || sk === K.Global || sk === K.Const;
         if (kept.length <= 1 &&
             (kept.length === 1
               ? kept[0][0].length === 1 || subjTrivial
-              : (subj[N_FX] & (FX.call | FX.writeMem | FX.writeLocal)) === 0) &&
+              : (nFx(subj) & (FX.call | FX.writeMem | FX.writeLocal)) === 0) &&
             !hasNakedBreak(kept.length ? kept[0][1] : null) && !hasNakedBreak(def)) {
           if (kept.length === 0) {
             if (def) renderStmts(def);
             return;
           }
           const [ vals, stmts, fallthrough ] = kept[0];
-          const subjS = () => subj[N_TYPE] === T.jsval ? `porf_jv_type(${rx(subj, P_COMMA)})` : rx(subj, P_EQ + 1);
+          const subjS = () => nType(subj) === T.jsval ? `porf_jv_type(${rx(subj, P_COMMA)})` : rx(subj, P_EQ + 1);
           emit(`${ind()}if (${vals.map(v => `${subjS()} == ${v}`).join(' || ')}) {\n`);
           depth++; renderStmts(stmts); depth--;
           if (def && !fallthrough) {
@@ -906,7 +1013,7 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
           return;
         }
 
-        const subjCode = subj[N_TYPE] === T.jsval ? `porf_jv_type(${rx(subj, P_COMMA)})` : rx(subj, P_COMMA);
+        const subjCode = nType(subj) === T.jsval ? `porf_jv_type(${rx(subj, P_COMMA)})` : rx(subj, P_COMMA);
         emit(`${ind()}switch (${subjCode}) {\n`);
         breakStack.push(null);
         depth++;
@@ -933,7 +1040,7 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
         if (activeTryDepth !== 0 && node[N_A]) {
           emit(`${ind()}{\n`);
           depth++;
-          emit(`${ind()}${CT[node[N_A][N_TYPE]]} _return = ${rx(node[N_A], P_COMMA)};\n`);
+          emit(`${ind()}${CT[nType(node[N_A])]} _return = ${rx(node[N_A], P_COMMA)};\n`);
           emit(`${ind()}porf_try_depth -= ${activeTryDepth};\n`);
           emit(`${ind()}return _return;\n`);
           depth--;
@@ -995,6 +1102,14 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
         emit(`${ind()}porf_arr_set(${rx(node[N_A], P_COMMA)}, ${rx(node[N_B], P_COMMA)}, ${jsArg(node[N_C])});\n`);
         return;
 
+      case K.ArrInit: {
+        // unknown types pack out of line
+        const v = node[N_C], k = nKind(v);
+        const known = nType(v) !== T.jsval || k === K.JvConst || k === K.Const || (k === K.Box && nKind(v[N_B]) === K.Const);
+        emit(`${ind()}${known ? 'porf_arr_init' : 'porf_arr_init_v'}(${rx(node[N_A], P_COMMA)}, ${rx(node[N_B], P_COMMA)}, ${jsArg(v)});\n`);
+        return;
+      }
+
       case K.ArrLenSet:
         emit(`${ind()}porf_arr_set_len(${rx(node[N_A], P_COMMA)}, ${rx(node[N_B], P_COMMA)});\n`);
         return;
@@ -1010,14 +1125,15 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
           code += (Array.isArray(value) ? lvalue(value) : value) + node[N_A][i + 1];
         }
         // searched for which headers it needs
-        (cur.raw ??= []).push(code);
+        if (split) (cur.raw ??= []).push(code);
         emit(`${ind()}${code}\n`);
         return;
       }
 
       default: {
-        if ((node[N_FX] & (FX.call | FX.writeMem | FX.writeLocal)) !== 0) {
-          emit(`${ind()}${node[N_TYPE] !== T.none ? '(void)' : ''}${rx(node, node[N_TYPE] !== T.none ? P_CAST : P_COMMA)};\n`);
+        if ((nFx(node) & (FX.call | FX.writeMem | FX.writeLocal)) !== 0) {
+          const t = nType(node);
+          emit(`${ind()}${t !== T.none ? '(void)' : ''}${rx(node, t !== T.none ? P_CAST : P_COMMA)};\n`);
         }
         return;
       }
@@ -1056,7 +1172,7 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
   };
 
   // stackless coroutines: suspend spills live locals to the frame and returns, resume reloads + gotos
-  const isSuspend = n => n[N_KIND] === K.Await || n[N_KIND] === K.Yield;
+  const isSuspend = n => { const k = nKind(n); return k === K.Await || k === K.Yield; };
   let suspendMemo = null;
   const hasSuspend = node => {
     if (!Array.isArray(node)) return false;
@@ -1064,12 +1180,13 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
       for (let i = 0; i < node.length; i++) if (hasSuspend(node[i])) return true;
       return false;
     }
-    const k = node[N_KIND];
-    if ((node[N_FX] & FX.call) === 0 && k !== K.If && k !== K.Loop && k !== K.Block &&
+    const k = nKind(node);
+    if ((nFx(node) & FX.call) === 0 && k !== K.If && k !== K.Loop && k !== K.Block &&
       k !== K.TypeSwitch && k !== K.Try) return false;
     let r = suspendMemo.get(node);
     if (r === undefined) {
-      r = k === K.Await || k === K.Yield || hasSuspend(node[N_A]) || hasSuspend(node[N_B]) || hasSuspend(node[N_C]);
+      r = k === K.Await || k === K.Yield;
+      if (!r) for (let i = 1; i < node.length; i++) if (hasSuspend(node[i])) { r = true; break; }
       suspendMemo.set(node, r);
     }
     return r;
@@ -1083,11 +1200,11 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
   const mapVal = (v, fn) => !Array.isArray(v) ? v : isNode(v) ? fn(v) : v.map(x => mapVal(x, fn));
   const mapKids = (node, fn) => {
     const copy = node.slice();
-    for (let i = N_A; i <= N_C; i++) copy[i] = mapVal(node[i], fn);
+    for (let i = 1; i < node.length; i++) copy[i] = mapVal(node[i], fn);
     return copy;
   };
   const isStable = n => {
-    const k = n[N_KIND];
+    const k = nKind(n);
     return k === K.Const || k === K.JvConst || k === K.DataRef || k === K.FuncIdx || k === K.FuncRec || k === K.Local;
   };
 
@@ -1097,14 +1214,14 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
     do name = `#coro${coroTmpN++}`; while (name in coroLocals);
     coroTmps[name] = type;
     coroLocals[name] = true;
-    return [K.Local, type, FX.none, name, 0, 0];
+    return [irHdr(K.Local, type, FX.none), name];
   };
-  const assignTo = (target, value) => [K.Assign, T.none, FX.writeLocal | value[N_FX], target, value, 0];
-  const suspendOf = (node, arg) => [node[N_KIND], T.jsval, FX.call, arg, node[N_B], 0];
+  const assignTo = (target, value) => [irHdr(K.Assign, T.none, FX.writeLocal | nFx(value)), target, value];
+  const suspendOf = (node, arg) => [irHdr(nKind(node), T.jsval, FX.call), arg, node[N_B] ?? 0];
 
   const lowerExpr = (node, out) => {
     if (!hasSuspend(node)) return node;
-    const k = node[N_KIND];
+    const k = nKind(node);
     if (k === K.Await || k === K.Yield) {
       const arg = lowerExpr(node[N_A], out);
       const t = coroTmp(T.jsval);
@@ -1114,11 +1231,11 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
 
     if (k === K.Select) {
       const cond = lowerExpr(node[N_A], out);
-      const t = coroTmp(node[N_TYPE]);
+      const t = coroTmp(nType(node));
       const a = [], b = [];
       a.push(assignTo(t, lowerExpr(node[N_B], a)));
       b.push(assignTo(t, lowerExpr(node[N_C], b)));
-      out.push([K.If, T.none, cond[N_FX], cond, a, b]);
+      out.push([irHdr(K.If, T.none, nFx(cond)), cond, a, b]);
       return t;
     }
     if (k === K.Bin && (node[N_A] === '&&' || node[N_A] === '||')) {
@@ -1126,16 +1243,16 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
       const t = coroTmp(T.i32);
       const rest = [];
       const r = lowerExpr(node[N_C], rest);
-      rest.push(assignTo(t, [K.Bin, T.i32, r[N_FX], '!=', r, [K.Const, r[N_TYPE], FX.none, 0, 0, 0]]));
+      rest.push(assignTo(t, [irHdr(K.Bin, T.i32, nFx(r)), '!=', r, [irHdr(K.Const, nType(r), FX.none), 0]]));
       const and = node[N_A] === '&&';
-      out.push(assignTo(t, [K.Const, T.i32, FX.none, and ? 0 : 1, 0, 0]));
-      out.push([K.If, T.none, l[N_FX], and ? l : [K.Un, T.i32, l[N_FX], '!', l, 0], rest, null]);
+      out.push(assignTo(t, [irHdr(K.Const, T.i32, FX.none), and ? 0 : 1]));
+      out.push([irHdr(K.If, T.none, nFx(l)), and ? l : [irHdr(K.Un, T.i32, nFx(l)), '!', l], rest]);
       return t;
     }
 
     // spill operands evaluated before the last suspend
     const kids = [];
-    kidsOf(node[N_A], kids); kidsOf(node[N_B], kids); kidsOf(node[N_C], kids);
+    for (let i = 1; i < node.length; i++) kidsOf(node[i], kids);
     let last = -1;
     for (let i = 0; i < kids.length; i++) if (hasSuspend(kids[i])) last = i;
     let at = 0;
@@ -1144,7 +1261,7 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
       if (i > last) return kid;
       const x = lowerExpr(kid, out);
       if (i === last || isStable(x)) return x;
-      const t = coroTmp(x[N_TYPE]);
+      const t = coroTmp(nType(x));
       out.push(assignTo(t, x));
       return t;
     });
@@ -1160,17 +1277,18 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
       out.push(s);
       return;
     }
-    switch (s[N_KIND]) {
+    const sk = nKind(s);
+    switch (sk) {
       case K.If: {
         const cond = lowerExpr(s[N_A], out);
-        out.push([K.If, T.none, s[N_FX], cond, lowerStmts(s[N_B]), s[N_C] ? lowerStmts(s[N_C]) : null]);
+        out.push(s[N_C] ? [irHdr(K.If, T.none, nFx(s)), cond, lowerStmts(s[N_B]), lowerStmts(s[N_C])] : [irHdr(K.If, T.none, nFx(s)), cond, lowerStmts(s[N_B])]);
         return;
       }
       case K.Block:
-        out.push([K.Block, T.none, s[N_FX], lowerStmts(s[N_A]), s[N_B], 0]);
+        out.push(s[N_B] != null ? [irHdr(K.Block, T.none, nFx(s)), lowerStmts(s[N_A]), s[N_B]] : [irHdr(K.Block, T.none, nFx(s)), lowerStmts(s[N_A])]);
         return;
       case K.Try:
-        out.push([K.Try, T.none, s[N_FX], lowerStmts(s[N_A]), s[N_B], lowerStmts(s[N_C])]);
+        out.push([irHdr(K.Try, T.none, nFx(s)), lowerStmts(s[N_A]), s[N_B], lowerStmts(s[N_C])]);
         return;
       case K.TypeSwitch: {
         const subj = lowerExpr(s[N_A], out);
@@ -1179,37 +1297,36 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
           x[1] = lowerStmts(c[1]);
           return x;
         });
-        out.push([s[N_KIND], T.none, s[N_FX], subj, cases, s[N_C] ? lowerStmts(s[N_C]) : null]);
+        out.push(s[N_C] ? [irHdr(sk, T.none, nFx(s)), subj, cases, lowerStmts(s[N_C])] : [irHdr(sk, T.none, nFx(s)), subj, cases]);
         return;
       }
       case K.Loop: {
-        const cond = s[N_A], update = s[N_B];
-        const [stmts, label] = s[N_C];
+        const cond = s[N_A], update = s[N_B], stmts = s[N_C], label = s[N_D] ?? null;
         if (!hasSuspend(cond) && !hasSuspend(update)) {
-          out.push([K.Loop, T.none, s[N_FX], cond, update, [lowerStmts(stmts), label]]);
+          out.push(label != null ? [irHdr(K.Loop, T.none, nFx(s)), cond, update, lowerStmts(stmts), label] : [irHdr(K.Loop, T.none, nFx(s)), cond, update, lowerStmts(stmts)]);
           return;
         }
         // suspend in the header: test and update move into the body
         const first = coroTmp(T.i32);
-        out.push(assignTo(first, [K.Const, T.i32, FX.none, 1, 0, 0]));
+        out.push(assignTo(first, [irHdr(K.Const, T.i32, FX.none), 1]));
         const body = [];
         if (update) {
           const u = [];
           lowerStmt(update, u);
-          body.push([K.If, T.none, FX.none, [K.Un, T.i32, FX.none, '!', first, 0], u, null]);
+          body.push([irHdr(K.If, T.none, FX.none), [irHdr(K.Un, T.i32, FX.none), '!', first], u]);
         }
-        body.push(assignTo(first, [K.Const, T.i32, FX.none, 0, 0, 0]));
+        body.push(assignTo(first, [irHdr(K.Const, T.i32, FX.none), 0]));
         if (cond) {
           const c = lowerExpr(cond, body);
-          body.push([K.If, T.none, c[N_FX], [K.Un, T.i32, c[N_FX], '!', c, 0], [ [K.Break, T.none, FX.none, label, 0, 0] ], null]);
+          body.push([irHdr(K.If, T.none, nFx(c)), [irHdr(K.Un, T.i32, nFx(c)), '!', c], [ [irHdr(K.Break, T.none, FX.none), label] ]]);
         }
         for (const x of lowerStmts(stmts)) body.push(x);
-        out.push([K.Loop, T.none, FX.none, null, null, [body, label]]);
+        out.push(label != null ? [irHdr(K.Loop, T.none, FX.none), null, null, body, label] : [irHdr(K.Loop, T.none, FX.none), null, null, body]);
         return;
       }
       case K.Assign: {
         const v = s[N_B];
-        if (isSuspend(v) && s[N_A][N_KIND] === K.Local) {
+        if (isSuspend(v) && nKind(s[N_A]) === K.Local) {
           out.push(assignTo(s[N_A], suspendOf(v, lowerExpr(v[N_A], out))));
           return;
         }
@@ -1218,7 +1335,7 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
       }
       default: {
         const x = lowerExpr(s, out);
-        if (x[N_KIND] !== K.Local) out.push(x);
+        if (nKind(x) !== K.Local) out.push(x);
         return;
       }
     }
@@ -1226,10 +1343,10 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
   const collectCatchNames = node => {
     if (!Array.isArray(node)) return;
     if (isNode(node)) {
-      const k = node[N_KIND];
+      const k = nKind(node);
       if (k === K.Try) coroLocals[node[N_B]] ??= T.jsval;
       if (k === K.If || k === K.Loop || k === K.Block || k === K.TypeSwitch || k === K.Try) {
-        collectCatchNames(node[N_A]); collectCatchNames(node[N_B]); collectCatchNames(node[N_C]);
+        for (let i = 1; i < node.length; i++) collectCatchNames(node[i]);
       }
       return;
     }
@@ -1243,9 +1360,8 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
     const reads = (node, set) => {
       if (!Array.isArray(node)) return;
       if (isNode(node)) {
-        const k = node[N_KIND];
-        if (k === K.Local) { set.add(node[N_A]); return; }
-        reads(node[N_A], set); reads(node[N_B], set); reads(node[N_C], set);
+        if (nKind(node) === K.Local) { set.add(node[N_A]); return; }
+        for (let i = 1; i < node.length; i++) reads(node[i], set);
         return;
       }
       for (let i = 0; i < node.length; i++) reads(node[i], set);
@@ -1274,10 +1390,10 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
     };
     const stmt = (s, out, ctx) => {
       if (s == null) return out;
-      switch (s[N_KIND]) {
+      switch (nKind(s)) {
         case K.Assign: {
           const live = new Set(out);
-          if (s[N_A][N_KIND] === K.Local) live.delete(s[N_A][N_A]);
+          if (nKind(s[N_A]) === K.Local) live.delete(s[N_A][N_A]);
           if (isSuspend(s[N_B])) {
             for (const x of live) saved.add(x);
             for (const x of ctx.extra) saved.add(x);
@@ -1293,8 +1409,7 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
         case K.Block:
           return list(s[N_A], out, { ...ctx, brk: withLabel(ctx.brk, s[N_B], out) });
         case K.Loop: {
-          const cond = s[N_A], update = s[N_B];
-          const [body, label] = s[N_C];
+          const cond = s[N_A], update = s[N_B], body = s[N_C], label = s[N_D] ?? null;
           let head = new Set(cond ? out : []);
           if (cond) reads(cond, head);
           for (;;) {
@@ -1372,8 +1487,8 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
 
     const t = lvalue(target);
     const leave = `porf_fr->resume = ${k};${activeTryDepth ? ` porf_try_depth -= ${activeTryDepth};` : ''} goto _porf_save;`;
-    emit(`${ind()}porf_fr->channel = ${rx(node[N_A], P_COMMA)};${node[N_KIND] === K.Await ? ' porf_fr->awaiting = 1;' : ''} ${leave}\n`);
-    emit(`${ind()}_porf_r${k}: ${t} = porf_coro_received(porf_fr, ${node[N_B]});\n`);
+    emit(`${ind()}porf_fr->channel = ${rx(node[N_A], P_COMMA)};${nKind(node) === K.Await ? ' porf_fr->awaiting = 1;' : ''} ${leave}\n`);
+    emit(`${ind()}_porf_r${k}: ${t} = porf_coro_received(porf_fr, ${node[N_B] ?? 0});\n`);
   };
 
   const zeroReturn = t => t === T.none ? 'return;' : t === T.jsval ? 'return JV_UNDEFINED;' : 'return 0;';
@@ -1385,7 +1500,7 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
     coroTmpN = 0;
     coroLocals = Object.create(null);
     for (const p of f.params) coroLocals[p.name] = true;
-    for (const name in f.locals) coroLocals[name] = true;
+    for (let i = 0; i < f.locals.length; i += 2) coroLocals[f.locals[i]] = true;
     collectCatchNames(f.body);
     const body = lowerStmts(f.body);
 
@@ -1400,7 +1515,7 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
       if (live == null || live.has(name)) frame.push(entry);
     };
     for (const p of f.params) add(p.name, p.type);
-    for (const name in f.locals) add(name, f.locals[name].type);
+    for (let i = 0; i < f.locals.length; i += 2) add(f.locals[i], f.locals[i + 1]);
     for (const name in coroLocals) if (typeof coroLocals[name] === 'number') add(name, coroLocals[name]);
     for (const name in coroTmps) add(name, coroTmps[name]);
 
@@ -1420,7 +1535,7 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
     activeTryDepth = 0;
     loopStack.length = 0;
     usedLabels = new Set();
-    const volatiles = hasTry(f.body) ? new Set([ ...tryVolatiles(f.body) ].map(local)) : null;
+    const volatiles = f.hasTry ? new Set([ ...tryVolatiles(f.body) ].map(local)) : null;
     for (const [n, t] of locals) emit(`  ${volatiles?.has(n) ? 'volatile ' : ''}${CT[t]} ${n}${t === T.jsval ? ' = JV_UNDEFINED' : ' = 0'};\n`);
 
     const { pre, args } = invokeArgs(f, { env: 'porf_fr->env', thisv: 'porf_fr->thisv', newtv: 'porf_fr->newtv', callee: 'porf_fr->callee', argc: 'porf_fr->argc', argv: 'porf_coro_argv(porf_fr)',
@@ -1454,40 +1569,63 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
   // split: output per function
   const fnParts = [];
   const renderFunc = f => {
-    cur = split ? fnParts[f.index] = newParts(true) : partsOf(unitOf(f));
+    if (split) cur = fnParts[f.index] = newParts(true);
     localNames = Object.create(null);
-    usedLocals = new Set();
+    usedLocals = Object.create(null);
     if (needsCoro(f)) return renderCoroFunc(f);
     const ret = CT[f.retType];
-    const volatiles = hasTry(f.body) ? tryVolatiles(f.body) : null;
+    const volatiles = f.hasTry ? tryVolatiles(f.body) : null;
     const qual = name => volatiles?.has(name) ? 'volatile ' : '';
     const params = f.params.map(p => `${qual(p.name)}${CT[p.type]} ${local(p.name)}`).join(', ');
-    emit(`${f.ast?._module ? 'PORF_ONCE ' : NEVER_INLINE.has(f.name) ? 'PORF_NOINLINE ' : ALWAYS_INLINE.has(f.name) ? '__attribute__((always_inline)) ' : ''}PORF_CC ${ret} ${fnSym(f)}(${params || 'void'}) {\n`);
+    emit(`${f.isModule ? 'PORF_ONCE ' : NEVER_INLINE.has(f.name) ? 'PORF_NOINLINE ' : ALWAYS_INLINE.has(f.name) ? '__attribute__((always_inline)) ' : ''}PORF_CC ${ret} ${fnSym(f)}(${params || 'void'}) {\n`);
     depth = 1;
     activeTryDepth = 0;
     loopStack.length = 0;
     usedLabels = new Set();
     const paramNames = new Set(f.params.map(p => p.name));
-    for (const name in f.locals) {
-      if (paramNames.has(name)) continue;
-      const t = f.locals[name].type;
-      emit(`  ${qual(name)}${CT[t]} ${local(name)}${t === T.jsval ? ' = JV_UNDEFINED' : ' = 0'};\n`);
+    for (let i = 0; i < f.locals.length; i += 2) {
+      const name = f.locals[i], t = f.locals[i + 1];
+      if (!paramNames.has(name)) emit(`  ${qual(name)}${CT[t]} ${local(name)}${t === T.jsval ? ' = JV_UNDEFINED' : ' = 0'};\n`);
     }
     renderStmts(f.body);
     emit(`}\n\n`);
   };
 
+  // function bodies are freed as they render
+  for (const f of linkFuncs) guardOf(f);
+
+  // the head is written before functions render
+  const scanFlags = node => {
+    if (!Array.isArray(node) || (usesMath && usesDynReg && usesCoro)) return;
+    if (!isNode(node)) {
+      for (let i = 0; i < node.length; i++) scanFlags(node[i]);
+      return;
+    }
+    const k = nKind(node), op = node[N_A];
+    if (k === K.Bin) {
+      if (op === 'min' || op === 'max' || (op === '%' && (nType(node[N_B]) === T.none ? nType(node) : nType(node[N_B])) === T.f64)) usesMath = true;
+    } else if (k === K.Un) {
+      if (MATH_UNARY.has(op)) usesMath = true;
+    } else if (k === K.CallDynamic) {
+      if (!node[N_E] && !node[N_D] && node[N_C].length <= DYN_REGS) usesDynReg = true;
+    } else if (k === K.Call) {
+      if (op === '__Porffor_coroutine_resume' || op === '__Porffor_coroutine_value') usesCoro = true;
+    }
+    for (let i = 1; i < node.length; i++) scanFlags(node[i]);
+  };
+  for (const f of linkFuncs) scanFlags(f.body);
+
   // runtime prelude: porf.h + porf_runtime.c in split mode
-  const runtimeRefs = [];
-  const toStr = funcs.find(x => x && x.name === '__ecma262_ToString' && x.body);
-  if (toStr) runtimeRefs.push(toStr);
-  const iterClose = funcs.find(x => x && x.name === '__Porffor_iterator_close' && x.body);
-  if (iterClose) runtimeRefs.push(iterClose);
-  if (promiseResolveFunc) runtimeRefs.push(promiseResolveFunc);
-  const fatal = funcs.find(x => x && x.name === '__Porffor_fatal' && x.body);
-  if (fatal) runtimeRefs.push(fatal);
+  const runtimeRefs = promiseResolveFunc ? [ promiseResolveFunc ] : [];
+  const runtimeSyms = {};
+  for (const [ key, name ] of Object.entries(RUNTIME_BUILTINS)) {
+    const f = funcByName.get(name);
+    if (!f) continue;
+    runtimeRefs.push(f);
+    runtimeSyms[key] = fnSym(f);
+  }
   const preludeOf = () => {
-    const prelude = [ RUNTIME_HEAD(prefs, toStr ? fnSym(toStr) : null, iterClose ? fnSym(iterClose) : null, bigints, fatal ? fnSym(fatal) : null) ];
+    const prelude = [ RUNTIME_HEAD(prefs, bigints, runtimeSyms) ];
     if (usesMath) prelude.push('#include <math.h>\n');
     if (usesCoro || usesSyncAsync) prelude.push(PROMISE_DIRECT_RUNTIME());
     if (usesCoro) prelude.push(CORO_RUNTIME());
@@ -1498,7 +1636,7 @@ ${Array.from({ length: DYN_REGS + 1 }, (_, n) => `${st}PORF_NOINLINE jsval porf_
   const guard = f => {
     if (!guardOf(f)) return '';
     localNames = Object.create(null);
-    usedLocals = new Set();
+    usedLocals = Object.create(null);
     const names = f.params.map(p => local(p.name));
     emitBuf = [];
     depth = 1;
@@ -1604,31 +1742,27 @@ ${st}PORF_THK_ATTR PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
   };
 
   const unitText = (u, parts) => {
-    const text = [];
-    if (split) {
-      text.push('#define PORF_SET_ONCE const\n#include "porf.h"\n');
-      // rendered first: their tests add to what the unit references
-      const protos = [ ...parts.refs ].sort((a, b) => linkIdx[a.index] - linkIdx[b.index]);
-      cur = parts;
-      const tests = protos.map(guard);
-      for (const x of Object.keys(parts.fnbases).sort()) text.push(`extern const u32 porf_fnbase_${x};\n`);
-      for (const x of Object.keys(parts.globals).sort()) text.push(`extern ${CT[globalTypes[x]]} ${globalNames[x]};\n`);
-      // copies call static runtime helpers
-      if (parts.copies?.length) text.push('#pragma clang diagnostic ignored "-Wstatic-in-inline"\n');
-      for (const f of protos) text.push(parts.copies?.[f.index] ? 'inline ' + proto(f) : proto(f));
-      for (const x of tests) text.push(x);
-      text.push('\n');
-      if (parts.link) text.push(link.join(''));
-    }
+    const text = [ '#define PORF_SET_ONCE const\n#include "porf.h"\n' ];
+    // rendered first: their tests add to what the unit references
+    const protos = [ ...parts.refs ].sort((a, b) => linkIdx[a.index] - linkIdx[b.index]);
+    cur = parts;
+    const tests = protos.map(guard);
+    for (const x of Object.keys(parts.fnbases).sort()) text.push(`extern const u32 porf_fnbase_${x};\n`);
+    for (const x of Object.keys(parts.globals).sort()) text.push(`extern ${CT[globalTypes[x]]} ${globalNames[x]};\n`);
+    // copies call static runtime helpers
+    if (parts.copies?.length) text.push('#pragma clang diagnostic ignored "-Wstatic-in-inline"\n');
+    for (const f of protos) text.push(parts.copies?.[f.index] ? 'inline ' + proto(f) : proto(f));
+    for (const x of tests) text.push(x);
+    text.push('\n');
+    if (parts.link) text.push(link.join(''));
     const out = text.concat(parts.chunks, parts.out).join('');
     if (!feats) return out;
     const at = out.indexOf('#include "porf.h"\n') + '#include "porf.h"\n'.length;
     return out.slice(0, at) + featIncludes(parts.raw?.join('\n') ?? '', u) + out.slice(at);
   };
 
-
   const fnSize = f => fnParts[f.index].chunks[0].length;
-  const inlinable = f => fnParts[f.index] && !needsCoro(f) && !NEVER_INLINE.has(f.name) && !f.ast?._module && !runtimeRefs.includes(f) &&
+  const inlinable = f => fnParts[f.index] && !needsCoro(f) && !NEVER_INLINE.has(f.name) && !f.isModule && !runtimeRefs.includes(f) &&
     (ALWAYS_INLINE.has(f.name) || fnSize(f) <= INLINE_BYTES);
 
   // split a unit into files of about maxBytes: cluster functions with their callees, smallest first,
@@ -1707,21 +1841,19 @@ ${st}PORF_THK_ATTR PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
     });
   };
 
-
   const headFiles = (prelude, linkProtos) => {
     const rt = splitRuntime(prelude.join('') + (feats ? feats.filter(f => !f.heavy).map(f => f.b + '\n').join('') : rawHead));
     const header = rt.header +
       `extern const u8 porf_fnflags[];\n${usesSyncAsync ? 'extern const u8 porf_fnneeds_coro[];\n' : ''}extern const u16 porf_fnlen[];\nextern const u32 porf_fnname[];\n` +
       linkProtos.join('');
-    const files = [
+    const heavy = feats?.filter(f => f.heavy) ?? [];
+    const includes = list => list.map(f => `#include "${f.name}"\n`).join('');
+    // headers first, a changed one makes later units stale
+    return [
       { name: 'porf.h', c: header },
-      { name: 'porf_runtime.c', c: '#include "porf.h"\n' + (feats ? feats.filter(f => f.heavy).map(f => `#include "${f.name}"\n`).join('') : '') + runtimeRefs.map(proto).join('') + rt.impl + (feats ? feats.filter(f => f.heavy).map(f => f.impl).join('') : '') }
+      ...heavy.map(f => ({ name: f.name, c: `#ifndef PORF_H${f.i}\n#define PORF_H${f.i}\n${includes(f.deps)}${f.header}\n#endif\n` })),
+      { name: 'porf_runtime.c', c: '#include "porf.h"\n' + includes(heavy) + runtimeRefs.map(proto).join('') + rt.impl + heavy.map(f => f.impl).join('') }
     ];
-    if (feats) for (const f of feats) if (f.heavy) {
-      const deps = f.deps.map(d => `#include "${d.name}"\n`).join('');
-      files.push({ name: f.name, c: `#ifndef PORF_H${f.i}\n#define PORF_H${f.i}\n${deps}${f.header}\n#endif\n` });
-    }
-    return files;
   };
   const unitNames = new Map((units ?? []).map(x => [ x.id, x.name ]));
   const unitName = u => {
@@ -1729,7 +1861,6 @@ ${st}PORF_THK_ATTR PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
     // file names max out at 255 bytes, the id keeps it unique
     return name ? name.replace(/^[/]/, '').replace(/[^\w.-]/g, '_').slice(-200) + '.' + u + '.c' : `porf_${u}.c`;
   };
-  const unitFiles = new Map();
   const renderUnit = u => {
     const groups = funcsByUnit.has(u) ? splitUnit(u, SPLIT_BYTES) : [];
     // main's first file also has the link tables
@@ -1743,27 +1874,23 @@ ${st}PORF_THK_ATTR PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
       Object.assign(parts.globals, extra.globals);
       Object.assign(parts.fnbases, extra.fnbases);
     }
-    const out = groups.map((group, i) => ({ name: unitName(u).replace(/\.c$/, groups.length > 1 ? `.${i}.c` : '.c'), c: unitText(u, group) }));
-    unitFiles.set(u, out);
-    if (stream) {
-      for (const x of out) stream(x);
-      // nothing else reads this unit's text
-      for (const f of funcsByUnit.get(u) ?? []) fnParts[f.index] = null;
-    }
-    return out;
+    groups.forEach((group, i) => addFile({ name: unitName(u).replace(/\.c$/, groups.length > 1 ? `.${i}.c` : '.c'), c: unitText(u, group) }));
+    // nothing else reads this unit's text
+    for (const f of funcsByUnit.get(u) ?? []) fnParts[f.index] = null;
   };
 
-  // big split builds stream files as they are done, so porf.h assumes math and register calls
-  const stream = split && prefs.onFile && usesCoro && linkFuncs.length >= STREAM_FUNCS ? prefs.onFile : null;
-  let streamed = null, thunkFiles = [];
-  if (stream) {
-    usesMath = usesDynReg = true;
-    streamed = headFiles(preludeOf(), linkProtosOf());
-    for (const x of streamed) stream(x);
-    let parts = null;
+  // big programs get thunk files, so they need not wait for main
+  const splitThunks = split && linkFuncs.length >= STREAM_FUNCS;
+  const files = [];
+  const addFile = x => {
+    files.push(x);
+    onFile?.(x);
+  };
+  if (split) for (const x of headFiles(preludeOf(), linkProtosOf())) addFile(x);
+  if (splitThunks) {
+    let parts = null, count = 0;
     const flush = () => {
-      thunkFiles.push({ name: `porf_thunks.${thunkFiles.length}.c`, c: unitText('thunks', parts) });
-      stream(thunkFiles.at(-1));
+      addFile({ name: `porf_thunks.${count++}.c`, c: unitText('thunks', parts) });
       parts = null;
     };
     const add = (text, f) => {
@@ -1777,29 +1904,36 @@ ${st}PORF_THK_ATTR PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
     if (parts) flush();
   }
 
-  for (let i = 0; i < linkFuncs.length; i++) {
-    const f = linkFuncs[i];
-    renderFunc(f);
-    // one string per function, so its small pieces die young
-    if (split) {
+  const renderFuncs = () => {
+    for (let i = 0; i < linkFuncs.length; i++) {
+      const f = linkFuncs[i];
+      renderFunc(f);
+      f.body = f.locals = null;
+      if (!split) continue;
+      // one string per function, so its small pieces die young
       const p = fnParts[f.index];
       p.chunks = [ p.chunks.concat(p.out).join('') ];
-      p.out = [];
+      p.out = null;
+      // last function of the unit
+      const u = unitOf(f);
+      if (u !== 'main' && (i + 1 === linkFuncs.length || unitOf(linkFuncs[i + 1]) !== u)) renderUnit(u);
     }
-    // last function of the unit
-    const u = unitOf(f);
-    if (stream && u !== 'main' && (i + 1 === linkFuncs.length || unitOf(linkFuncs[i + 1]) !== u)) renderUnit(u);
-  }
+  };
+  if (split) renderFuncs();
 
+  const text = [];
+  const write = onWrite ?? (s => text.push(s));
+  if (!split) for (const x of preludeOf()) write(x);
 
   // link unit head: static data image, globals, gc roots, per-function tables
-  const link = [];
+  const link = split ? [] : { push: write };
   if (data.length > 0 || fnNameSegs.length > 0) {
     // static data is constant bytes at fixed offsets: one contiguous image (holes stay
     // zero) init'd by a single memcpy, emitted as string literals (~1 char per ascii byte)
     const imageBase = 16;
-    const image = new Uint8Array(imageEnd - imageBase);
+    let image = new Uint8Array(imageEnd - imageBase);
     const writeBytes = (off, bytes) => {
+      if (bytes instanceof Uint8Array) { image.set(bytes, off - imageBase); return; }
       off -= imageBase;
       for (let k = 0; k < bytes.length; k++) image[off + k] = bytes[k];
     };
@@ -1812,6 +1946,7 @@ ${st}PORF_THK_ATTR PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
     for (let i = 0; i < linkFuncs.length; i++) writeU32(fnrecOff[i], i);
     writeU32(shakenRec, 0xffffffff);
     for (const { off, bytes } of fnNameSegs) writeBytes(off, bytes);
+    fnNameSegs.length = 0;
     for (let i = 0; i < data.length; i++) {
       if (zeroed[i]) continue;
       const seg = data[i];
@@ -1841,6 +1976,7 @@ ${st}PORF_THK_ATTR PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
       }
       writeBytes(off, seg);
     }
+    data.length = 0;
 
     // the arena starts zeroed: long zero runs (inline cache slots) are left out of the image
     const runs = [];
@@ -1900,6 +2036,7 @@ ${st}PORF_THK_ATTR PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
         blobLen = compressed.len;
       }
     }
+    image = null;
 
     // printable ascii stays literal (except " \ ?, dodging trigraphs), the rest fixed-width
     // octal so a following digit can't extend the escape
@@ -1909,21 +2046,22 @@ ${st}PORF_THK_ATTR PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
         String.fromCharCode(b) : '\\' + b.toString(8).padStart(3, '0'));
     }
 
-    const lines = [];
-    let parts = [], len = 0;
+    link.push(`static const u8 porf_data[]${align} =\n`);
+    let parts = [], len = 0, sep = '"';
     for (let i = 0; i < blobLen; i++) {
       const e = esc[blob[i]];
       parts.push(e);
       len += e.length;
       if (len >= 4000) {
-        lines.push('"' + parts.join('') + '"');
+        link.push(sep + parts.join('') + '"');
+        sep = '\n"';
         parts = [];
         len = 0;
       }
     }
-    if (parts.length > 0 || lines.length === 0) lines.push('"' + parts.join('') + '"');
-
-    link.push(`static const u8 porf_data[]${align} =\n${lines.join('\n')};\n${init}`);
+    if (parts.length > 0 || blobLen === 0) link.push(sep + parts.join('') + '"');
+    blob = null;
+    link.push(`;\n${init}`);
   } else {
     link.push('static void porf_data_init(void) {}\n\n');
   }
@@ -1998,19 +2136,25 @@ ${st}PORF_THK_ATTR PORF_CC jsval porf_thk_bad(${dynThunkParams}) {
   }
   link.push('\n');
 
-  cur = partsOf('main');
-  for (const f of linkFuncs) refer(cur, f);
+  if (split) {
+    cur = partsOf('main');
+    for (const f of linkFuncs) refer(cur, f);
+  } else {
+    if (rawHead) write(rawHead);
+    streamEmit = write;
+    renderFuncs();
+  }
 
   if (usesDynReg) {
     const thkOf = linkFuncs.map(thunkName);
-    if (!stream) emit(thunkBase() + linkFuncs.map((f, i) => dynRegThunk(f) ? thunkText(f, i) : '').join(''));
+    if (!splitThunks) emit(thunkBase() + linkFuncs.map((f, i) => dynRegThunk(f) ? thunkText(f, i) : '').join(''));
     // offsets from the table itself need no dynamic relocations in pie
     emit(`#if PORF_THK_REL
 __asm__(".pushsection .rodata.porf_thk_rel,\\"a\\"\\n.p2align 2\\n.globl " PORF_ASYM(porf_thk_rel) "\\n.hidden " PORF_ASYM(porf_thk_rel) "\\n" PORF_ASYM(porf_thk_rel) ":\\n"
 ${thkOf.map(x => `  ".long " PORF_ASYM(${x}) " - " PORF_ASYM(porf_thk_rel) "\\n"`).join('\n')}
   ".popsection\\n");
 #else
-${stream ? [ ...new Set(thkOf) ].map(x => `PORF_CC jsval ${x}(${dynThunkParams});\n`).join('') : ''}const porf_thk_t porf_thk_ptr[] = { ${thkOf.join(', ') || 'porf_thk_bad'} };
+${splitThunks ? [ ...new Set(thkOf) ].map(x => `PORF_CC jsval ${x}(${dynThunkParams});\n`).join('') : ''}const porf_thk_t porf_thk_ptr[] = { ${thkOf.join(', ') || 'porf_thk_bad'} };
 #endif
 const u32 porf_thk_count = ${linkFuncs.length}u;
 `);
@@ -2300,17 +2444,8 @@ ${st}jsval porf_call_dynamic_arr(jsval fn, jsval thisv, jsval newtv, jsval arr) 
       `int main(int argc, char** argv) {\n  porf_init(argc, argv);\n  ${gcEnabled ? 'volatile int porf_stack_anchor = 0;\n  porf_c_stack_top = (void*)&porf_stack_anchor;\n  ' : ''}porf_start();\n  return 0;\n}\n`);
   }
 
-  // raw c and link guards may still need math.h
-  const prelude = preludeOf();
-  if (!split) {
-    const text = prelude.concat(link, rawHead);
-    for (const u of unitOrder) if (unitParts[u]) text.push(unitText(u, unitParts[u]));
-    return text.join('');
-  }
-  const files = streamed ?? headFiles(prelude, linkProtos);
-  if (streamed && headFiles(prelude, linkProtos).some((x, i) => x.c !== streamed[i].c)) throw new Error('streamed porf.h differs from the final one');
-  files.push(...thunkFiles);
-  for (const u of unitOrder) files.push(...(unitFiles.get(u) ?? renderUnit(u)));
+  if (!split) return text.join('');
+  renderUnit('main');
   return { files };
 };
 
@@ -2356,6 +2491,8 @@ const declaredNames = text => {
   }
   return [ ...names ];
 };
+
+const CMP_JS = { '<': 'porf_lt_js', '>': 'porf_gt_js', '<=': 'porf_le_js', '>=': 'porf_ge_js' };
 
 // split runtime C into header declarations and implementation
 const splitRuntime = text => {
@@ -2496,6 +2633,8 @@ static inline u32 porf_gc_barrier_ptr_i32(i32 p) { return (u32)p; }
 static inline u32 porf_gc_barrier_ptr_jsval(jsval v) { return (u32)v.val; }
 #define porf_gc_barrier(p, type) porf_gc_barrier_impl(_Generic((p), jsval: porf_gc_barrier_ptr_jsval, i32: porf_gc_barrier_ptr_i32, default: porf_gc_barrier_ptr_u32)(p), (type))
 #define porf_gc_card(p) ((void)(p))
+#define porf_gc_card_fast(p) ((void)(p))
+${sti}u32 porf_gc_alloc_size(u32 p, u32 req) { (void)p; return req; }
 static void* porf_c_stack_top = NULL;
 ${st}i32 porf_gc_native_root_add(f64 value, i32 type) { (void)value; (void)type; return -1; }
 ${st}void porf_gc_native_root_remove(i32 slot) { (void)slot; }
@@ -2516,17 +2655,6 @@ const PORF_GC_ALLOC = () => {
   for (let s = 1152; s <= 2048; s += 128) classes.push(s);
   for (let s = 2304; s <= 4096; s += 256) classes.push(s);
   for (let s = 4608; s <= 8192; s += 512) classes.push(s);
-  const slotMasks = [], slotMaskAt = [];
-  for (const c of classes) {
-    const stride = c / 16;
-    slotMaskAt.push(slotMasks.length);
-    if (stride > 64) continue;
-    for (let phase = 0; phase < stride; phase++) {
-      let mask = 0n;
-      for (let b = 0; b < 64; b++) if ((b + phase) % stride === 0) mask |= 1n << BigInt(b);
-      slotMasks.push(`0x${mask.toString(16)}ull`);
-    }
-  }
   const lut = [];
   let ci = 0;
   for (let g = 0; g <= 1024; g++) {
@@ -2542,6 +2670,19 @@ const PORF_GC_ALLOC = () => {
     }
     return best;
   });
+  const wordMasks = [], wordMaskAt = [];
+  for (let i = 0; i < classes.length; i++) {
+    const stride = classes[i] / 16;
+    wordMaskAt.push(wordMasks.length);
+    if (stride > 64) continue;
+    const words = chunkPages[i] * 8;
+    for (let w = 0; w < words; w++) {
+      let mask = 0n;
+      const base = w * 64;
+      for (let b = 0; b < 64; b++) if ((base + b) % stride === 0) mask |= 1n << BigInt(b);
+      wordMasks.push(`0x${mask.toString(16)}ull`);
+    }
+  }
 
   return `static u32 porf_heap_base = 0;
 static u32 porf_heap_top = 0;
@@ -2559,10 +2700,11 @@ static u32 porf_gc_nursery_bytes = 1048576u;
 static const u16 porf_gc_cls_size[PORF_GC_NCLASSES] = { ${classes.join(', ')} };
 static const u8 porf_gc_cls_pages[PORF_GC_NCLASSES] = { ${chunkPages.join(', ')} };
 static const u16 porf_gc_cls_slots[PORF_GC_NCLASSES] = { ${classes.map((c, i) => Math.floor(chunkPages[i] * 8192 / c)).join(', ')} };
+static const u16 porf_gc_cls_end_gran[PORF_GC_NCLASSES] = { ${classes.map((c, i) => Math.floor(chunkPages[i] * 8192 / c) * (c >> 4)).join(', ')} };
 static const u8 porf_gc_cls_lut[1025] = { ${lut.join(',')} };
-// slot start bits of a 64 granule word, per class with a slot every <= 64 granules and per word phase
-static const u64 porf_gc_slot_masks[] = { ${slotMasks.join(', ')} };
-static const u16 porf_gc_slot_mask_at[PORF_GC_NCLASSES] = { ${slotMaskAt.join(', ')} };
+// slot start bits of each 64-granule word in a chunk, per class with stride <= 64
+static const u64 porf_gc_word_masks[] = { ${wordMasks.join(', ')} };
+static const u16 porf_gc_word_mask_at[PORF_GC_NCLASSES] = { ${wordMaskAt.join(', ')} };
 
 // kind bytes: 0 conservative, 1..195 type IDs, 245+ internal
 #define PORF_GC_KIND_WEAK 246u
@@ -2673,7 +2815,8 @@ static u32 porf_gc_span_alloc(u32 bytes, u32 typeId);
 
 static inline u8 porf_gc_kind_for_type(u32 typeId) {
   if (typeId == 0u) return (u8)PORF_GC_KIND_LEAF;
-  return typeId <= 195u ? (u8)typeId : 0u;
+  if (typeId <= 195u || typeId == PORF_GC_KIND_ARRAY_ENTRIES) return (u8)typeId;
+  return 0u;
 }
 
 static void porf_commit(u64 end) {
@@ -2847,15 +2990,21 @@ static u32 porf_gc_free_page_pop(void) {
 
 static u64 porf_gc_settled_live(void);
 static i64 porf_gc_survival;
+// past 1GB a full gc is due once a quarter of the headroom is claimed
+static inline i64 porf_gc_near_limit_claim(void) {
+  const u64 headroom = PORF_HEAP_LIMIT > (u64)porf_heap_top ? PORF_HEAP_LIMIT - (u64)porf_heap_top : 0ull;
+  return (headroom >> 2) > 67108864ull ? (i64)(headroom >> 2) : 67108864ll;
+}
 static int porf_gc_full_due(i64 additional_claimed) {
-  const u64 live_limit = porf_gc_last_live_bytes > 268435456ull ? porf_gc_last_live_bytes : 268435456ull;
+  u64 live_limit = porf_gc_last_live_bytes > 134217728ull ? porf_gc_last_live_bytes : 134217728ull;
+  if (live_limit > 268435456ull) live_limit = 268435456ull;
   // settled, so what a full gc keeps alive of in-flight work does not raise the limit for the next one
   // what little survives a nursery mostly dies soon after, so a full gc pays off sooner
   u64 promoted_limit = porf_gc_settled_live() * (porf_gc_survival > 25 ? 2u : 1u);
-  if (promoted_limit > 536870912ull) promoted_limit = 536870912ull;
+  if (promoted_limit > 268435456ull) promoted_limit = 268435456ull;
   const i64 claimed = porf_gc_claimed_since_full + additional_claimed;
   return claimed > (i64)live_limit || porf_gc_promoted_since_full > (i64)promoted_limit ||
-    (porf_heap_top > 1610612736u && claimed > 67108864ll);
+    (porf_heap_top > 1073741824u && claimed > porf_gc_near_limit_claim());
 }
 
 static u32 porf_gc_run_cursor = 0;
@@ -2921,6 +3070,10 @@ static u32 porf_gc_pool_run(u32 npg) {
 
 static u32 porf_gc_claim_pages(u32 npg) {
   u32 lo = porf_gc_pool_run(npg);
+  if (lo == 0 && npg > 1u) {
+    porf_gc_run_cache_drain();
+    lo = porf_gc_pool_run(npg);
+  }
   if (lo == 0) {
     if (porf_gc_full_due((i64)npg * (i64)PORF_GC_SPAGE)) {
       porf_gc_collect(0);
@@ -2944,39 +3097,39 @@ static u32 porf_gc_claim_pages(u32 npg) {
   return lo;
 }
 
-// the first slot from i whose alloc bit is want, a 64 granule word at a time when slots are that dense
-static u32 porf_gc_find_slot(u32 base_addr, i32 ci, u32 i, u32 slots, u32 want) {
-  const u32 cls = porf_gc_cls_size[ci], stride = cls >> 4;
+// first slot from granule offset rel whose alloc bit is want
+static u32 porf_gc_find_gran(u32 base_addr, i32 ci, u32 rel, u32 end, u32 want) {
+  const u32 stride = porf_gc_cls_size[ci] >> 4;
+  const u32 g0 = porf_gc_gran(base_addr);
   if (stride > 64u) {
-    while (i < slots && (u32)porf_gc_bit(PORF_GC_B_ALLOC, porf_gc_gran(base_addr + i * cls)) != want) i++;
-    return i;
+    while (rel < end && (u32)porf_gc_bit(PORF_GC_B_ALLOC, g0 + rel) != want) rel += stride;
+    return rel;
   }
-  const u64* masks = porf_gc_slot_masks + porf_gc_slot_mask_at[ci];
-  const u32 g0 = porf_gc_gran(base_addr), end = slots * stride;
-  for (u32 rel = i * stride; rel < end; rel = (rel & ~63u) + 64u) {
-    const u32 word_rel = rel & ~63u;
+  const u64* const wmasks = porf_gc_word_masks + porf_gc_word_mask_at[ci];
+  u32 word_rel = rel & ~63u;
+  for (; rel < end; rel = (word_rel += 64u)) {
     const u64 alloc = porf_gc_meta[porf_gc_widx(g0 + word_rel) + PORF_GC_B_ALLOC];
-    const u64 hits = (want ? alloc : ~alloc) & masks[word_rel % stride] & (~0ull << (rel & 63u));
+    const u64 hits = (want ? alloc : ~alloc) & wmasks[word_rel >> 6] & (~0ull << (rel & 63u));
     if (hits != 0ull) {
-      const u32 slot = (word_rel + (u32)__builtin_ctzll(hits)) / stride;
-      return slot < slots ? slot : slots;
+      const u32 found = word_rel + (u32)__builtin_ctzll(hits);
+      return found < end ? found : end;
     }
   }
-  return slots;
+  return end;
 }
 
 static int porf_gc_install_run(i32 ci, u32 pg) {
   struct porf_gc_window* w = &porf_gc_active[ci];
   struct porf_gc_page* m = &porf_gc_pages[pg];
-  const u32 cls = porf_gc_cls_size[ci];
-  const u32 slots = porf_gc_cls_slots[ci];
+  const u32 stride = porf_gc_cls_size[ci] >> 4;
+  const u32 end = porf_gc_cls_end_gran[ci];
   const u32 base_addr = pg << PORF_GC_SPAGE_SHIFT;
-  const u32 i = porf_gc_find_slot(base_addr, ci, m->cursor, slots, 0);
-  if (i >= slots) { m->cursor = (u16)slots; return 0; }
-  const u32 j = porf_gc_find_slot(base_addr, ci, i + 1, slots, 1);
-  m->cursor = (u16)j;
-  w->lo = w->cur = base_addr + i * cls;
-  w->end = base_addr + j * cls;
+  const u32 gi = porf_gc_find_gran(base_addr, ci, m->cursor, end, 0);
+  if (gi >= end) { m->cursor = (u16)end; return 0; }
+  const u32 gj = porf_gc_find_gran(base_addr, ci, gi + stride, end, 1);
+  m->cursor = (u16)gj;
+  w->lo = w->cur = base_addr + (gi << 4);
+  w->end = base_addr + (gj << 4);
   porf_gc_touch_list(pg);
   return 1;
 }
@@ -2992,12 +3145,12 @@ static void porf_gc_publish_window(i32 ci) {
     }
   } else if (w->cur > w->lo) {
     // a 64 granule word of slot starts at a time
-    const u64* masks = porf_gc_slot_masks + porf_gc_slot_mask_at[ci];
+    const u64* const wmasks = porf_gc_word_masks + porf_gc_word_mask_at[ci];
     const u32 g0 = porf_gc_gran(porf_gc_chunk_start(w->lo >> PORF_GC_SPAGE_SHIFT));
     const u32 hi = porf_gc_gran(w->cur);
     for (u32 g = porf_gc_gran(w->lo); g < hi; g = (g & ~63u) + 64u) {
       const u32 base = g & ~63u;
-      u64 bits = masks[(base - g0) % stride] & (~0ull << (g & 63u));
+      u64 bits = wmasks[(base - g0) >> 6] & (~0ull << (g & 63u));
       if (hi - base < 64u) bits &= (1ull << (hi - base)) - 1ull;
       u64* word = porf_gc_meta + porf_gc_widx(g);
       word[PORF_GC_B_ALLOC] |= bits;
@@ -3034,7 +3187,7 @@ static int porf_gc_refill_window(i32 ci) {
   m->cls = porf_gc_cls_size[ci];
   m->flags = 0;
   m->cidx = (u8)ci;
-  m->cursor = (u16)porf_gc_cls_slots[ci];
+  m->cursor = porf_gc_cls_end_gran[ci];
   m->aux = 0;
   porf_gc_page_kind[pg] = PORF_GC_PK_SMALL;
   for (u32 k = 1; k < npg; k++) {
@@ -3149,8 +3302,16 @@ ${sti}void porf_gc_barrier_impl(u32 p, i32 type) {
 // entries that aren't their own heap block (static, views) are scanned through their owner
 ${sti}void porf_gc_barrier_slot(u32 owner, u32 block, u32 slot) {
   if (porf_heap_base == 0) return;
-  if (block < porf_heap_base || !porf_gc_is_block_start((i32)block)) porf_gc_barrier_impl(owner, ${TYPES.array});
-    else if (porf_gc_old_block(block)) porf_gc_cards[slot >> 9] = 1;
+  if (block >= porf_heap_base && (block & 15u) == 0u) {
+    const u32 g = block >> 4;
+    const u64* w = porf_gc_meta + porf_gc_widx(g);
+    const u64 bit = 1ull << (g & 63u);
+    if (__builtin_expect((w[PORF_GC_B_ALLOC] & bit) != 0, 1)) {
+      if ((w[PORF_GC_B_YOUNG] & bit) == 0) porf_gc_cards[slot >> 9] = 1;
+      return;
+    }
+  }
+  porf_gc_barrier_impl(owner, ${TYPES.array});
 }
 // a new entries block is scanned per card from the start, the old one is garbage that may point at freed blocks
 ${sti}void porf_gc_entries_moved(u32 from, u32 to) {
@@ -3167,6 +3328,12 @@ static inline u32 porf_gc_barrier_ptr_jsval(jsval v) { return (u32)v.val; }
 ${st}PORF_NOINLINE void porf_gc_card_call(u32 p) { if (porf_heap_base != 0 && porf_gc_old_block(p)) porf_gc_cards[p >> 9] = 1; }
 static inline void porf_gc_card_impl(u32 p) { porf_gc_card_call(p); }
 #define porf_gc_card(p) porf_gc_card_impl(porf_gc_ptr(p))
+${sti}void porf_gc_card_fast(u32 p) { if (porf_heap_base != 0 && porf_gc_old_block(p)) porf_gc_cards[p >> 9] = 1; }
+${sti}u32 porf_gc_alloc_size(u32 p, u32 req) {
+  if (porf_heap_base == 0 || p < porf_heap_base) return req;
+  const u32 bs = porf_gc_block_size((i32)p);
+  return bs > req ? bs : req;
+}
 
 static void* porf_c_stack_top = NULL;
 
@@ -3434,11 +3601,22 @@ static void porf_gc_mark_native_roots(void) {
 }
 
 static void porf_gc_mark_array_entries(i32 entries, u32 len) {
+  const jsbits* arr = (const jsbits*)(MEM + entries);
+  const u32 heap_base = porf_heap_base;
   for (u32 i = 0; i < len; i++) {
-    const jsbits b = *(jsbits*)(MEM + entries + ((u64)i << 3));
-    if (b == 0) continue;
-    const jsval v = porf_unpack(b);
-    if (porf_gc_type_can_reference(v.type)) porf_gc_mark_js(v.val, v.type);
+    const jsbits b = arr[i];
+    if ((b & JV_PATTERN) != JV_PATTERN) continue;
+    const i32 t = (i32)((b >> 43) & 0xFFu);
+    if (t <= ${TYPES.boolean}) continue;
+    const u32 ptr = (u32)b;
+    if (t == ${TYPES.bigint}) {
+      if (b & (1ull << 42)) porf_gc_mark_js(2251799813685248.0 + (f64)ptr, t);
+      continue;
+    }
+    if (ptr == 0u) continue;
+    if (ptr < heap_base && (t == ${TYPES.bytestring} || t == ${TYPES.string})) continue;
+    if (t == ${TYPES.numberobject} || t == ${TYPES.booleanobject}) continue;
+    porf_gc_mark_js((f64)ptr, t);
   }
 }
 
@@ -3729,25 +3907,35 @@ static void porf_gc_mark_js_now(f64 value, i32 type) {
   if (body == 0) return;
   // static strings hold no references and are never freed
   if ((u32)body < porf_heap_base && (type == ${TYPES.bytestring} || type == ${TYPES.string})) return;
-  if (porf_gc_is_block_start(body)) {
-    // skip header reads for old or already-marked blocks
+  if (body > 0 && (u32)body >= porf_heap_base && (u32)body < porf_heap_top) {
     const u32 g = porf_gc_gran(body);
-    if (porf_gc_minor_mode && porf_gc_bit(PORF_GC_B_YOUNG, g) == 0u) return;
-    if (porf_gc_bit(PORF_GC_B_MARK, g) != 0u && porf_gc_kinds[g] == (u8)type) {
-      porf_gc_scan_young_seen |= porf_gc_minor_mode;
-      return;
-    }
-    if (type == ${TYPES.object} && !porf_gc_object_shape_valid(body)) return;
-    if (!porf_gc_mark_body(body)) {
-      if (porf_gc_should_rescan_marked_body(body, type)) {
-        porf_gc_set_marked_type(body, type);
-        porf_gc_enqueue_mark(body, type);
+    u64* const mw = porf_gc_meta + porf_gc_widx(g);
+    const u64 bit = 1ull << (g & 63u);
+    if ((mw[PORF_GC_B_ALLOC] & bit) != 0ull) {
+      if (porf_gc_minor_mode && (mw[PORF_GC_B_YOUNG] & bit) == 0ull) return;
+      if ((mw[PORF_GC_B_MARK] & bit) != 0ull) {
+        if (porf_gc_kinds[g] == (u8)type) {
+          porf_gc_scan_young_seen |= porf_gc_minor_mode;
+          return;
+        }
+        if (type == ${TYPES.object} && !porf_gc_object_shape_valid(body)) return;
+        porf_gc_scan_young_seen |= porf_gc_minor_mode;
+        if (porf_gc_should_rescan_marked_body(body, type)) {
+          porf_gc_set_marked_type(body, type);
+          porf_gc_enqueue_mark(body, type);
+        }
+        return;
       }
+      if (type == ${TYPES.object} && !porf_gc_object_shape_valid(body)) return;
+      porf_gc_scan_young_seen |= porf_gc_minor_mode;
+      mw[PORF_GC_B_MARK] |= bit;
+      porf_gc_set_marked_type(body, type);
+      // leaf types hold no references to scan
+      if (type == ${TYPES.bytestring} || type == ${TYPES.string} || type == ${TYPES.bigint} ||
+          type == ${TYPES.date} || type == ${TYPES.arraybuffer} || type == ${TYPES.sharedarraybuffer}) return;
+      porf_gc_enqueue_mark(body, type);
       return;
     }
-    porf_gc_set_marked_type(body, type);
-    porf_gc_enqueue_mark(body, type);
-    return;
   }
   if (!porf_gc_in_static(body)) return;
   switch (type) {
@@ -3811,6 +3999,8 @@ static void porf_gc_mark_js(f64 value, i32 type) {
     return;
   }
   const i32 body = (i32)value;
+  if (body == 0 && type != ${TYPES.numberobject} && type != ${TYPES.booleanobject} && type != ${TYPES.bigint}) return;
+  if ((u32)body < porf_heap_base && (type == ${TYPES.bytestring} || type == ${TYPES.string})) return;
   if (body > 0 && (u32)body >= porf_heap_base && (u32)body < porf_heap_top) {
     const u32 g = porf_gc_gran(body);
     porf_gc_prefetch(porf_gc_meta + porf_gc_widx(g));
@@ -3866,16 +4056,30 @@ static u32 porf_gc_values_slots(u32 bytes) {
 }
 
 static void porf_gc_scan_object_values_range(i32 values, u32 from, u32 to) {
-  for (u32 i = from; i < to; i++) {
-    const u32 group = (i >> 3) << 3;
-    const u8 type = *(u8*)(MEM + values + i + group * 8u);
-    const i32 value = values + 8 + (i32)(i * 8u + group);
-    if (type == 255u) {
-      const u32 get = *(u32*)(MEM + value);
-      const u32 set = *(u32*)(MEM + value + 4);
-      if (get != 0) porf_gc_mark_js((f64)get, ${TYPES.function});
-      if (set != 0) porf_gc_mark_js((f64)set, ${TYPES.function});
-    } else if (porf_gc_type_can_reference(type)) porf_gc_mark_js(*(f64*)(MEM + value), type);
+  const u32 heap_base = porf_heap_base;
+  for (u32 i = from; i < to; ) {
+    const u32 g = i >> 3;
+    const u32 g_end = (g + 1u) << 3;
+    const u32 lim = to < g_end ? to : g_end;
+    const u32 base = (u32)values + g * 72u;
+    const u8* const types = MEM + base;
+    const f64* const vals = (const f64*)(MEM + base + 8u);
+    for (u32 r = i & 7u, rlim = lim - (g << 3); r < rlim; r++) {
+      const u8 type = types[r];
+      if (type <= ${TYPES.boolean}) continue;
+      if (type == 255u) {
+        const u8* const p = MEM + base + 8u + (r << 3);
+        const u32 get = *(const u32*)p;
+        const u32 set = *(const u32*)(p + 4);
+        if (get != 0) porf_gc_mark_js((f64)get, ${TYPES.function});
+        if (set != 0) porf_gc_mark_js((f64)set, ${TYPES.function});
+      } else if (type != ${TYPES.numberobject} && type != ${TYPES.booleanobject}) {
+        const f64 v = vals[r];
+        if ((type == ${TYPES.bytestring} || type == ${TYPES.string}) && (u32)v < heap_base) continue;
+        porf_gc_mark_js(v, type);
+      }
+    }
+    i = lim;
   }
 }
 
@@ -4448,10 +4652,18 @@ static u64 porf_gc_settled_live(void) {
   return least;
 }
 
-// while most allocations survive the budget is twice live
+// while most allocations survive the budget is twice live, within the heap headroom
 static i64 porf_gc_budget(void) {
-  const i64 grown = (i64)porf_gc_last_live_bytes * 2;
-  return porf_gc_survival > 50 && grown > (i64)porf_gc_nursery_bytes ? grown : (i64)porf_gc_nursery_bytes;
+  i64 budget = (i64)porf_gc_nursery_bytes;
+  if (porf_gc_survival > 50) {
+    i64 grown = (i64)porf_gc_last_live_bytes * 2;
+    if (grown > 134217728ll) grown = 134217728ll;
+    if (grown > budget) budget = grown;
+  }
+  const u64 headroom = PORF_HEAP_LIMIT > (u64)porf_heap_top ? PORF_HEAP_LIMIT - (u64)porf_heap_top : 0ull;
+  const i64 max_budget = (i64)(headroom >> 2);
+  if (max_budget < budget) budget = max_budget > 1048576ll ? max_budget : 1048576ll;
+  return budget;
 }
 
 static void porf_gc_cycle(i64 allocated) {
@@ -4576,7 +4788,7 @@ ${st}void porf_gc_collect(int minor) {
 
 // jsval encoding: f64 numbers are themselves, else 0xFFF8 (sign + quiet-NaN) << 48 |
 // type:8 << 43 | payload:32
-const RUNTIME_HEAD = (prefs, toStr = null, iterClose = null, bigints = true, fatal = null) => {
+const RUNTIME_HEAD = (prefs, bigints, { toStr, iterClose, fatal, compare, getIc }) => {
   const st = 'static ';
   const sti = 'static inline ';
   return `// generated by porffor ${globalThis.version}
@@ -4751,6 +4963,8 @@ static u32* porf_promise_job_queue = NULL;
 static jsbits porf_async_context = JV_UNDEFINED_BITS;
 // bloom filter of key hashes some accessor property was defined for
 static u32 porf_accessor_keys[64];
+// types that have ever had an underlying object
+static u32 porf_underlying_types[8];
 static u32 porf_promise_job_head = 0;
 static u32 porf_promise_job_len = 0;
 static u32 porf_promise_job_cap = 0;
@@ -4797,7 +5011,6 @@ static inline i32 porf_jv_eq(jsval a, jsval b) {
   return (u32)a.val == (u32)b.val;
 }
 
-// truthiness: number path = one compare; boxed = payload check, strings load length
 static inline i32 porf_truthy_of(jsval v) {
   if (v.type == ${TYPES.number}) return v.val == v.val && v.val != 0.0;
   if (v.type == ${TYPES.string} || v.type == ${TYPES.bytestring}) return *(u32*)(MEM + (u32)v.val) != 0u;
@@ -5198,6 +5411,20 @@ ${st}u32 porf_arr_new(i32 len, i32 cap) {
   return a;
 }
 
+${st}u32 porf_arr_new_raw(i32 cap) {
+  if ((u64)cap > (PORF_HEAP_LIMIT >> 3)) porf_arr_oom((u64)cap);
+  const u32 a = porf_alloc(16 + ((u32)cap << 3), ${TYPES.array});
+  PORF_ARR_LEN(a) = 0; PORF_ARR_ENT(a) = a + 16; PORF_ARR_CAP(a) = cap; PORF_ARR_UNDERLYING(a) = 0;
+  return a;
+}
+
+// fresh arrays only: entries inline after the header
+${sti}void porf_arr_init(u32 a, u32 i, jsval v) {
+  *(jsbits*)(MEM + a + 16 + ((u64)i << 3)) = porf_arr_pack(v);
+  PORF_ARR_LEN(a) = (i32)i + 1;
+}
+${st}PORF_NOINLINE void porf_arr_init_v(u32 a, u32 i, jsval v) { porf_arr_init(a, i, v); }
+
 // length can exceed capacity (a.length = n doesn't grow): slots past cap are holes
 ${sti}int porf_arr_has_own(u32 a, u32 i) {
   if (i >= (u32)PORF_ARR_LEN(a) || i >= (u32)PORF_ARR_CAP(a)) return 0;
@@ -5212,7 +5439,7 @@ ${sti}jsval porf_arr_get(u32 a, u32 i) {
 }
 
 
-${st}u32 porf_arr_grow(u32 a, u32 need) {
+${st}PORF_NOINLINE u32 porf_arr_grow(u32 a, u32 need) {
   u64 cap = (u32)PORF_ARR_CAP(a);
   if (need <= cap) return PORF_ARR_ENT(a);
   const u32 copy = (u32)PORF_ARR_LEN(a) < cap ? (u32)PORF_ARR_LEN(a) : (u32)cap;
@@ -5221,25 +5448,29 @@ ${st}u32 porf_arr_grow(u32 a, u32 need) {
     if ((u64)need > (PORF_HEAP_LIMIT >> 3)) porf_arr_oom(need);
     cap = need;
   }
-  const u32 ent = porf_alloc((u32)cap << 3, 0);
-  memcpy(MEM + ent, MEM + PORF_ARR_ENT(a), (size_t)copy << 3);
-  memset(MEM + ent + ((u64)copy << 3), 0, ((size_t)cap - (size_t)copy) << 3);
-  porf_gc_entries_moved(PORF_ARR_ENT(a) != a + 16u ? PORF_ARR_ENT(a) : 0u, ent);
-  PORF_ARR_ENT(a) = ent; PORF_ARR_CAP(a) = cap;
-  porf_gc_barrier(a, ${TYPES.array});
+  const u32 req = (u32)cap << 3;
+  const u32 ent = porf_alloc(req, 250u);
+  const u32 old = PORF_ARR_ENT(a);
+  memcpy(MEM + ent, MEM + old, (size_t)copy << 3);
+  const u32 zend = porf_gc_alloc_size(ent, req);
+  if (zend > (copy << 3)) memset(MEM + ent + ((u64)copy << 3), 0, (size_t)zend - ((size_t)copy << 3));
+  if (zend > req && (zend >> 3) <= (PORF_HEAP_LIMIT >> 3)) cap = zend >> 3;
+  porf_gc_entries_moved(old != a + 16u ? old : 0u, ent);
+  PORF_ARR_ENT(a) = ent; PORF_ARR_CAP(a) = (i32)cap;
+  porf_gc_card_fast(a);
   return ent;
 }
 
 ${sti}void porf_arr_set(u32 a, u32 i, jsval v) {
   const i32 len = PORF_ARR_LEN(a);
-  if (i >= (u32)PORF_ARR_CAP(a)) porf_arr_grow(a, i + 1u);
+  if (__builtin_expect(i >= (u32)PORF_ARR_CAP(a), 0)) porf_arr_grow(a, i + 1u);
   if (i >= (u32)len) PORF_ARR_LEN(a) = (i32)i + 1;
   const u32 ent = PORF_ARR_ENT(a);
   *(jsbits*)(MEM + ent + ((u64)i << 3)) = porf_arr_pack(v);
   // separate entries take the slot's card, the header's would rescan every element
   if (porf_gc_type_can_reference(v.type)) {
     if (ent != a + 16u) porf_gc_barrier_slot(a, ent, ent + (i << 3));
-      else porf_gc_barrier(a, ${TYPES.array});
+      else porf_gc_card_fast(a);
   }
 }
 
@@ -5319,12 +5550,12 @@ ${st}void porf_arr_set_len(u32 a, u32 new_len) {
 
 ${st}jsval porf_arr_push(u32 a, jsval v) {
   const i32 len = PORF_ARR_LEN(a);
-  const u32 ent = porf_arr_grow(a, len + 1);
+  const u32 ent = (u32)len < (u32)PORF_ARR_CAP(a) ? PORF_ARR_ENT(a) : porf_arr_grow(a, len + 1);
   *(jsbits*)(MEM + ent + ((u64)len << 3)) = porf_arr_pack(v);
   PORF_ARR_LEN(a) = len + 1;
   if (porf_gc_type_can_reference(v.type)) {
     if (ent != a + 16u) porf_gc_barrier_slot(a, ent, ent + ((u32)len << 3));
-      else porf_gc_barrier(a, ${TYPES.array});
+      else porf_gc_card_fast(a);
   }
   return porf_box_num((f64)(len + 1));
 }
@@ -5513,7 +5744,7 @@ ${st}PORF_NOINLINE i32 porf_str_is(jsval v, u32 lit, u32 n) {
   return 1;
 }
 
-${sti}i32 porf_str_eq(jsval a, jsval b) {
+${st}PORF_NOINLINE i32 porf_str_eq(jsval a, jsval b) {
   const u32 pa = (u32)a.val, pb = (u32)b.val;
   if (pa == pb) return 1;
   const u32 la = *(u32*)(MEM + pa);
@@ -5533,6 +5764,13 @@ ${sti}i32 porf_str_eq(jsval a, jsval b) {
       u32 x0, y0, x1, y1;
       memcpy(&x0, x, 4); memcpy(&y0, y, 4); memcpy(&x1, x + n - 4, 4); memcpy(&y1, y + n - 4, 4);
       return x0 == y0 && x1 == y1;
+    }
+    if (n <= 3) {
+      if (n == 0) return 1;
+      if (x[0] != y[0]) return 0;
+      if (n == 1) return 1;
+      if (x[1] != y[1]) return 0;
+      return n == 2 || x[2] == y[2];
     }
     return memcmp(x, y, n) == 0;
   }
@@ -6203,7 +6441,17 @@ ${bigints ? `  if (ta == ${TYPES.bigint} && tb == ${TYPES.bigint}) return porf_b
   if (x != x || y != y) return 2;
   return x < y ? -1 : x > y ? 1 : 0;
 }
-
+${compare ? `PORF_CC i32 ${compare}(jsval, jsval);
+${st}PORF_NOINLINE i32 porf_cmp_js_slow(jsval a, jsval b) {
+  const i32 c = porf_cmp(a, b);
+  return c == 3 ? ${compare}(a, b) : c;
+}
+// relational ops: numbers inline, the rest out of line
+${sti}i32 porf_lt_js(jsval a, jsval b) { return porf_jv_is_num(a) && porf_jv_is_num(b) ? a.val < b.val : porf_cmp_js_slow(a, b) == -1; }
+${sti}i32 porf_gt_js(jsval a, jsval b) { return porf_jv_is_num(a) && porf_jv_is_num(b) ? a.val > b.val : porf_cmp_js_slow(a, b) == 1; }
+${sti}i32 porf_le_js(jsval a, jsval b) { return porf_jv_is_num(a) && porf_jv_is_num(b) ? a.val <= b.val : porf_cmp_js_slow(a, b) <= 0; }
+${sti}i32 porf_ge_js(jsval a, jsval b) { return porf_jv_is_num(a) && porf_jv_is_num(b) ? a.val >= b.val : (u32)porf_cmp_js_slow(a, b) <= 1u; }
+` : ''}
 // loose ==: 0/1, or 2 when coercion is needed: codegen falls back to __Porffor_looseEq
 static inline int porf_is_prim_type(i32 t) {
   return t == ${TYPES.undefined} || t == ${TYPES.number} || t == ${TYPES.boolean} || t == ${TYPES.string} ||
@@ -6249,11 +6497,39 @@ ${sti}i32 porf_loose_eq_raw(jsval a, jsval b) {
 ${sti}i32 porf_strict_eq(jsval a, jsval b) {
   if (porf_jv_is_num(a)) return porf_jv_is_num(b) && a.val == b.val;
   const i32 ta = porf_jv_type(a), tb = porf_jv_type(b);
-  if ((ta == ${TYPES.bytestring} || ta == ${TYPES.string}) && (tb == ${TYPES.bytestring} || tb == ${TYPES.string})) return porf_str_eq(a, b);
+  if ((ta | 128) == ${TYPES.bytestring} && (tb | 128) == ${TYPES.bytestring}) return porf_str_eq(a, b);
   if (ta != tb) return 0;
 ${bigints ? `  if (ta == ${TYPES.bigint}) return porf_bigint_cmp(a, b) == 0;
 ` : ''}  return (u32)a.val == (u32)b.val;
 }
+
+// own data hit: words direct mapped by shape & 7, each (shape << 16) | slot index
+typedef jsval (PORF_CC *porf_ic_get_fn)(jsval, i32, i32);
+${sti}jsval porf_ic_get_inline(jsval o, i32 key, i32 slot, porf_ic_get_fn miss) {
+  const u32 ptr = o.type == ${TYPES.object} ? (u32)o.val : 0u;
+  const u32 shape = ptr != 0u ? *(u16*)(MEM + ptr + 6u) : 0u;
+  const u32 own = *(u32*)(MEM + (u32)slot + (shape & 7u) * 4u);
+  const u32 i = own & 65535u;
+  return shape != 0u && own >> 16u == shape ? porf_box(*(f64*)(MEM + *(u32*)(MEM + ptr + 12u) + (i * 8u + (i >> 3u) * 8u) + 8u), *(u8*)(MEM + *(u32*)(MEM + ptr + 12u) + (i + (i >> 3u) * 64u))) : miss(o, key, slot);
+}
+typedef jsval (PORF_CC *porf_ic_set_fn)(jsval, i32, jsval, i32, i32);
+${sti}jsval porf_ic_set_inline(jsval o, i32 key, jsval v, i32 slot, i32 strict, porf_ic_set_fn miss) {
+  const u32 ptr = o.type == ${TYPES.object} ? (u32)o.val : 0u;
+  const u32 shape = ptr != 0u ? *(u16*)(MEM + ptr + 6u) : 0u;
+  const u32 own = *(u32*)(MEM + (u32)slot + (shape & 7u) * 4u);
+  const u32 i = own & 65535u;
+  if (shape != 0u && own >> 16u == shape) {
+    *(f64*)(MEM + *(u32*)(MEM + ptr + 12u) + (i * 8u + (i >> 3u) * 8u) + 8u) = v.val;
+    *(u8*)(MEM + *(u32*)(MEM + ptr + 12u) + (i + (i >> 3u) * 64u)) = (u8)v.type;
+    const i32 t = (i32)v.type;
+    if (t != ${TYPES.undefined} && t != ${TYPES.number} && t != ${TYPES.boolean} && t != ${TYPES.numberobject} && t != ${TYPES.booleanobject}) porf_gc_card(ptr);
+  } else (void)miss(o, key, v, slot, strict);
+  return v;
+}
+
+${getIc ? `PORF_CC jsval ${getIc}(jsval, i32, i32);
+${st}PORF_NOINLINE PORF_CC jsval porf_ic_get(jsval o, i32 key, i32 slot) { return porf_ic_get_inline(o, key, slot, ${getIc}); }
+` : ''}
 
 static int porf_argc;
 static char** porf_argv;

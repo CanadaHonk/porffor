@@ -17,6 +17,7 @@ const T_EOF = 0, T_NAME = 1, T_NUM = 2, T_BIGINT = 3, T_STRING = 4, T_REGEXP = 5
   T_TRY = 70, T_TYPEOF = 71, T_VAR = 72, T_VOID = 73, T_WHILE = 74, T_WITH = 75;
 
 const keywordKinds = {
+  __proto__: null,
   break: T_BREAK, case: T_CASE, catch: T_CATCH, class: T_CLASS, const: T_CONST, continue: T_CONTINUE,
   debugger: T_DEBUGGER, default: T_DEFAULT, delete: T_DELETE, do: T_DO, else: T_ELSE, enum: T_ENUM,
   export: T_EXPORT, extends: T_EXTENDS, false: T_FALSE, finally: T_FINALLY, for: T_FOR, function: T_FUNCTION,
@@ -29,6 +30,8 @@ const keywordKinds = {
 let input = '', inputLen = 0, pos = 0, isModule = false, ts = false;
 let tokKind = T_EOF, tokStart = 0, tokEnd = 0, tokValue = null, tokPrec = 0;
 let tokEsc = false, tokOctalPos = -1, newlineBefore = false, prevEnd = 0, prevStart = 0;
+let speculativeDepth = 0;
+const SPECULATIVE_ERR = new SyntaxError('');
 
 const lineCol = p => {
   let line = 1, col = 0;
@@ -43,6 +46,7 @@ const lineCol = p => {
 };
 
 const raise = (p, msg) => {
+  if (speculativeDepth > 0) throw SPECULATIVE_ERR;
   throw new SyntaxError(`${msg} (${lineCol(p)})`);
 };
 
@@ -408,7 +412,7 @@ const readWord = () => {
 
   if (!esc && word.length >= 2 && word.length <= 10) {
     const k = keywordKinds[word];
-    if (typeof k === 'number') {
+    if (k !== undefined) {
       let prec = 0;
       if (k === T_IN || k === T_INSTANCEOF) prec = 8;
       return finishToken(k, word, prec);
@@ -1100,7 +1104,7 @@ const checkUnreserved = (start, name) => {
   if ((currentThisScope().flags & SCOPE_FIELD_INIT) && name === 'arguments') raise(start, "Cannot use 'arguments' in class field initializer");
   if (inClassStaticBlock() && (name === 'arguments' || name === 'await'))
     raise(start, `Cannot use ${name} in class static initialization block`);
-  if (typeof keywordKinds[name] === 'number') raise(start, `Unexpected keyword '${name}'`);
+  if (keywordKinds[name] !== undefined) raise(start, `Unexpected keyword '${name}'`);
   if (name === 'enum') raise(start, `The keyword '${name}' is reserved`);
   if (isModule && name === 'await') raise(start, "Cannot use keyword 'await' outside an async function");
   if (strict && isStrictReserved(name)) raise(start, `The keyword '${name}' is reserved`);
@@ -1121,7 +1125,7 @@ const parseIdent = liberal => {
   if (!liberal && tokKind !== T_NAME) unexpected();
   next();
   if (!liberal) {
-    if (wasEsc && typeof keywordKinds[node.name] === 'number')
+    if (wasEsc && keywordKinds[node.name] !== undefined)
       raise(node.start, 'Escape sequence in keyword ' + node.name);
     checkUnreserved(node.start, node.name);
     if (node.name === 'await' && !awaitIdentPos) awaitIdentPos = node.start;
@@ -3569,10 +3573,11 @@ const tsTry = fn => {
   const privTop = privateStack[privateStack.length - 1];
   const privLen = privTop ? privTop.used.length : 0;
   const oy = yieldPos, oa = awaitPos, oai = awaitIdentPos, oldStrict = strict;
+  speculativeDepth++;
   try {
     return fn();
   } catch (e) {
-    if (!(e instanceof SyntaxError)) throw e;
+    if (e !== SPECULATIVE_ERR && !(e instanceof SyntaxError)) throw e;
     restoreState(st);
     scopeStack.length = scopeLen;
     labels.length = labelsLen;
@@ -3582,6 +3587,8 @@ const tsTry = fn => {
     awaitIdentPos = oai;
     strict = oldStrict;
     return null;
+  } finally {
+    speculativeDepth--;
   }
 };
 
@@ -3610,6 +3617,7 @@ const tsTypeAnnotation = () => {
 };
 
 const tsKeywordTypes = {
+  __proto__: null,
   any: 'TSAnyKeyword', unknown: 'TSUnknownKeyword', never: 'TSNeverKeyword',
   undefined: 'TSUndefinedKeyword', string: 'TSStringKeyword', number: 'TSNumberKeyword',
   boolean: 'TSBooleanKeyword', object: 'TSObjectKeyword', symbol: 'TSSymbolKeyword',
@@ -4686,45 +4694,56 @@ export const sawUsing = () => usingSeen;
 
 export default (src, opts = {}) => {
   initLexer(src, !!opts.module, !!opts.ts);
+  try {
+    strict = isModule;
+    topReturn = !!opts.topReturn;
+    scopeStack = [];
+    labels = [];
+    privateStack = opts.eval?.privateNames ? [ { declared: Object.fromEntries(opts.eval.privateNames.map(x => [ x, true ])), used: [] } ] : [];
+    potentialArrowAt = -1;
+    potentialArrowInForAwait = false;
+    yieldPos = 0;
+    awaitPos = 0;
+    awaitIdentPos = 0;
+    undefinedExports = isModule && !ts ? new Map() : null;
+    exportsSeen = isModule ? {} : null;
 
-  strict = isModule;
-  topReturn = !!opts.topReturn;
-  scopeStack = [];
-  labels = [];
-  privateStack = opts.eval?.privateNames ? [ { declared: Object.fromEntries(opts.eval.privateNames.map(x => [ x, true ])), used: [] } ] : [];
-  potentialArrowAt = -1;
-  potentialArrowInForAwait = false;
-  yieldPos = 0;
-  awaitPos = 0;
-  awaitIdentPos = 0;
-  undefinedExports = isModule && !ts ? new Map() : null;
-  exportsSeen = isModule ? {} : null;
+    // direct eval code inherits what its surrounding function allows
+    const ev = opts.eval;
+    enterScope(SCOPE_TOP | (ev?.fieldInit ? SCOPE_FIELD_INIT | SCOPE_SUPER :
+      (ev?.superProperty ? SCOPE_SUPER : 0) | (ev?.superCall ? SCOPE_DIRECT_SUPER : 0) | (ev?.newTarget ? SCOPE_NEW_TARGET : 0)));
+    if (!isModule && strictDirective(pos)) strict = true;
 
-  // direct eval code inherits what its surrounding function allows
-  const ev = opts.eval;
-  enterScope(SCOPE_TOP | (ev?.fieldInit ? SCOPE_FIELD_INIT | SCOPE_SUPER :
-    (ev?.superProperty ? SCOPE_SUPER : 0) | (ev?.superCall ? SCOPE_DIRECT_SUPER : 0) | (ev?.newTarget ? SCOPE_NEW_TARGET : 0)));
-  if (!isModule && strictDirective(pos)) strict = true;
-
-  next();
-  const body = [];
-  let prologue = true;
-  while (tokKind !== T_EOF) {
-    const stmt = parseStatement(null, true);
-    if (prologue) {
-      if (isDirectiveStatement(stmt)) stmt.directive = stmt.expression.value;
-      else prologue = false;
+    next();
+    const body = [];
+    let prologue = true;
+    while (tokKind !== T_EOF) {
+      const stmt = parseStatement(null, true);
+      if (prologue) {
+        if (isDirectiveStatement(stmt)) stmt.directive = stmt.expression.value;
+        else prologue = false;
+      }
+      body.push(stmt);
     }
-    body.push(stmt);
-  }
 
-  if (undefinedExports) {
-    for (const [ name, p ] of undefinedExports) raise(p, `Export '${name}' is not defined`);
-  }
-  if (privateStack.length) {
-    for (const id of privateStack[0].used) if (!privateStack[0].declared[id.name]) raise(id.start, `Private field '#${id.name}' must be declared in an enclosing class`);
-  }
-  exitScope();
+    if (undefinedExports) {
+      for (const [ name, p ] of undefinedExports) raise(p, `Export '${name}' is not defined`);
+    }
+    if (privateStack.length) {
+      for (const id of privateStack[0].used) if (!privateStack[0].declared[id.name]) raise(id.start, `Private field '#${id.name}' must be declared in an enclosing class`);
+    }
+    exitScope();
 
-  return { type: 'Program', start: 0, end: inputLen, body, sourceType: isModule ? 'module' : 'script' };
+    return { type: 'Program', start: 0, end: inputLen, body, sourceType: isModule ? 'module' : 'script' };
+  } finally {
+    speculativeDepth = 0;
+    input = '';
+    inputLen = 0;
+    tokValue = null;
+    scopeStack = null;
+    labels = null;
+    privateStack = null;
+    undefinedExports = null;
+    exportsSeen = null;
+  }
 };

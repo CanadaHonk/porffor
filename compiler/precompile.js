@@ -1,7 +1,7 @@
 #!/usr/bin/env -S node --experimental-import-text --disable-warning=ExperimentalWarning
 
 import { TYPES, TYPE_NAMES, ERROR_NAMES } from './types.js';
-import { K } from './ir.js';
+import { K, isIrNode, nKind, N_A } from './ir.js';
 import { ieee754_binary64 } from './encoding.js';
 
 import process from 'node:process';
@@ -78,10 +78,15 @@ const compile = async (file, _funcs) => {
   const remapFuncRefs = (node, owner) => {
     if (node == null || typeof node !== 'object') return;
     if (Array.isArray(node)) {
-      if (node.length === 6 && (node[0] === K.Call || node[0] === K.FuncIdx || node[0] === K.FuncRec) && typeof node[3] === 'number') {
-        const target = funcsByIndex.get(node[3]);
-        if (!target?.name) throw new Error(`${owner}: missing precompiled function ${node[3]}`);
-        node[3] = target.name;
+      if (isIrNode(node)) {
+        const k = nKind(node);
+        if ((k === K.Call || k === K.FuncIdx || k === K.FuncRec) && typeof node[N_A] === 'number') {
+          const target = funcsByIndex.get(node[N_A]);
+          if (!target?.name) throw new Error(`${owner}: missing precompiled function ${node[N_A]}`);
+          node[N_A] = target.name;
+        }
+        for (let i = 1; i < node.length; i++) remapFuncRefs(node[i], owner);
+        return;
       }
       for (const x of node) remapFuncRefs(x, owner);
       return;
@@ -93,7 +98,11 @@ const compile = async (file, _funcs) => {
   const collectDataRefs = (node, refs) => {
     if (node == null || typeof node !== 'object') return;
     if (Array.isArray(node)) {
-      if (node.length === 6 && node[0] === K.DataRef) refs.add(node[3]);
+      if (isIrNode(node)) {
+        if (nKind(node) === K.DataRef) refs.add(node[N_A]);
+        for (let i = 1; i < node.length; i++) collectDataRefs(node[i], refs);
+        return;
+      }
       for (const x of node) collectDataRefs(x, refs);
       return;
     }
@@ -103,7 +112,11 @@ const compile = async (file, _funcs) => {
   const collectGlobalRefs = (node, refs) => {
     if (node == null || typeof node !== 'object') return;
     if (Array.isArray(node)) {
-      if (node.length === 6 && node[0] === K.Global) refs.add(node[3]);
+      if (isIrNode(node)) {
+        if (nKind(node) === K.Global) refs.add(node[N_A]);
+        for (let i = 1; i < node.length; i++) collectGlobalRefs(node[i], refs);
+        return;
+      }
       for (const x of node) collectGlobalRefs(x, refs);
       return;
     }
@@ -115,8 +128,8 @@ const compile = async (file, _funcs) => {
   const main = funcs.find(x => x?.name === '#main');
   const globalInits = Object.create(null);
   for (const stmt of main?.body ?? []) {
-    if (Array.isArray(stmt) && stmt[0] === K.Assign && Array.isArray(stmt[3]) && stmt[3][0] === K.Global) {
-      globalInits[stmt[3][3]] = stmt;
+    if (isIrNode(stmt) && nKind(stmt) === K.Assign && isIrNode(stmt[N_A]) && nKind(stmt[N_A]) === K.Global) {
+      globalInits[stmt[N_A][N_A]] = stmt;
     }
   }
   for (const x of exports) {
@@ -271,7 +284,8 @@ const strings = __PORFFOR_STRINGS__;
 const huffTree = __PORFFOR_TREE__;
 const huffTokens = __PORFFOR_TOKENS__;
 
-const huffValue = c => c >= 97 ? c - 71 : c >= 65 && c <= 90 ? c - 65 : c >= 48 && c <= 57 ? c + 4 : c === 36 ? 62 : 63;
+const huffCharLut = new Uint8Array(128);
+for (let c = 0; c < 128; c++) huffCharLut[c] = c >= 97 ? c - 71 : c >= 65 && c <= 90 ? c - 65 : c >= 48 && c <= 57 ? c + 4 : c === 36 ? 62 : 63;
 
 const f64Bytes = new Uint8Array(8);
 const f64View = new Float64Array(f64Bytes.buffer);
@@ -281,9 +295,9 @@ const fromF64Hex = hex => {
 };
 
 // decode each distinct token once
-const huffFlat = new Array(huffTree.length * 2);
+const huffFlat = new Int32Array(huffTree.length * 2);
 for (let i = 0; i < huffTree.length; i++) { huffFlat[i * 2] = huffTree[i][0]; huffFlat[i * 2 + 1] = huffTree[i][1]; }
-const huffTag = new Array(huffTokens.length);
+const huffTag = new Uint8Array(huffTokens.length);
 const huffVal = new Array(huffTokens.length);
 for (let i = 0; i < huffTokens.length; i++) {
   const tok = huffTokens[i];
@@ -297,14 +311,26 @@ for (let i = 0; i < huffTokens.length; i++) {
 
 const huffDecode = data => {
   const out = [];
+  let outLen = 0;
   let node = 0;
   const split = data.indexOf(':');
   let bits = parseInt(data.slice(0, split), 36);
-  for (let i = split + 1; bits > 0; i++) {
-    const value = huffValue(data.charCodeAt(i));
-    for (let shift = 5; shift >= 0 && bits > 0; shift--, bits--) {
-      node = huffFlat[node * 2 + ((value >> shift) & 1)];
-      if (node < 0) { out.push(-node - 1); node = 0; }
+  let i = split + 1;
+  while (bits >= 6) {
+    const value = huffCharLut[data.charCodeAt(i++)];
+    node = huffFlat[(node << 1) + ((value >> 5) & 1)]; if (node < 0) { out[outLen++] = -node - 1; node = 0; }
+    node = huffFlat[(node << 1) + ((value >> 4) & 1)]; if (node < 0) { out[outLen++] = -node - 1; node = 0; }
+    node = huffFlat[(node << 1) + ((value >> 3) & 1)]; if (node < 0) { out[outLen++] = -node - 1; node = 0; }
+    node = huffFlat[(node << 1) + ((value >> 2) & 1)]; if (node < 0) { out[outLen++] = -node - 1; node = 0; }
+    node = huffFlat[(node << 1) + ((value >> 1) & 1)]; if (node < 0) { out[outLen++] = -node - 1; node = 0; }
+    node = huffFlat[(node << 1) + (value & 1)]; if (node < 0) { out[outLen++] = -node - 1; node = 0; }
+    bits -= 6;
+  }
+  if (bits > 0) {
+    const value = huffCharLut[data.charCodeAt(i)];
+    for (let shift = 5; bits > 0; shift--, bits--) {
+      node = huffFlat[(node << 1) + ((value >> shift) & 1)];
+      if (node < 0) { out[outLen++] = -node - 1; node = 0; }
     }
   }
   return out;
@@ -333,12 +359,10 @@ const unflatten = cur => {
 };
 
 // IR node kinds the dynamic walk cares about (mirrors ir.js K.*).
-const K_DataRef = ${K.DataRef}, K_Global = ${K.Global}, K_TypeSwitch = ${K.TypeSwitch}, K_Call = ${K.Call}, K_ThrowNew = ${K.ThrowNew}, K_FuncIdx = ${K.FuncIdx}, K_FuncRec = ${K.FuncRec};
+const K_DataRef = ${K.DataRef}, K_Global = ${K.Global}, K_TypeSwitch = ${K.TypeSwitch}, K_Call = ${K.Call}, K_ThrowNew = ${K.ThrowNew}, K_FuncIdx = ${K.FuncIdx}, K_FuncRec = ${K.FuncRec}, K_Try = ${K.Try};
 
-// is \`v\` an IR node array (defensive: length-6, numeric kind/type/fx)? a value-array such as a
-// case tuple or a list of type ids fails this, and the per-kind guards below disambiguate the
-// rare collision (e.g. a 6-long type-id list whose [0] equals a kind number).
-const isNode = v => Array.isArray(v) && v.length === 6 && typeof v[0] === 'number' && typeof v[1] === 'number' && typeof v[2] === 'number';
+// bit 30 of [0] tells IR nodes from plain arrays
+const isNode = v => Array.isArray(v) && typeof v[0] === 'number' && (v[0] & 0x40000000) !== 0;
 const isComptimeFlag = v => v && typeof v === 'object' && !Array.isArray(v) && v.__porfComptimeFlag;
 const resolveComptimeFlag = (h, kind, value) => kind === 'hasFunc' ? h.hasFunc(value) : h.usesAnyType([ value ]);
 
@@ -357,11 +381,12 @@ const walk = (node, h) => {
         if (isComptimeFlag(x)) {
           (h.onLateFinalize ?? h.onFinalize)(() => {
             const pos = node.indexOf(x);
-            if (pos === -1) return;
+            if (pos === -1) return true;
             const [ kind, value, thenBranch, elseBranch ] = x.__porfComptimeFlag;
             const selected = resolveComptimeFlag(h, kind, value) ? thenBranch : elseBranch;
             node.splice(pos, 1, ...selected);
             for (let j = pos; j < pos + selected.length; j++) walk(node[j], h);
+            return true;
           });
         } else node[i] = walk(x, h);
       }
@@ -369,37 +394,38 @@ const walk = (node, h) => {
     return node;
   }
 
-  const kind = node[0];
-  if (kind === K_TypeSwitch && Array.isArray(node[4]) && node[4].every(c => Array.isArray(c))) {
-    walk(node[3], h); // subject is always live
-    for (const c of node[4]) {
+  const kind = node[0] & 255;
+  if (kind === K_TypeSwitch && Array.isArray(node[2]) && node[2].every(c => Array.isArray(c))) {
+    walk(node[1], h); // subject is always live
+    for (const c of node[2]) {
       const typeIds = c[0];
       let walkedCase = false;
       h.onFinalize(() => {
-        if (walkedCase || !h.usesAnyType(typeIds)) return;
+        if (walkedCase) return true;
+        if (!h.usesAnyType(typeIds)) return false;
         walkedCase = true;
         for (let j = 1; j < c.length; j++) walk(c[j], h);
+        return true;
       });
     }
-    walk(node[5], h); // default
+    if (node.length > 3) walk(node[3], h); // default
     return node;
   }
 
   // bind by index: a user function sharing a builtin's name (eg an inner \`resolve\`) must not capture it
-  if (kind === K_Call && typeof node[3] === 'string' && h.hasBuiltin(node[3])) node[3] = h.includeBuiltin(node[3]).index;
+  if (kind === K_Call && typeof node[1] === 'string' && h.hasBuiltin(node[1])) node[1] = h.includeBuiltin(node[1]).index;
   // a throwable error type is usable: its accessors/toString must survive type gating
-  else if (kind === K_ThrowNew) h.typeUsed(node[3]);
-  else if (kind === K_DataRef) node[3] = h.remapData(node[3]);
+  else if (kind === K_ThrowNew) h.typeUsed(node[1]);
+  else if (kind === K_Try) h.hasTry();
+  else if (kind === K_DataRef) node[1] = h.remapData(node[1]);
   else if (kind === K_FuncIdx || kind === K_FuncRec) {
-    const f = h.includeBuiltin(node[3]);
+    const f = h.includeBuiltin(node[1]);
     f.indirect = true;
-    node[3] = f.index;
+    node[1] = f.index;
   }
-  else if (kind === K_Global && typeof node[3] === 'string') h.global(node[3], node[1]);
+  else if (kind === K_Global && typeof node[1] === 'string') h.global(node[1], (node[0] >> 8) & 255);
 
-  walk(node[3], h);
-  walk(node[4], h);
-  walk(node[5], h);
+  for (let i = 1; i < node.length; i++) walk(node[i], h);
   return node;
 };
 

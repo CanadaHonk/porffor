@@ -1,6 +1,6 @@
 import * as PrecompiledBuiltins from './builtins_precompiled.js';
 import { TYPES, TYPE_NAMES, ERROR_NAMES } from './types.js';
-import { Bin, Un, T, K, Const, JvConst, Box, JvType, JvNum, JvPtr, JvIsNum, Select, Convert, CONVERT_SIGNED, N_KIND, N_TYPE, N_A, N_B, Local, Assign, Call, CallDynamic, If, TypeSwitch, Return, RawC, BlockStmt, Store } from './ir.js';
+import { Bin, Un, T, K, Const, JvConst, Box, JvType, JvNum, JvPtr, JvIsNum, Select, Convert, CONVERT_SIGNED, nKind, nType, N_A, N_B, Local, Assign, Call, CallDynamic, If, TypeSwitch, Return, RawC, BlockStmt, Store } from './ir.js';
 import './prefs.js';
 
 const f64FromBytes = bytes => {
@@ -864,8 +864,8 @@ return sign * (i64)((((u64)*(u32*)(MEM + ptr + 4)) << 32) + (u64)*(u32*)(MEM + p
     elements: decl.arguments
   }));
 
-  const fastBoolArg = x => x[N_TYPE] === T.i32 ? x :
-    x[N_KIND] === K.Box && x[N_B][N_KIND] === K.Const && x[N_B][N_A] === TYPES.boolean && (x[N_A][N_TYPE] === T.i32 || x[N_A][N_TYPE] === T.u32) ? Un('!', T.i32, Un('!', T.i32, x[N_A])) :
+  const fastBoolArg = x => nType(x) === T.i32 ? x :
+    nKind(x) === K.Box && nKind(x[N_B]) === K.Const && x[N_B][N_A] === TYPES.boolean && (nType(x[N_A]) === T.i32 || nType(x[N_A]) === T.u32) ? Un('!', T.i32, Un('!', T.i32, x[N_A])) :
     Convert(T.i32, JvNum(x), CONVERT_SIGNED);
   const fastBool = x => Box(x, Const(T.i32, TYPES.boolean));
 
@@ -876,9 +876,9 @@ return sign * (i64)((((u64)*(u32*)(MEM + ptr + 4)) << 32) + (u64)*(u32*)(MEM + p
     fastBool(decl.arguments.map(a => fastBoolArg(generate(scope, a))).reduce((x, y) => Bin('&', T.i32, x, y))));
 
   // array storage is the C runtime's porf_arr_*
-  const rawPtr = x => x[N_TYPE] === T.jsval ? JvPtr(x) : x;
-  const rawNum = x => x[N_TYPE] === T.jsval ? JvNum(x) : x;
-  const rawI32 = x => x[N_TYPE] === T.i32 ? x : Convert(T.i32, rawNum(x));
+  const rawPtr = x => nType(x) === T.jsval ? JvPtr(x) : x;
+  const rawNum = x => nType(x) === T.jsval ? JvNum(x) : x;
+  const rawI32 = x => nType(x) === T.i32 ? x : Convert(T.i32, rawNum(x));
 
   comptime('__Porffor_array_new', TYPES.array, (scope, decl, { generate }) =>
     Box(Call('porf_arr_new', [ Const(T.i32, 0), rawI32(generate(scope, decl.arguments[0])) ], T.u32), Const(T.i32, TYPES.array)));

@@ -28,7 +28,7 @@ export const hashId = str => {
 export const usedNames = (node, names, out = new Set()) => {
   if (node == null || typeof node !== 'object') return out;
   if (Array.isArray(node)) {
-    for (const x of node) usedNames(x, names, out);
+    for (let i = 0; i < node.length; i++) usedNames(node[i], names, out);
     return out;
   }
 
@@ -514,6 +514,12 @@ const pure = (node, src) => {
   }
   return false;
 };
+// { k: literal, ... } with plain keys: no effects, known values
+export const literalObject = o => o?.type === 'ObjectExpression' && o.properties.every(p => {
+  const v = p.value?.type === 'UnaryExpression' && p.value.operator === '-' && typeof p.value.argument.value === 'number' ? p.value.argument : p.value;
+  return p.type === 'Property' && p.kind === 'init' && !p.computed && !p.method && !p.shorthand && p.key.name !== '__proto__' && p.key.value !== '__proto__' &&
+    (p.key.type === 'Identifier' || typeof p.key.value === 'string') && v.type === 'Literal' && v.value != null && !v.regex && v.bigint == null;
+});
 // the binding a droppable top-level declaration defines
 const declName = (x, src) => x.type === 'FunctionDeclaration' || (x.type === 'ClassDeclaration' && pureClass(x, src)) ? x.id.name :
   x.type === 'VariableDeclaration' && x.declarations.length === 1 && x.declarations[0].id.type === 'Identifier' && (!x.declarations[0].init || pure(x.declarations[0].init, src)) ? x.declarations[0].id.name : null;
@@ -1853,9 +1859,9 @@ export default (entrySource, entryFile, opts = {}) => {
     for (const k in node) if (k[0] !== '_' && k !== 'loc' && lexicalThis(node[k])) return true;
     return false;
   };
-  // const functions have no effects, so stay top-level consts outside the lazy body
+  // const functions and objects of literals have no effects, so stay top-level consts outside the lazy body
   const constFunc = x => x.type === 'VariableDeclaration' && x.kind === 'const' && x.declarations.every(d => d.id.type === 'Identifier' &&
-    (d.init?.type === 'FunctionExpression' || (d.init?.type === 'ArrowFunctionExpression' && !lexicalThis(d.init.body) && !lexicalThis(d.init.params))));
+    (d.init?.type === 'FunctionExpression' || literalObject(d.init) || (d.init?.type === 'ArrowFunctionExpression' && !lexicalThis(d.init.body) && !lexicalThis(d.init.params))));
   const lazyBody = mod => {
     const names = [], hoisted = [], consts = [], stmts = [];
     for (const x of mod.body) {
@@ -1994,16 +2000,13 @@ export default (entrySource, entryFile, opts = {}) => {
 
     let list;
     if (Array.isArray(node)) {
-      for (const x of node) {
-        const child = indexRefs(x, targets);
+      for (let i = 0; i < node.length; i++) {
+        const child = indexRefs(node[i], targets);
         if (child) (list ??= []).push(child);
       }
-    } else {
-      for (const key in node) {
-        if (key === 'start' || key === 'end') continue;
-        const child = indexRefs(node[key], targets);
-        if (child) (list ??= []).push(child);
-      }
+    } else for (const key in node) if (key !== 'start' && key !== 'end') {
+      const child = indexRefs(node[key], targets);
+      if (child) (list ??= []).push(child);
     }
     if (list) return { node, list };
   };
@@ -2021,6 +2024,7 @@ export default (entrySource, entryFile, opts = {}) => {
     if (item) unref(item.tree);
   };
   const shakeExports = () => {
+    if (cjsIds.size === 0) return false;
     const alias = Object.create(null), forward = Object.create(null), rebound = [];
     const collect = node => {
       const assign = node.type === 'AssignmentExpression' && node.operator === '=';
@@ -2103,16 +2107,18 @@ export default (entrySource, entryFile, opts = {}) => {
   const globalsUnit = order.find(mod => mod.file === RUNTIME_ROOT + '/node/internal/globals.js')?.id;
   for (let dropped = true; dropped;) {
     dropped = shakeExports();
-    const removed = [];
-    for (let i = body.length - 1; i >= 0; i--) {
-      const x = body[i], name = declName(x, srcs[x._unit] ?? '');
-      const self = x.declarations?.[0].init?.id?.name === name ? 2 : 1;
-      if (!name?.includes('#m') || refs[name] > self) continue;
-      removed.push(x);
-      body.splice(i, 1);
-      dropped = true;
+    for (let again = true; again;) {
+      again = false;
+      let w = 0;
+      for (let i = 0; i < body.length; i++) {
+        const x = body[i], name = declName(x, srcs[x._unit] ?? '');
+        const self = x.declarations?.[0].init?.id?.name === name ? 2 : 1;
+        if (!name?.includes('#m') || refs[name] > self) { body[w++] = x; continue; }
+        remove(x);
+        again = dropped = true;
+      }
+      body.length = w;
     }
-    for (const x of removed) remove(x);
   }
 
   // runtime and side effect free package code kept by reachability: decls wait for a reference, modules for a read of their names, members for their key
@@ -2194,7 +2200,7 @@ export default (entrySource, entryFile, opts = {}) => {
   };
   const scan = (node, unit) => {
     if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node)) { for (const x of node) scan(x, unit); return; }
+    if (Array.isArray(node)) { for (let i = 0; i < node.length; i++) scan(node[i], unit); return; }
     switch (node.type) {
       case 'Identifier':
         classUse(node, unit);
@@ -2337,7 +2343,7 @@ export default (entrySource, entryFile, opts = {}) => {
 
   const prune = node => {
     if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node)) { for (const x of node) prune(x); return; }
+    if (Array.isArray(node)) { for (let i = 0; i < node.length; i++) prune(node[i]); return; }
     if (node.type === 'ObjectExpression') node.properties = node.properties.filter(x => !x._dead);
     if (node.type === 'ClassBody') node.body = node.body.filter(x => !x._dead);
     if (node.type === 'IfStatement' && node.consequent._dead) node.consequent = { type: 'EmptyStatement' };

@@ -1,5 +1,5 @@
 import {
-  K, T, FX, N_KIND, N_TYPE, N_FX, N_A, N_B, N_C,
+  K, T, FX, nKind, nType, nFx, isIrNode, N_A, N_B, N_C, resetIrCaches,
   Const, JvConst, DataRef, Local, Global, Assign,
   Bin, Un, Select, Convert, CONVERT_SIGNED, StrJoin, CONVERT_RANGE_KNOWN, CONVERT_CHECKED,
   Box, JvType, JvNum, JvPtr, JvBits, JvIsNum, Eq, Add, Cmp, JvTruthy, JvFalsy, JvNullish,
@@ -22,22 +22,30 @@ import './prefs.js';
 
 // jsval constants
 const valNum = x => Const(T.jsval, x);
-const valUndefined = () => JvConst(TYPES.undefined, 0);
-const valNull = () => JvConst(TYPES.object, 0);
-const valBool = b => JvConst(TYPES.boolean, b ? 1 : 0);
+const VAL_UNDEFINED = JvConst(TYPES.undefined, 0);
+const VAL_NULL = JvConst(TYPES.object, 0);
+const VAL_TRUE = JvConst(TYPES.boolean, 1);
+const VAL_FALSE = JvConst(TYPES.boolean, 0);
+const valUndefined = () => VAL_UNDEFINED;
+const valNull = () => VAL_NULL;
+const valBool = b => b ? VAL_TRUE : VAL_FALSE;
 const valOf = (payloadExpr, typeExpr) => Box(payloadExpr, typeof typeExpr === 'number' ? Const(T.i32, typeExpr) : typeExpr);
-const valNumber = x => x[N_TYPE] === T.jsval ? x : Box(x, Const(T.i32, TYPES.number));
-const numValue = x => x[N_TYPE] === T.f64 ? x
-  : x[N_TYPE] === T.i32 ? Convert(T.f64, x, CONVERT_SIGNED)
-  : x[N_TYPE] === T.u32 || x[N_TYPE] === T.ptr ? Convert(T.f64, x)
-  : JvNum(x);
-const isRawNum = x => x[N_TYPE] === T.f64 || x[N_TYPE] === T.i32 || x[N_TYPE] === T.u32 || x[N_TYPE] === T.ptr;
+const valNumber = x => nType(x) === T.jsval ? x : Box(x, Const(T.i32, TYPES.number));
+const numValue = x => {
+  const t = nType(x);
+  return t === T.f64 ? x
+    : t === T.i32 ? Convert(T.f64, x, CONVERT_SIGNED)
+    : t === T.u32 || t === T.ptr ? Convert(T.f64, x)
+    : JvNum(x);
+};
+const isRawNum = x => { const t = nType(x); return t === T.f64 || t === T.i32 || t === T.u32 || t === T.ptr; };
 const intLiteralValue = x => {
-  if (x[N_KIND] === K.Const && (x[N_TYPE] === T.jsval || x[N_TYPE] === T.f64) && Number.isInteger(x[N_A])) return x[N_A];
-  if (x[N_KIND] === K.Box && x[N_B]?.[N_KIND] === K.Const && x[N_B][N_A] === TYPES.number) return intLiteralValue(x[N_A]);
+  const k = nKind(x);
+  if (k === K.Const && (nType(x) === T.jsval || nType(x) === T.f64) && Number.isInteger(x[N_A])) return x[N_A];
+  if (k === K.Box && x[N_B] && nKind(x[N_B]) === K.Const && x[N_B][N_A] === TYPES.number) return intLiteralValue(x[N_A]);
 };
 const isIntLiteral = x => intLiteralValue(x) !== undefined;
-const isRawInt = x => x[N_TYPE] === T.i32 || x[N_TYPE] === T.u32 || x[N_TYPE] === T.i64 || x[N_TYPE] === T.u64 || x[N_TYPE] === T.ptr;
+const isRawInt = x => { const t = nType(x); return t === T.i32 || t === T.u32 || t === T.i64 || t === T.u64 || t === T.ptr; };
 // a literal fits a raw int type if representable at that width by EITHER signedness:
 // wrapping +/-/* are bit-identical for i32/u32, so e.g. 3266489917 (> INT32_MAX) must stay
 // raw i32 (Math.imul / >>> semantics), only genuinely-out-of-width values fall back to f64
@@ -49,11 +57,12 @@ const rawIntType = (left, right) => {
   if (!isRawInt(left) && !isRawInt(right)) return null;
   if (!isRawInt(left) && !isIntLiteral(left)) return null;
   if (!isRawInt(right) && !isIntLiteral(right)) return null;
+  const lt = nType(left), rt = nType(right);
   const type =
-    left[N_TYPE] === T.i64 || right[N_TYPE] === T.i64 ? T.i64
-    : left[N_TYPE] === T.u64 || right[N_TYPE] === T.u64 ? T.u64
-    : left[N_TYPE] === T.ptr || right[N_TYPE] === T.ptr ? T.u32
-    : left[N_TYPE] === T.u32 || right[N_TYPE] === T.u32 ? T.u32
+    lt === T.i64 || rt === T.i64 ? T.i64
+    : lt === T.u64 || rt === T.u64 ? T.u64
+    : lt === T.ptr || rt === T.ptr ? T.u32
+    : lt === T.u32 || rt === T.u32 ? T.u32
     : T.i32;
   const leftLiteral = intLiteralValue(left);
   const rightLiteral = intLiteralValue(right);
@@ -61,27 +70,31 @@ const rawIntType = (left, right) => {
   if (rightLiteral !== undefined && !intLiteralFits(type, rightLiteral)) return null;
   return type;
 };
-const rawIntValue = (type, v) => v[N_TYPE] === type ? v
+const rawIntValue = (type, v) => nType(v) === type ? v
   : isIntLiteral(v) ? Const(type, intLiteralValue(v))
   : Convert(type, v, type === T.i32 || type === T.i64 ? CONVERT_SIGNED : 0);
 const rawAddType = (left, right) => {
   const rawInt = rawIntType(left, right);
-  if (rawInt != null) return left[N_TYPE] === T.ptr ? T.ptr : rawInt;
+  if (rawInt != null) return nType(left) === T.ptr ? T.ptr : rawInt;
   if (!isRawNum(left) || !isRawNum(right)) return null;
-  if (left[N_TYPE] === T.f64 || right[N_TYPE] === T.f64) return T.f64;
-  if (left[N_TYPE] === T.ptr || left[N_TYPE] === T.u32) return left[N_TYPE];
-  if (right[N_TYPE] === T.ptr || right[N_TYPE] === T.u32) return right[N_TYPE];
+  const lt = nType(left), rt = nType(right);
+  if (lt === T.f64 || rt === T.f64) return T.f64;
+  if (lt === T.ptr || lt === T.u32) return lt;
+  if (rt === T.ptr || rt === T.u32) return rt;
   return T.i32;
 };
-const coerceValue = (v, type) => type === T.jsval ? (v[N_TYPE] === T.jsval ? v : valNumber(v))
-  : v[N_TYPE] === type ? v
-  : type === T.ptr ? (isRawInt(v) ? Convert(T.ptr, v, 0) : JvPtr(v))
-  : type === T.f64 ? numValue(v)
-  : (type === T.i32 || type === T.u32) && isRawInt(v) ? Convert(type, v, type === T.i32 ? CONVERT_SIGNED : 0)
-  : Convert(type, numValue(v), type === T.i32 ? CONVERT_SIGNED : 0);
+const coerceValue = (v, type) => {
+  const vt = nType(v);
+  return type === T.jsval ? (vt === T.jsval ? v : valNumber(v))
+    : vt === type ? v
+    : type === T.ptr ? (isRawInt(v) ? Convert(T.ptr, v, 0) : JvPtr(v))
+    : type === T.f64 ? numValue(v)
+    : (type === T.i32 || type === T.u32) && isRawInt(v) ? Convert(type, v, type === T.i32 ? CONVERT_SIGNED : 0)
+    : Convert(type, numValue(v), type === T.i32 ? CONVERT_SIGNED : 0);
+};
 const coerceReturnValue = (scope, v) => {
   if (scope.retType !== T.jsval) return coerceValue(v, scope.retType);
-  if (v[N_TYPE] === T.jsval) {
+  if (nType(v) === T.jsval) {
     if (scope.returnType > 5) return Box(JvPtr(v), Const(T.i32, scope.returnType));
     return v;
   }
@@ -94,9 +107,8 @@ const initBuilder = scope => {
   scope.blockStack = [ scope.body ];
   scope.locals ??= Object.create(null);
   scope.tmpPool = Object.create(null);
-  // times each name is pooled, so most unpool calls skip scanning
-  scope.tmpPooled = new Map();
   scope.tmpBusy = [];
+  scope.tmpPinnedFloor = 0;
   scope.tmpCount = Object.create(null);
   scope.labelId ??= 0;
 };
@@ -104,21 +116,28 @@ const initBuilder = scope => {
 const curBlock = scope => scope.blockStack[scope.blockStack.length - 1];
 const stmt = (scope, node) => { if (node != null) curBlock(scope).push(node); };
 
-// whether IR (a node or list) can reach a collection: only calls and allocations do
-const mayCollect = node => Array.isArray(node) &&
-  (typeof node[N_KIND] === 'number' && typeof node[N_FX] === 'number' ? (node[N_FX] & FX.call) !== 0 || node.slice(N_A).some(mayCollect) : node.some(mayCollect));
+// whether IR (a node or list) can reach a collection: calls, allocations and type switches with deferred cases
+const mayCollect = node => {
+  if (!Array.isArray(node)) return false;
+  if (isIrNode(node)) {
+    if ((nFx(node) & FX.call) !== 0 || nKind(node) === K.TypeSwitch) return true;
+    for (let i = 1; i < node.length; i++) if (mayCollect(node[i])) return true;
+    return false;
+  }
+  for (let i = 0; i < node.length; i++) if (mayCollect(node[i])) return true;
+  return false;
+};
 const CLASS_FIELD_INIT_MARKER = Symbol('class field init');
 
 // evaluate for effects, discard value
 const exprStmt = (scope, node) => {
   if (node == null) return;
-  const isIRNode = Array.isArray(node) && typeof node[N_KIND] === 'number' && typeof node[N_TYPE] === 'number' && typeof node[N_FX] === 'number';
-  if (!isIRNode && Array.isArray(node)) {
-    for (const x of node) exprStmt(scope, x);
+  if (!isIrNode(node) && Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) exprStmt(scope, node[i]);
     return;
   }
-  if (node[N_TYPE] === T.none) { stmt(scope, node); return; }
-  if ((node[N_FX] & (FX.call | FX.writeMem | FX.writeLocal)) !== 0) stmt(scope, node);
+  if (nType(node) === T.none) { stmt(scope, node); return; }
+  if ((nFx(node) & (FX.call | FX.writeMem | FX.writeLocal)) !== 0) stmt(scope, node);
 };
 
 const collect = (scope, fn) => {
@@ -133,43 +152,16 @@ const collect = (scope, fn) => {
 // scratch temp from the per-type pool, minted on first use
 const tmp = (scope, type = T.jsval, init = null) => {
   const pool = scope.tmpPool[type] ??= [];
-  let name = pool.pop();
-  if (name !== undefined) scope.tmpPooled.set(name, scope.tmpPooled.get(name) - 1);
-  if (name === undefined) {
-    name = `#${type}${scope.tmpCount[type] = (scope.tmpCount[type] ?? 0) + 1}`;
-    scope.locals[name] = { type, temp: true };
+  let slot;
+  // drop slots pinned while pooled
+  do slot = pool.pop(); while (slot?.pinned);
+  if (!slot) {
+    const name = `#${type}${scope.tmpCount[type] = (scope.tmpCount[type] ?? 0) + 1}`;
+    slot = scope.locals[name] = { type, temp: true, node: Local(name, type), pinned: false, deferred: false };
   }
-  scope.tmpBusy.push({ name, type });
-  const node = Local(name, type);
-  if (init != null) stmt(scope, Assign(node, init));
-  return node;
-};
-
-// take temps out of their pools, one pass per pool
-const unpool = (scope, temps) => {
-  const pooled = scope.tmpPooled;
-  if (!temps.some(x => pooled.get(x.name))) return;
-  const byType = new Map();
-  for (const { name, type } of temps) {
-    let counts = byType.get(type);
-    if (!counts) byType.set(type, counts = new Map());
-    counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  for (const [ type, counts ] of byType) {
-    const pool = scope.tmpPool[type];
-    if (!pool) continue;
-    let w = 0;
-    for (let r = 0; r < pool.length; r++) {
-      const name = pool[r], c = counts.get(name);
-      if (c) {
-        counts.set(name, c - 1);
-        pooled.set(name, pooled.get(name) - 1);
-        continue;
-      }
-      pool[w++] = name;
-    }
-    pool.length = w;
-  }
+  scope.tmpBusy.push(slot);
+  if (init != null) stmt(scope, Assign(slot.node, init));
+  return slot.node;
 };
 
 // release() returns temps taken since mark, only release where provably dead (reuse-while-live miscompiles)
@@ -177,10 +169,11 @@ const mark = scope => scope.tmpBusy.length;
 const release = (scope, m) => {
   const busy = scope.tmpBusy;
   while (busy.length > m) {
-    const { name, type } = busy.pop();
-    scope.tmpPool[type].push(name);
-    scope.tmpPooled.set(name, (scope.tmpPooled.get(name) ?? 0) + 1);
+    const slot = busy.pop();
+    slot.pinned = false;
+    scope.tmpPool[slot.type].push(slot);
   }
+  if (m < scope.tmpPinnedFloor) scope.tmpPinnedFloor = m;
 };
 
 // named local that survives the whole function, never pooled
@@ -193,19 +186,19 @@ const local = (scope, name, type = T.jsval) => {
 
 // make expr safe to reference twice: consts/locals as-is, the rest into a temp
 const reuse = (scope, expr) => {
-  const k = expr[N_KIND];
+  const k = nKind(expr);
   if (k === K.Const || k === K.Local || k === K.JvConst || k === K.Global || k === K.DataRef) return expr;
   if (k === K.Box &&
-      (expr[N_A][N_KIND] === K.Const || expr[N_A][N_KIND] === K.DataRef) &&
-      expr[N_B][N_KIND] === K.Const) return expr;
-  return tmp(scope, expr[N_TYPE], expr);
+      (nKind(expr[N_A]) === K.Const || nKind(expr[N_A]) === K.DataRef) &&
+      nKind(expr[N_B]) === K.Const) return expr;
+  return tmp(scope, nType(expr), expr);
 };
 
 // reuse but always a named node (Local/Global): callers mint an AST Identifier from N_A
 const reuseNamed = (scope, expr) => {
-  const k = expr[N_KIND];
+  const k = nKind(expr);
   if (k === K.Local || k === K.Global) return expr;
-  return tmp(scope, expr[N_TYPE], expr);
+  return tmp(scope, nType(expr), expr);
 };
 
 const assign = (scope, target, value) => stmt(scope, Assign(target, value));
@@ -267,11 +260,9 @@ const genStmt = (scope, node) => {
   release(scope, m);
 };
 
-// bytes pushed to `data` are referenced by DataRef(id), render assigns the offsets
-const i32Bytes = x => [ x & 0xff, (x >>> 8) & 0xff, (x >>> 16) & 0xff, (x >>> 24) & 0xff ];
-
 // static data lives in its user's unit so each unit's text is self-contained
 const unitOf = scope => scope.internal ? 'builtins' : scope.unit ?? 'main';
+// render assigns the offsets
 const dataSeg = (unit, key, bytes) => {
   if (!modular) unit = 'main';
   if (key != null) {
@@ -279,7 +270,7 @@ const dataSeg = (unit, key, bytes) => {
     const cached = dataCache.get(unit + '\0' + key) ?? (key.startsWith('#str:') ? dataCache.get('builtins\0' + key) : undefined);
     if (cached !== undefined) return cached;
   }
-  const id = data.push(bytes) - 1;
+  const id = data.push(typeof bytes === 'function' ? bytes() : bytes) - 1;
   dataUnits[id] = unit;
   if (key != null) {
     dataCache.set(unit + '\0' + key, id);
@@ -288,8 +279,24 @@ const dataSeg = (unit, key, bytes) => {
   return id;
 };
 const dataRef = (unit, key, bytes) => DataRef(dataSeg(unit, key, bytes));
+const zeroSeg = length => globalThis.precompile ? new Array(length).fill(0) : { zero: true, length };
+// length then characters, two bytes each if wide
+const stringRef = (scope, key, str, wide = false) => dataRef(unitOf(scope), key, () => {
+  const len = str.length, size = 4 + (wide ? len * 2 : len);
+  const bytes = globalThis.precompile ? new Array(size) : new Uint8Array(size);
+  for (let i = 0; i < 4; i++) bytes[i] = (len >>> (i * 8)) & 0xff;
+  for (let i = 0; i < len; i++) {
+    const c = str.charCodeAt(i);
+    if (wide) {
+      bytes[4 + i * 2] = c & 0xff;
+      bytes[5 + i * 2] = c >>> 8;
+    } else bytes[4 + i] = c & 0xff;
+  }
+  return bytes;
+});
+let charStringsBytes;
 // one character bytestrings are static
-const charString = c => Bin('+', T.u32, dataRef('builtins', '#chars', Array.from({ length: 256 }, (_, i) => [ 1, 0, 0, 0, i, 0, 0, 0 ]).flat()), Bin('*', T.u32, c, Const(T.u32, 8)));
+const charString = c => Bin('+', T.u32, dataRef('builtins', '#chars', charStringsBytes ??= Array.from({ length: 256 }, (_, i) => [ 1, 0, 0, 0, i, 0, 0, 0 ]).flat()), Bin('*', T.u32, c, Const(T.u32, 8)));
 
 const isFuncType = type =>
   type === 'FunctionDeclaration' || type === 'FunctionExpression' || type === 'ArrowFunctionExpression' ||
@@ -317,7 +324,8 @@ const useFunctionValue = (func, markReferenced = true) => {
 // function value with no env: one static [fnIdx][0] record per func
 const funcRef = (func, markReferenced = true) => {
   useFunctionValue(func, markReferenced);
-  return valOf(FuncRec(func.index), TYPES.function);
+  if (globalThis.precompile) return valOf(FuncRec(func.index), TYPES.function);
+  return func._funcRefVal ??= valOf(FuncRec(func.index), TYPES.function);
 };
 
 const closureAwareFunc = func =>
@@ -503,7 +511,8 @@ const makeClosureRecord = (scope, func, markReferenced = true) => {
   useFunctionValue(func, markReferenced);
 
   const env = closureEnvFor(scope, func);
-  return valOf(reuse(scope, Call('porf_fn_new', [ FuncIdx(func.index), JvPtr(env) ], T.u32)), TYPES.function);
+  const fnIdx = globalThis.precompile ? FuncIdx(func.index) : (func._funcIdxNode ??= FuncIdx(func.index));
+  return valOf(reuse(scope, Call('porf_fn_new', [ fnIdx, JvPtr(env) ], T.u32)), TYPES.function);
 };
 
 // builtins and top-level funcs only ever have one instance, so one static record
@@ -513,7 +522,8 @@ const staticFuncIdentity = func =>
 // non-capturing nested funcs still mint a fresh record per evaluation for identity
 const makeFreshFuncRecord = (scope, func, markReferenced = true) => {
   useFunctionValue(func, markReferenced);
-  return valOf(reuse(scope, Call('porf_fn_new', [ FuncIdx(func.index), Const(T.u32, 0) ], T.u32)), TYPES.function);
+  const fnIdx = globalThis.precompile ? FuncIdx(func.index) : (func._funcIdxNode ??= FuncIdx(func.index));
+  return valOf(reuse(scope, Call('porf_fn_new', [ fnIdx, Const(T.u32, 0) ], T.u32)), TYPES.function);
 };
 
 const makeFunctionValue = (scope, func, markReferenced = true) => {
@@ -731,13 +741,13 @@ const generate = (scope, decl, name = undefined, valueUnused = false) => {
       const value = generate(scope, decl.expression);
       const type = extractTypeAnnotation(decl);
       if (type.irType) {
-        if (value[N_TYPE] === type.irType) return value;
+        if (nType(value) === type.irType) return value;
         if (type.irType === T.f64) return numValue(value);
         if (type.irType === T.ptr) return JvPtr(value);
         return Convert(type.irType, numValue(value), type.irType === T.i32 ? CONVERT_SIGNED : 0);
       }
       if (type.type === TYPES.bigint) return Box(numValue(value), Const(T.i32, TYPES.bigint));
-      if (type.type != null && value[N_TYPE] !== T.jsval)
+      if (type.type != null && nType(value) !== T.jsval)
         return Box(type.type === TYPES.number ? numValue(value) : value, Const(T.i32, type.type));
       if (type.type === TYPES.numberobject) return Box(numValue(value), Const(T.i32, type.type));
       if (type.type > 5) return Box(JvPtr(value), Const(T.i32, type.type));
@@ -779,9 +789,7 @@ const builtinShadowed = (scope, name) => {
 // lightweight throw: a bare error-typed jsval carrying the message bytestring offset (ThrowNew)
 const internalThrow = (scope, constructor, message) => {
   message = Prefs.d ? `${message} (in ${scope.name})` : message;
-  const msg = message
-    ? dataRef(unitOf(scope), `#msg:${message}`, [ ...i32Bytes(message.length), ...[...message].map(c => c.charCodeAt(0) & 0xff) ])
-    : Const(T.u32, 0);
+  const msg = message ? stringRef(scope, `#msg:${message}`, message) : Const(T.u32, 0);
   const errType = TYPES[constructor.toLowerCase()] ?? TYPES.error;
   typeUsed(scope, errType);
   stmt(scope, ThrowNew(errType, msg));
@@ -959,6 +967,7 @@ const generateYield = (scope, decl) => {
           const tmpName = '#catch_tmp' + (scope.catchId = (scope.catchId ?? 0) + 1);
           allocVar(scope, tmpName);
           const caught = Local(tmpName, T.jsval);
+          scope.hasTry = true;
           stmt(scope, Try(collect(scope, () => assign(scope, value, awaitValue(scope, value))), tmpName, collect(scope, () => {
             emitIf(scope, Bin('==', T.jsval, caught, JvConst(TYPES.__porffor_generator, 0)), () => stmt(scope, Throw(caught)));
             emitIf(scope, Un('!', T.i32, iteratorDone(rec)), () => exprStmt(scope, builtinCall(scope, '__Porffor_iterator_close', [ rec ])));
@@ -1039,7 +1048,7 @@ const generateReturn = (scope, decl) => {
 
     const ret = reuse(scope, generate(scope, arg));
     const returnRet = () => stmt(scope, Return(coerceReturnValue(scope, ret)));
-    if (ret[N_TYPE] !== T.jsval) {
+    if (nType(ret) !== T.jsval) {
       const primitiveReturn = () => {
         if (scope.subclass) internalThrow(scope, 'TypeError', 'Subclass can only return an object or undefined');
         else retThis();
@@ -1072,8 +1081,8 @@ const knownStr = ty => ty === TYPES.string || ty === TYPES.bytestring;
 // x += y on an append target (see porf_str_append): strings may extend x in place, else a normal +
 // numbers append their ToString, out of line so number adds stay inline
 const appendOp = (scope, left, right, leftType, rightType) => {
-  const numRight = rightType === TYPES.number || (right[N_TYPE] !== T.jsval && isRawNum(right));
-  if (left[N_TYPE] !== T.jsval || leftType === TYPES.number || (right[N_TYPE] !== T.jsval && !numRight)) return performOp(scope, '+', left, right, leftType, rightType);
+  const numRight = rightType === TYPES.number || (nType(right) !== T.jsval && isRawNum(right));
+  if (nType(left) !== T.jsval || leftType === TYPES.number || (nType(right) !== T.jsval && !numRight)) return performOp(scope, '+', left, right, leftType, rightType);
   const l = reuse(scope, left), r = reuse(scope, coerceValue(right, T.jsval));
   if (knownStr(leftType) && knownStr(rightType)) return Call('porf_str_append', [ l, r ]);
   if (knownStr(leftType) && numRight) return Call('porf_str_append', [ l, builtinCall(scope, '__ecma262_ToString', [ r ]) ]);
@@ -1111,10 +1120,10 @@ const ropeMemberAppend = (scope, obj, key, hash, right, strict, set) => {
 
 // reads of an append target seal it: the string may be held elsewhere from then on
 const sealAppended = (decl, value) => {
-  if (!decl._resolvedVariable?.node._appended || decl._lengthRead || value[N_TYPE] !== T.jsval) return value;
+  if (!decl._resolvedVariable?.node._appended || decl._lengthRead || nType(value) !== T.jsval) return value;
   // statically typed non-strings (eg f64 locals) are never builders
   const t = JvType(value);
-  if (t[N_KIND] === K.Const && t[N_A] !== TYPES.string && t[N_A] !== TYPES.bytestring) return value;
+  if (nKind(t) === K.Const && t[N_A] !== TYPES.string && t[N_A] !== TYPES.bytestring) return value;
   return Call('porf_str_seal', [ value ]);
 };
 
@@ -1124,7 +1133,7 @@ const concatStrings = (scope, left, right, leftType, rightType) =>
 // truthiness as i32. JvTruthy is the shared runtime helper, statically-known
 // types collapse to the cheap path. `type` = inferred porffor type (TYPES|null)
 const truthy = (scope, node, type = null) => {
-  const t = node[N_TYPE];
+  const t = nType(node);
   if (t === T.f64) {
     const d = reuse(scope, node);
     return Bin('&', T.i32, Bin('!=', T.f64, d, Const(T.f64, 0)), Bin('==', T.f64, d, d));
@@ -1139,7 +1148,7 @@ const truthy = (scope, node, type = null) => {
     return Bin('!=', T.i32, LenGet(JvPtr(node)), Const(T.i32, 0));
   if (type === TYPES.undefined) return Const(T.i32, 0);
   // booleans are 0/1, only null objects are falsy
-  if (type === TYPES.boolean) return node[N_KIND] === K.Box || node[N_KIND] === K.JvConst ? JvTruthy(node) : Bin('!=', T.f64, JvNum(node), Const(T.f64, 0));
+  if (type === TYPES.boolean) return nKind(node) === K.Box || nKind(node) === K.JvConst ? JvTruthy(node) : Bin('!=', T.f64, JvNum(node), Const(T.f64, 0));
   if (type === TYPES.object) return Bin('!=', T.u32, JvPtr(node), Const(T.u32, 0));
 
   return JvTruthy(node);
@@ -1159,7 +1168,7 @@ const condOf = (scope, node) => {
 };
 
 const falsy = (scope, node, type = null) => {
-  const t = node[N_TYPE];
+  const t = nType(node);
   if (t === T.f64 || t === T.i32 || t === T.u32 || t === T.ptr || type === TYPES.number || type === TYPES.string || type === TYPES.bytestring || type === TYPES.undefined)
     return Un('!', T.i32, truthy(scope, node, type));
 
@@ -1176,9 +1185,9 @@ const nullish = (scope, node, type = null) => {
 
 // exact f64 integer arithmetic (< 2^53) wraps the same in u32: [ u32 value, magnitude bits ]
 const exactUint32 = d => {
-  if (d[N_KIND] === K.Convert && (d[N_B][N_TYPE] === T.i32 || d[N_B][N_TYPE] === T.u32)) return [ Convert(T.u32, d[N_B], 0), 32 ];
-  if (d[N_KIND] === K.Const && d[N_TYPE] === T.f64 && Number.isInteger(d[N_A]) && Math.abs(d[N_A]) < 2 ** 32) return [ Const(T.u32, d[N_A] >>> 0), Math.max(1, Math.ceil(Math.log2(Math.abs(d[N_A]) + 1))) ];
-  if (d[N_KIND] !== K.Bin || d[N_TYPE] !== T.f64 || (d[N_A] !== '+' && d[N_A] !== '-' && d[N_A] !== '*')) return null;
+  if (nKind(d) === K.Convert && (nType(d[N_B]) === T.i32 || nType(d[N_B]) === T.u32)) return [ Convert(T.u32, d[N_B], 0), 32 ];
+  if (nKind(d) === K.Const && nType(d) === T.f64 && Number.isInteger(d[N_A]) && Math.abs(d[N_A]) < 2 ** 32) return [ Const(T.u32, d[N_A] >>> 0), Math.max(1, Math.ceil(Math.log2(Math.abs(d[N_A]) + 1))) ];
+  if (nKind(d) !== K.Bin || nType(d) !== T.f64 || (d[N_A] !== '+' && d[N_A] !== '-' && d[N_A] !== '*')) return null;
   const l = exactUint32(d[N_B]), r = l && exactUint32(d[N_C]);
   if (!r) return null;
   const bits = d[N_A] === '*' ? l[1] + r[1] : Math.max(l[1], r[1]) + 1;
@@ -1225,8 +1234,8 @@ const rawIntOp = (op, left, right) => {
 
 // reuse, but copy variables too: a later operand may reassign them (x < (x = 1))
 const snapshot = (scope, expr) => {
-  const k = expr[N_KIND];
-  return k === K.Local || k === K.Global ? tmp(scope, expr[N_TYPE], expr) : reuse(scope, expr);
+  const k = nKind(expr);
+  return k === K.Local || k === K.Global ? tmp(scope, nType(expr), expr) : reuse(scope, expr);
 };
 const reuseBefore = (scope, expr, nodes) => nodes.length > 0 ? snapshot(scope, expr) : reuse(scope, expr);
 
@@ -1282,16 +1291,13 @@ const performOp = (scope, op, left, right, leftType, rightType, noBigint = false
     const strish = ty => ty === TYPES.string || ty === TYPES.bytestring;
     const direct = (numish(knownLeft) && numish(knownRight)) || (strish(knownLeft) && strish(knownRight)) ||
       (knownLeft === TYPES.bigint && knownRight === TYPES.bigint);
-    let c;
-    // builtins keep raw comparisons: no coercion, 3 compares false like unordered
-    if (direct || globalThis.precompile) c = reuse(scope, Cmp(left, right));
-    else {
-      // porf_cmp gives 3 when coercion is needed (objects, string vs number, mixed BigInts)
-      const l = reuse(scope, left), r = reuse(scope, right);
-      c = tmp(scope, T.i32, Cmp(l, r));
-      emitIf(scope, Bin('==', T.i32, c, Const(T.i32, 3)),
-        () => assign(scope, c, builtinCall(scope, '__Porffor_compare', [ l, r ], T.i32)));
+    // coercion (objects, string vs number, mixed BigInts) goes through __Porffor_compare
+    if (!direct && !globalThis.precompile) {
+      includeBuiltin(scope, '__Porffor_compare');
+      return boolBox(Cmp(left, right, op));
     }
+    // builtins keep raw comparisons: no coercion, 3 compares false like unordered
+    const c = reuse(scope, Cmp(left, right));
     let r;
     if (op === '<') r = Bin('==', T.i32, c, Const(T.i32, -1));
     else if (op === '>') r = Bin('==', T.i32, c, Const(T.i32, 1));
@@ -1322,7 +1328,7 @@ const performOp = (scope, op, left, right, leftType, rightType, noBigint = false
     const primitive = t => t === TYPES.number || t === TYPES.boolean || t === TYPES.undefined || t === TYPES.bigint || isStr(t);
     // objects convert with ToPrimitive first
     const operand = (x, known) => {
-      const v = reuse(scope, x[N_TYPE] === T.jsval ? x : valNumber(x));
+      const v = reuse(scope, nType(x) === T.jsval ? x : valNumber(x));
       if (globalThis.precompile || primitive(known)) return v;
       const prim = builtinCall(scope, '__ecma262_ToPrimitive', [ v, makeString(scope, 'default') ]);
       return reuse(scope, known == null ? Select(jvIsObject(v, JvType(v)), prim, v) : prim);
@@ -1333,8 +1339,8 @@ const performOp = (scope, op, left, right, leftType, rightType, noBigint = false
     if ((knownLeft === TYPES.number || isRawNum(left)) && (knownRight === TYPES.number || isRawNum(right))) return Box(Bin('+', T.f64, numValue(left), numValue(right)), Const(T.i32, TYPES.number));
     if (bothNum) return Box(Bin('+', T.f64, numValue(left), numValue(right)), Const(T.i32, TYPES.number));
     if (globalThis.precompile ? knownLeft == null || knownRight == null : !primitive(knownLeft) || !primitive(knownRight)) {
-      const l = reuse(scope, left[N_TYPE] === T.jsval ? left : valNumber(left));
-      const r = reuse(scope, right[N_TYPE] === T.jsval ? right : valNumber(right));
+      const l = reuse(scope, nType(left) === T.jsval ? left : valNumber(left));
+      const r = reuse(scope, nType(right) === T.jsval ? right : valNumber(right));
       if (globalThis.precompile) return Add(l, r);
 
       // off the number fast path
@@ -1451,7 +1457,7 @@ const generateBinaryExp = (scope, decl) => {
   const r = decl.right.type;
   if (r !== 'Literal' && !(r === 'Identifier' && !ifIdentifierErrors(scope, decl.right)) && r !== 'ThisExpression') {
     // bitwise ops only read ToUint32 of an exact integer left, so keep that instead
-    const exact = [ '|', '&', '^', '<<', '>>', '>>>' ].includes(decl.operator) && left[N_KIND] === K.Box && exactUint32(JvNum(left));
+    const exact = [ '|', '&', '^', '<<', '>>', '>>>' ].includes(decl.operator) && nKind(left) === K.Box && exactUint32(JvNum(left));
     left = exact ? valNumber(Convert(T.f64, snapshot(scope, exact[0]), 0)) : snapshot(scope, left);
   }
   const right = generate(scope, decl.right);
@@ -1478,6 +1484,7 @@ const builtinGlobal = (name, type, init) => {
 const irBuiltinHelpers = (scope, name, def) => ({
   includeBuiltin: builtin => includeBuiltin(scope, builtin),
   typeUsed: x => typeUsed(scope, x),
+  hasTry: () => { scope.hasTry = true; },
   // a builtin shadow is also the prototype's value
   funcRefPtr: name => JvPtr(funcRef(builtinShadow(name) ?? includeBuiltin(scope, name))),
   hasBuiltin: name => name in builtinFuncs,
@@ -1502,6 +1509,7 @@ const irBuiltinHelpers = (scope, name, def) => ({
   global: builtinGlobal,
   // define script globals once, then sync only changed bindings on access
   globalThisUserSync: (objJv, initial, sync) => {
+    scope._hasFinalizer = true;
     onFinalize(() => {
       initial.length = sync.length = 0;
       const seen = new Set();
@@ -1540,11 +1548,11 @@ const irBuiltinHelpers = (scope, name, def) => ({
 const includeIRBuiltinCallDeps = (scope, node) => {
   if (node == null || typeof node !== 'object') return;
   if (Array.isArray(node)) {
-    if (node.length === 6 && node[N_KIND] === K.Call && typeof node[N_A] === 'string' && node[N_A] in builtinFuncs) {
+    if (isIrNode(node) && nKind(node) === K.Call && typeof node[N_A] === 'string' && node[N_A] in builtinFuncs) {
       includeBuiltin(scope, node[N_A]);
     }
 
-    for (const x of node) includeIRBuiltinCallDeps(scope, x);
+    for (let i = 0; i < node.length; i++) includeIRBuiltinCallDeps(scope, node[i]);
     return;
   }
 
@@ -1851,6 +1859,7 @@ const getNodeType = (scope, node) => {
     const argType = getNodeType(scope, node.argument);
     ret = argType === TYPES.bigint ? TYPES.bigint : (argType == null && mayHaveBigInt && node.argument.type === 'Identifier' ? null : TYPES.number);
   }
+  else if (node.type === 'MemberExpression' && constMember(node)) ret = getNodeType(scope, constMember(node));
   else if (node.type === 'MemberExpression') {
     const name = node.computed ? null : node.property.name;
     if (name === 'length' && (hasFuncWithName(node.object.name) || Prefs.fastLength)) ret = TYPES.number;
@@ -2138,10 +2147,12 @@ const makeArrayFromValues = (scope, values) => {
   stmt(scope, Store('u32', pointer, 4, Bin('+', T.u32, pointer, Const(T.u32, 16))));
   stmt(scope, Store('i32', pointer, 8, Const(T.i32, capacity)));
   stmt(scope, Store('i32', pointer, 12, Const(T.i32, 0)));
-  for (let i = 0; i < values.length; i++) stmt(scope, ArrSet(pointer, Const(T.u32, i), values[i], 0));
+  let collected = false;
+  for (let i = 0; i < values.length; i++) {
+    collected ||= mayCollect(values[i]);
+    stmt(scope, ArrSet(pointer, Const(T.u32, i), values[i], collected));
+  }
   stmt(scope, LenSet(pointer, Const(T.i32, values.length)));
-  if (values.some(mayCollect) && values.some(v => v[N_TYPE] === T.jsval || v[N_TYPE] === T.ptr))
-    stmt(scope, GcBarrier(pointer, Const(T.i32, TYPES.array), 1));
   typeUsed(scope, TYPES.array);
   return valOf(pointer, TYPES.array);
 };
@@ -2187,11 +2198,11 @@ const generateIRIntrinsic = (scope, op, args) => {
     const v = knownValue(args[i]);
     return v !== unknownValue && typeof v === 'number' ? Const(Number.isInteger(v) ? T.i32 : T.f64, v) : generate(scope, args[i]);
   };
-  const rawPtr = v => v[N_TYPE] === T.ptr || v[N_TYPE] === T.u32 || v[N_TYPE] === T.i32 ? v : JvPtr(v);
-  const rawI32 = v => v[N_TYPE] === T.i32 ? v : Convert(T.i32, numValue(v), CONVERT_SIGNED);
-  const rawFor = (ctype, v) => ctype === 'jsval' ? (v[N_TYPE] === T.jsval ? v : valNumber(v))
+  const rawPtr = v => nType(v) === T.ptr || nType(v) === T.u32 || nType(v) === T.i32 ? v : JvPtr(v);
+  const rawI32 = v => nType(v) === T.i32 ? v : Convert(T.i32, numValue(v), CONVERT_SIGNED);
+  const rawFor = (ctype, v) => ctype === 'jsval' ? (nType(v) === T.jsval ? v : valNumber(v))
     : ctype === 'f64' || ctype === 'f32' ? numValue(v)
-    : ctype === 'u64' || ctype === 'i64' ? (v[N_TYPE] === T.i64 || v[N_TYPE] === T.u64 ? v : Convert(T.i64, numValue(v), ctype === 'i64' ? CONVERT_SIGNED : 0))
+    : ctype === 'u64' || ctype === 'i64' ? (nType(v) === T.i64 || nType(v) === T.u64 ? v : Convert(T.i64, numValue(v), ctype === 'i64' ? CONVERT_SIGNED : 0))
     : Convert(T.i32, numValue(v), ctype[0] === 'i' ? CONVERT_SIGNED : 0);
   let m;
   if (m = /^(load|store)(Un)?(\w+)$/.exec(op)) {
@@ -2218,7 +2229,7 @@ const generateIRIntrinsic = (scope, op, args) => {
     const type = rawI32(a(1));
     if (known != null) return GcBarrier(ptr, type);
     const value = a(2);
-    const jv = value[N_TYPE] === T.jsval ? value : valNumber(value);
+    const jv = nType(value) === T.jsval ? value : valNumber(value);
     return If(canReferenceCheck(scope, jv), [ GcBarrier(ptr, type) ]);
   }
   throw new Error(`unknown Porffor.IR.${op}`);
@@ -2226,7 +2237,7 @@ const generateIRIntrinsic = (scope, op, args) => {
 
 const generateMallocIntrinsic = (scope, args, typeId = 0) => {
   const bytes = args.length === 0 ? Const(T.i32, pageSize) : generate(scope, args[0]);
-  return Alloc(bytes[N_TYPE] === T.i32 ? bytes : Convert(T.i32, bytes[N_TYPE] === T.jsval ? JvNum(bytes) : bytes, CONVERT_SIGNED), typeId);
+  return Alloc(nType(bytes) === T.i32 ? bytes : Convert(T.i32, nType(bytes) === T.jsval ? JvNum(bytes) : bytes, CONVERT_SIGNED), typeId);
 };
 
 // hack: depd's wrapfunction builds its param list only for .length, so drop it (length 0)
@@ -2732,87 +2743,77 @@ const sharedFunc = (src, strict = true) => {
   return func;
 };
 
-const typeSwitch = (scope, subject, staticType, bc, fallthrough = false) => {
-  const branch = x => typeof x === 'function' ? x() : x;
-  const entriesOf = bc => {
-    if (typeof bc === 'function') bc = bc();
-    if (Array.isArray(bc)) return bc;
+const collectAssign = (scope, res, target, value) => {
+  const m = mark(scope);
+  scope.blockStack.push(target);
+  try {
+    scope.locals[res[N_A]].pinned = true;
+    assign(scope, res, typeof value === 'function' ? value() : value);
+  } finally {
+    scope.blockStack.pop();
+  }
+  release(scope, m);
+};
 
-    return Object.keys(bc)
-      .sort((a, b) => a === 'default' ? 1 : b === 'default' ? -1 : +a - +b)
-      .map(k => [ k === 'default' ? 'default' : +k, bc[k] ]);
-  };
-  const entries = entriesOf(bc);
-  const typeIdsOf = types => Array.isArray(types) ? types : [ types ];
+// true once no cases are left
+const finalizeTypeSwitch = rec => {
+  if (rec.types === usedTypes.size) return false;
+  rec.types = usedTypes.size;
+
+  const { scope } = rec;
+  const prevLabel = scope.chainLabel, prevRes = scope.chainRes;
+  scope.chainLabel = rec.chainLabel;
+  scope.chainRes = rec.chainRes;
+  for (const slot of rec.pinned) slot.pinned = true;
+  rec.pinned = [];
+  rec.pending = rec.pending.filter(x => {
+    if (x.typeIds && !globalThis.precompile && !usesAnyType(x.typeIds)) return true;
+    collectAssign(scope, rec.res, x.body, x.value);
+    return false;
+  });
+  scope.chainLabel = prevLabel;
+  scope.chainRes = prevRes;
+  return rec.pending.length === 0;
+};
+
+const typeSwitch = (scope, subject, staticType, bc, fallthrough = false) => {
+  if (typeof bc === 'function') bc = bc();
+  if (!Array.isArray(bc)) bc = Object.keys(bc)
+    .sort((a, b) => a === 'default' ? 1 : b === 'default' ? -1 : +a - +b)
+    .map(k => [ k === 'default' ? k : +k, bc[k] ]);
 
   if (staticType != null) {
-    let def;
-    for (const [ types, v ] of entries) {
-      if (types === 'default') { def = v; continue; }
-      if (types === staticType || (Array.isArray(types) && types.includes(staticType))) return branch(v);
-    }
-    return def != null ? branch(def) : valUndefined();
+    const entry = bc.find(([ types ]) => types === staticType || (Array.isArray(types) && types.includes(staticType))) ?? bc.find(([ types ]) => types === 'default');
+    if (!entry) return valUndefined();
+    return typeof entry[1] === 'function' ? entry[1]() : entry[1];
   }
 
   const res = tmp(scope, T.jsval);
-  const cases = [];
-  const finalizers = [];
+  const cases = [], pending = [];
   let def;
-  const collectAssign = (target, value) => {
-    target.push(...collect(scope, () => {
-      if (scope.tmpPooled.get(res[N_A])) {
-        const pool = scope.tmpPool[res[N_TYPE]];
-        const i = pool ? pool.indexOf(res[N_A]) : -1;
-        if (i !== -1) {
-          pool.splice(i, 1);
-          scope.tmpPooled.set(res[N_A], scope.tmpPooled.get(res[N_A]) - 1);
-        }
-      }
-      assign(scope, res, typeof value === 'function' ? value() : value);
-    }));
-  };
-
-  const addDefault = value => {
-    def = [];
-    finalizers.push(() => {
-      if (def.length === 0) collectAssign(def, value);
-    });
-  };
-
-  const addCase = (types, value) => {
-    const typeIds = typeIdsOf(types);
+  for (const [ types, value ] of bc) {
+    const typeIds = types === 'default' ? null : Array.isArray(types) ? types : [ types ];
     const body = [];
-    cases.push([ typeIds, body, fallthrough ]);
-    if (!globalThis.precompile && usesAnyType(typeIds)) collectAssign(body, value);
-    finalizers.push(() => {
-      if (body.length === 0 && (globalThis.precompile || usesAnyType(typeIds))) collectAssign(body, value);
-    });
-  };
-
-  for (const [ types, v ] of entries) {
-    if (types === 'default') addDefault(v);
-    else addCase(types, v);
+    if (typeIds) cases.push([ typeIds, body, fallthrough ]);
+      else def = body;
+    if (typeIds && !globalThis.precompile && usesAnyType(typeIds)) collectAssign(scope, res, body, value);
+      else pending.push({ typeIds, body, value });
   }
 
-  // temps live at creation are referenced by deferred case bodies: pull them from
-  // the pool so branch scratch cannot clobber them
-  const pinned = scope.tmpBusy.slice();
-  const chainLabel = scope.chainLabel, chainRes = scope.chainRes;
-  let lastTypes = -1;
-  const finalize = () => {
-    if (lastTypes === usedTypes.size) return;
-    lastTypes = usedTypes.size;
-
-    const prevLabel = scope.chainLabel, prevRes = scope.chainRes;
-    scope.chainLabel = chainLabel;
-    scope.chainRes = chainRes;
-    unpool(scope, pinned);
-    for (let i = 0; i < finalizers.length; i++) finalizers[i]();
-    scope.chainLabel = prevLabel;
-    scope.chainRes = prevRes;
-  };
-  if (globalThis.precompile) finalize();
-  else onFinalize(finalize);
+  if (pending.length > 0) {
+    // deferred case bodies reference temps live now, so branch scratch cannot reuse them
+    const pinned = scope.tmpBusy.slice(scope.tmpPinnedFloor).filter(x => !x.deferred);
+    if (!globalThis.precompile) {
+      for (const slot of pinned) slot.deferred = true;
+      scope.tmpPinnedFloor = scope.tmpBusy.length;
+    }
+    const rec = { scope, res, pending, pinned, chainLabel: scope.chainLabel, chainRes: scope.chainRes, types: -1 };
+    if (globalThis.precompile) finalizeTypeSwitch(rec);
+    else {
+      scope._hasFinalizer = true;
+      onFinalize(() => finalizeTypeSwitch(rec));
+    }
+  }
 
   stmt(scope, TypeSwitch(subject, cases, def));
   return res;
@@ -3023,17 +3024,17 @@ const setLocalWithType = (scope, name, isGlobal, decl, tee = false, overrideType
   const ref = isGlobal ? Global(name, globals[name]?.type ?? T.jsval) : Local(name, scope.locals[name]?.type ?? T.jsval);
   const value = Array.isArray(decl) ? decl : generate(scope, decl, name);
   if (known != null && known !== TYPES.undefined && known !== TYPES.number && known !== TYPES.boolean) {
-    const alloc = value[N_KIND] === K.Alloc ? value :
-      (value[N_KIND] === K.Box && value[N_A][N_KIND] === K.Alloc ? value[N_A] : null);
+    const alloc = nKind(value) === K.Alloc ? value :
+      (nKind(value) === K.Box && nKind(value[N_A]) === K.Alloc ? value[N_A] : null);
     if (alloc != null && alloc[N_B] === 0) alloc[N_B] = known;
   }
   setType(scope, name, known);
-  assign(scope, ref, ref[N_TYPE] === T.jsval ? (value[N_TYPE] === T.jsval ? value : known != null && known !== TYPES.number ? valOf(value, known) : valNumber(value))
-    : ref[N_TYPE] === value[N_TYPE] ? value
-    : ref[N_TYPE] === T.f64 ? numValue(value)
-    : ref[N_TYPE] === T.ptr ? JvPtr(value)
-    : coerceValue(value, ref[N_TYPE]));
-  return tee ? (ref[N_TYPE] === T.f64 ? valNumber(ref) : ref) : undefined;
+  assign(scope, ref, nType(ref) === T.jsval ? (nType(value) === T.jsval ? value : known != null && known !== TYPES.number ? valOf(value, known) : valNumber(value))
+    : nType(ref) === nType(value) ? value
+    : nType(ref) === T.f64 ? numValue(value)
+    : nType(ref) === T.ptr ? JvPtr(value)
+    : coerceValue(value, nType(ref)));
+  return tee ? (nType(ref) === T.f64 ? valNumber(ref) : ref) : undefined;
 };
 
 const setDefaultFuncName = (decl, name) => {
@@ -3259,7 +3260,7 @@ const generateVarDstr = (scope, kind, pattern, init, defaultValue, global) => {
       if (defaultValue) {
         const ref = global ? Global(name, globals[name]?.type ?? T.jsval) : Local(name, scope.locals[name]?.type ?? T.jsval);
         const doDefault = () => {
-          assign(scope, ref, coerceValue(generate(scope, defaultValue, name), ref[N_TYPE]));
+          assign(scope, ref, coerceValue(generate(scope, defaultValue, name), nType(ref)));
           setType(scope, name, getNodeType(scope, defaultValue), true);
         };
         const st = getType(scope, name);
@@ -3269,7 +3270,7 @@ const generateVarDstr = (scope, kind, pattern, init, defaultValue, global) => {
     } else {
       // a let is undefined at its declaration, again on every loop iteration
       const ref = global ? Global(name, globals[name]?.type ?? T.jsval) : Local(name, scope.locals[name]?.type ?? T.jsval);
-      if (kind === 'let' && !typed && ref[N_TYPE] === T.jsval) assign(scope, ref, valUndefined());
+      if (kind === 'let' && !typed && nType(ref) === T.jsval) assign(scope, ref, valUndefined());
       setInferred(scope, name, null, global);
     }
 
@@ -3733,7 +3734,7 @@ const generateAssign = (scope, decl, valueUnused = false) => {
     // opt: do not mark prototype funcs as referenced to optimize this in them
     if (object?.property?.name === 'prototype' && isFuncType(decl.right.type)) decl.right._doNotMarkFuncRef = true;
 
-    const snapshotRef = v => v[N_KIND] === K.Local || v[N_KIND] === K.Global ? tmp(scope, v[N_TYPE], v) : reuse(scope, v);
+    const snapshotRef = v => nKind(v) === K.Local || nKind(v) === K.Global ? tmp(scope, nType(v), v) : reuse(scope, v);
     const needSnapshot = op === '=' && decl.right.type !== 'Literal' && decl.right.type !== 'Identifier';
     const obj = needSnapshot ? snapshotRef(generate(scope, object)) : reuse(scope, generate(scope, object));
     const prop = needSnapshot ? snapshotRef(generate(scope, property)) : reuse(scope, generate(scope, property));
@@ -3784,7 +3785,7 @@ const generateAssign = (scope, decl, valueUnused = false) => {
         const v = reuse(scope, op === '=' ? simpleValue
           : compound(ArrGet(arr, idx)));
         stmt(scope, ArrSet(arr, idx, v));
-        assign(scope, res, v[N_TYPE] === T.jsval ? v : valNumber(v));
+        assign(scope, res, nType(v) === T.jsval ? v : valNumber(v));
       }, () => assign(scope, res, genericMemberSet()));
       return res;
     };
@@ -3793,7 +3794,7 @@ const generateAssign = (scope, decl, valueUnused = false) => {
       const v = reuse(scope, op === '=' ? simpleValue
         : compound(typedArrayGet(scope, obj, prop, t)));
       typedArraySet(scope, obj, prop, t, v);
-      return v[N_TYPE] === T.jsval ? v : valNumber(v);
+      return nType(v) === T.jsval ? v : valNumber(v);
     };
 
     const taSetCall = () => {
@@ -3923,7 +3924,10 @@ const generateAssign = (scope, decl, valueUnused = false) => {
 let globalObjectUsed;
 const usesGlobalObject = (node, top) => {
   if (!node || typeof node !== 'object') return false;
-  if (Array.isArray(node)) return node.some(x => usesGlobalObject(x, top));
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) if (usesGlobalObject(node[i], top)) return true;
+    return false;
+  }
   if (node.type === 'ThisExpression') return top;
   if (node.type === 'Identifier') return node.name === 'globalThis' || node.name === 'Function';
   if (node.type === 'WithStatement' || node._evalParsed || (node.operator === 'delete' && node.argument.type === 'Identifier')) return true;
@@ -3939,7 +3943,7 @@ const letAssignedClasses = program => {
   const assigned = new Set();
   const scan = node => {
     if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node)) return node.forEach(scan);
+    if (Array.isArray(node)) { for (let i = 0; i < node.length; i++) scan(node[i]); return; }
     if (node.type === 'AssignmentExpression' && node.left.type === 'Identifier') assigned.add(node.left.name);
     if (node.type === 'UpdateExpression' && node.argument.type === 'Identifier') assigned.add(node.argument.name);
     for (const k in node) if (k[0] !== '_') scan(node[k]);
@@ -3966,7 +3970,7 @@ const letAssignedClasses = program => {
 // with or direct eval anywhere, and where code can suspend
 const scanDynamicScope = node => {
   if (!node || typeof node !== 'object') return;
-  if (Array.isArray(node)) return node.forEach(scanDynamicScope);
+  if (Array.isArray(node)) { for (let i = 0; i < node.length; i++) scanDynamicScope(node[i]); return; }
   if (node.type === 'WithStatement' || node._evalParsed || (node.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === 'eval')) dynamicScope = true;
   if (node.type === 'YieldExpression' || node.type === 'AwaitExpression' || (node.type === 'ForOfStatement' && node.await)) suspendAt.push(node.start);
   for (const k in node) if (k[0] !== '_') scanDynamicScope(node[k]);
@@ -4124,14 +4128,14 @@ const generateUpdate = (scope, decl, valueUnused = false) => {
     const ref = isGlobal ? Global(name, globals[name]?.type ?? T.jsval) : Local(name, scope.locals[name]?.type ?? T.jsval);
     const inc = v => Bin(decl.operator === '++' ? '+' : '-', T.f64, numValue(v), Const(T.f64, 1));
     // ints step as ints, saturating
-    const intLimit = ref[N_TYPE] === T.i32 ? (decl.operator === '++' ? 2147483647 : -2147483648) : (decl.operator === '++' ? 4294967295 : 0);
-    const incForRef = v => ref[N_TYPE] === T.jsval ? valNumber(inc(v))
-      : ref[N_TYPE] === T.f64 ? inc(v)
-      : ref[N_TYPE] !== T.i32 && ref[N_TYPE] !== T.u32 && ref[N_TYPE] !== T.ptr ? Convert(ref[N_TYPE], inc(v), 0)
-      : Select(Bin('==', ref[N_TYPE], v, Const(ref[N_TYPE], intLimit)), v, Bin(decl.operator === '++' ? '+' : '-', ref[N_TYPE], v, Const(ref[N_TYPE], 1)));
+    const intLimit = nType(ref) === T.i32 ? (decl.operator === '++' ? 2147483647 : -2147483648) : (decl.operator === '++' ? 4294967295 : 0);
+    const incForRef = v => nType(ref) === T.jsval ? valNumber(inc(v))
+      : nType(ref) === T.f64 ? inc(v)
+      : nType(ref) !== T.i32 && nType(ref) !== T.u32 && nType(ref) !== T.ptr ? Convert(nType(ref), inc(v), 0)
+      : Select(Bin('==', nType(ref), v, Const(nType(ref), intLimit)), v, Bin(decl.operator === '++' ? '+' : '-', nType(ref), v, Const(nType(ref), 1)));
 
     const argType = knownType(scope, getNodeType(scope, decl.argument));
-    if (ref[N_TYPE] === T.jsval && argType !== TYPES.number) {
+    if (nType(ref) === T.jsval && argType !== TYPES.number) {
       if (argType !== TYPES.bigint) emitIf(scope, Bin('!=', T.i32, JvType(ref), Const(T.i32, TYPES.number)),
         () => assign(scope, ref, builtinCall(scope, '__ecma262_ToNumeric', [ ref ])));
       const stepBig = v => builtinCall(scope, '__Porffor_bigint_binop', [ Const(T.i32, decl.operator === '++' ? 0 : 1), v, generate(scope, { type: 'Literal', bigint: '1' }) ]);
@@ -4158,7 +4162,7 @@ const generateUpdate = (scope, decl, valueUnused = false) => {
     setType(scope, name, TYPES.number);
 
     if (!decl.prefix && !valueUnused) {
-      const old = tmp(scope, ref[N_TYPE], ref);
+      const old = tmp(scope, nType(ref), ref);
       assign(scope, ref, incForRef(old));
       return valNumber(old);
     }
@@ -4341,7 +4345,7 @@ const genLoop = (scope, decl, type) => {
   const updateStmts = type === 'for' && decl.update ? collect(scope, () => genStmt(scope, decl.update)) : [];
   const testInBody = condStmts.length > 0 || type === 'dowhile';
   const updateInClause = type === 'for' && (updateStmts.length === 0 || (updateStmts.length === 1 &&
-    (updateStmts[0][N_KIND] === K.Assign || updateStmts[0][N_TYPE] !== T.none)));
+    (nKind(updateStmts[0]) === K.Assign || nType(updateStmts[0]) !== T.none)));
   const bodyUpdate = type === 'for' && !updateInClause;
 
   const L = fresh(scope);
@@ -4790,9 +4794,7 @@ const generateThrow = (scope, decl) => {
     const arg = decl.argument.arguments[0];
     if (constructor && (arg == null || arg.value != null)) {
       const message = arg == null ? '' : String(arg.value);
-      const msg = message
-        ? dataRef(unitOf(scope), `#msg:${message}`, [ ...i32Bytes(message.length), ...[...message].map(c => c.charCodeAt(0) & 0xff) ])
-        : Const(T.u32, 0);
+      const msg = message ? stringRef(scope, `#msg:${message}`, message) : Const(T.u32, 0);
       stmt(scope, ThrowNew(TYPES[constructor.toLowerCase()] ?? TYPES.error, msg));
       return;
     }
@@ -4815,6 +4817,7 @@ const finallyExit = (scope, fin, kind) => {
 };
 
 const generateTry = (scope, decl) => {
+  scope.hasTry = true;
   const fin = decl.finalizer ? finallyStart(scope) : null;
   const tryBody = collect(scope, () => genStmt(scope, decl.block));
 
@@ -4916,25 +4919,34 @@ const byteStringable = str => {
 };
 
 // big regexp unicode tables and v-mode classes are only linked in when some string could name them / be v flags
-const regexTableUses = [ [ /sc=|scx=|Script/, '__Porffor_regex_ucdScUsed' ], [ /Emoji/, '__Porffor_regex_ucdStrsUsed' ], [ /^[dgimsuy]*v[dgimsuyv]*$/, '__Porffor_regex_vUsed' ] ];
-
-const makeString = (scope, str) => {
-  if (!globalThis.precompile) for (const [ re, marker ] of regexTableUses) {
-    if (!(marker in funcIndex) && re.test(str)) includeBuiltin(scope, marker);
-  }
-  const bytestring = byteStringable(str);
-  typeUsed(scope, bytestring ? TYPES.bytestring : TYPES.string);
-
-  if (str.length === 0) return valOf(Const(T.u32, 0), bytestring ? TYPES.bytestring : TYPES.string);
-
-  const bytes = [ ...i32Bytes(str.length) ];
+const hasVFlag = str => {
+  if (str.length === 0 || !str.includes('v')) return false;
   for (let i = 0; i < str.length; i++) {
     const c = str.charCodeAt(i);
-    bytes.push(c & 0xff);
-    if (!bytestring) bytes.push((c >>> 8) & 0xff);
+    if (c !== 100 && c !== 103 && c !== 105 && c !== 109 && c !== 115 && c !== 117 && c !== 118 && c !== 121) return false;
   }
+  return true;
+};
 
-  return valOf(dataRef(unitOf(scope), `#str:${bytestring ? 'b' : 's'}:${str}`, bytes), bytestring ? TYPES.bytestring : TYPES.string);
+const makeString = (scope, str) => {
+  if (!globalThis.precompile) {
+    if (!('__Porffor_regex_ucdScUsed' in funcIndex) && (str.includes('sc=') || str.includes('scx=') || str.includes('Script'))) {
+      includeBuiltin(scope, '__Porffor_regex_ucdScUsed');
+    }
+    if (!('__Porffor_regex_ucdStrsUsed' in funcIndex) && str.includes('Emoji')) {
+      includeBuiltin(scope, '__Porffor_regex_ucdStrsUsed');
+    }
+    if (!('__Porffor_regex_vUsed' in funcIndex) && hasVFlag(str)) {
+      includeBuiltin(scope, '__Porffor_regex_vUsed');
+    }
+  }
+  const bytestring = byteStringable(str);
+  const strType = bytestring ? TYPES.bytestring : TYPES.string;
+  typeUsed(scope, strType);
+
+  if (str.length === 0) return valOf(Const(T.u32, 0), strType);
+
+  return valOf(stringRef(scope, `#str:${bytestring ? 'b' : 's'}:${str}`, str, !bytestring), strType);
 };
 
 // static template items of an all-constant array literal, else null
@@ -4955,8 +4967,8 @@ const constArrayItems = (scope, decl) => {
       else if (value === null && x.type === 'Literal') items.push({ jvType: TYPES.object, payload: 0 });
       else if (typeof value === 'string') {
         const str = makeString(scope, value);
-        if (str[N_KIND] === K.JvConst) items.push({ jvType: str[N_A], payload: str[N_B] });
-          else if (str[N_KIND] === K.Box && str[N_A][N_KIND] === K.DataRef && str[N_B][N_KIND] === K.Const) items.push({ str: str[N_A][N_A], jvType: str[N_B][N_A] });
+        if (nKind(str) === K.JvConst) items.push({ jvType: str[N_A], payload: str[N_B] });
+          else if (nKind(str) === K.Box && nKind(str[N_A]) === K.DataRef && nKind(str[N_B]) === K.Const) items.push({ str: str[N_A][N_A], jvType: str[N_B][N_A] });
           else return null;
       } else return null;
   }
@@ -4964,8 +4976,10 @@ const constArrayItems = (scope, decl) => {
 };
 
 const staticArraySeg = (scope, items) => {
-  const seg = new Array(16 + items.length * 8).fill(0);
-  seg.staticArray = items.map(x => x.items ? { arr: staticArraySeg(scope, x.items) } : x);
+  const mapped = items.map(x => x.items ? { arr: staticArraySeg(scope, x.items) } : x);
+  const byteLen = 16 + items.length * 8;
+  const seg = globalThis.precompile ? new Array(byteLen).fill(0) : { length: byteLen, staticArray: mapped };
+  if (globalThis.precompile) seg.staticArray = mapped;
   return dataSeg(unitOf(scope), null, seg);
 };
 
@@ -4985,14 +4999,15 @@ const generateArray = (scope, decl, name = '$undeclared', staticAlloc = false) =
 
   let pointer;
   const isStatic = staticAlloc || decl._staticAlloc;
+  const denseFixed = !isStatic && length >= 2 && elements.every(e => e != null && e.type !== 'SpreadElement');
   if (isStatic) {
     const uniqueName = name === '$undeclared' ? name + uniqId(scope) : name;
-    pointer = dataRef(unitOf(scope), `#staticarr:${uniqueName}`, new Array(allocSize).fill(0));
+    pointer = dataRef(unitOf(scope), `#staticarr:${uniqueName}`, zeroSeg(allocSize));
+  } else if (denseFixed) {
+    pointer = reuse(scope, Call('porf_arr_new_raw', [ Const(T.i32, length) ], T.u32));
   } else {
     pointer = reuse(scope, Call('porf_arr_new', [ Const(T.i32, 0), Const(T.i32, capacity) ], T.u32));
   }
-  const filled = curBlock(scope).length;
-
   if (isStatic) {
     stmt(scope, LenSet(pointer, Const(T.i32, 0)));
     stmt(scope, Store('u32', pointer, 4, Bin('+', T.u32, pointer, Const(T.u32, 16))));
@@ -5000,32 +5015,22 @@ const generateArray = (scope, decl, name = '$undeclared', staticAlloc = false) =
   }
 
   // fast path: store leading non-spread elements straight into their slots (a jsval each)
-  let i = 0;
+  // a collection while evaluating elements can make the array old
+  let i = 0, collected = false;
   for (; i < length; i++) {
     if (elements[i] == null) continue;
     if (elements[i].type === 'SpreadElement') break;
 
+    const before = curBlock(scope).length;
     const value = elements[i].type === 'Literal' && typeof elements[i].value === 'number'
       ? valNum(elements[i].value)
       : generate(scope, elements[i]);
-    stmt(scope, ArrSet(pointer, Const(T.u32, i), value, 0));
+    collected ||= mayCollect(value) || mayCollect(curBlock(scope).slice(before));
+    stmt(scope, ArrSet(pointer, Const(T.u32, i), value, collected));
   }
 
   // direct length = number of leading elements stored
-  stmt(scope, LenSet(pointer, Const(T.i32, i)));
-
-  // a collection during element evaluation can sticky-promote this fresh array to old,
-  // raw stores of young pointers into it must then be remembered, so flag it to the GC
-  // once after construction. skipped for static arrays / all-non-reference entries, no-op sans GC
-  if (!isStatic && i > 0 && mayCollect(curBlock(scope).slice(filled)) &&
-      elements.slice(0, i).some(x => {
-        if (x == null) return false;
-        if (x.type === 'Literal' && typeof x.value === 'number') return false;
-        const known = knownType(scope, getNodeType(scope, x));
-        return known !== TYPES.number && known !== TYPES.boolean && known !== TYPES.undefined;
-      })) {
-    stmt(scope, GcBarrier(pointer, Const(T.i32, TYPES.array), 1));
-  }
+  if (!denseFixed) stmt(scope, LenSet(pointer, Const(T.i32, i)));
 
   for (; i < length; i++) {
     if (elements[i] == null) {
@@ -5049,7 +5054,7 @@ const generateArray = (scope, decl, name = '$undeclared', staticAlloc = false) =
 
 // only computed keys need ToPropertyKey, static ones already are keys
 const toPropertyKey = (scope, key, computed = false) =>
-  computed ? builtinCall(scope, '__ecma262_ToPropertyKey', [ key[N_TYPE] === T.jsval ? key : valNumber(key) ]) : key;
+  computed ? builtinCall(scope, '__ecma262_ToPropertyKey', [ nType(key) === T.jsval ? key : valNumber(key) ]) : key;
 
 // unknown receivers share typed array access, but not in typed array builtins
 const sharesTypedArrays = (scope, known) => known == null && !(globalThis.precompile && /^__(TypedArray_prototype|Porffor_typedArray)_/.test(scope.name));
@@ -5100,7 +5105,7 @@ const typedArrayLoad = (scope, obj, idx, t) => {
   if (t === TYPES.float16array) return coerceValue(builtinCall(scope, '__Porffor_dataview_f16ToF64', [ loaded ]), T.jsval);
   const big = ctype === 'i64' ? builtinCall(scope, signed ? '__Porffor_bigint_fromS64' : '__Porffor_bigint_fromU64', [ loaded ]) : null;
   return big
-    ? (big[N_TYPE] === T.jsval ? big : Box(big, Const(T.i32, TYPES.bigint)))
+    ? (nType(big) === T.jsval ? big : Box(big, Const(T.i32, TYPES.bigint)))
     : Box(ctype === 'f32' || ctype === 'f64' ? loaded : Convert(T.f64, loaded, signed ? CONVERT_SIGNED : 0), Const(T.i32, TYPES.number));
 };
 
@@ -5192,7 +5197,7 @@ const generateObject = (scope, decl) => {
   }
   const setShape = () => {
     if (runsOnce(scope)) {
-      exprStmt(scope, builtinCall(scope, '__Porffor_object_literalShape', [ obj, dataRef(unitOf(scope), '#shapescratch', [ 0, 0, 0, 0 ]),
+      exprStmt(scope, builtinCall(scope, '__Porffor_object_literalShape', [ obj, dataRef(unitOf(scope), '#shapescratch', zeroSeg(4)),
         generate(scope, { type: 'ArrayExpression', elements: [ ...keys ].map(k => ({ type: 'Literal', value: k })) }) ]));
       return;
     }
@@ -5273,36 +5278,16 @@ const generateObject = (scope, decl) => {
   return obj;
 };
 
-// inline own hit, else the builtin: words direct mapped by shape & 3, each (shape << 16) | slot index
-const icHit = (scope, o, slot) => {
-  const ptr = reuse(scope, Select(Bin('==', T.i32, JvType(o), Const(T.i32, TYPES.object)), JvPtr(o), Const(T.u32, 0)));
-  const shape = reuse(scope, Select(Bin('!=', T.u32, ptr, Const(T.u32, 0)), Load('u16', ptr, 6), Const(T.u32, 0)));
-  const own = reuse(scope, Load('u32', Bin('+', T.u32, slot, Bin('*', T.u32, Bin('&', T.u32, shape, Const(T.u32, 3)), Const(T.u32, 4))), 0));
-  // only loaded on a shape hit
-  const i = Bin('&', T.u32, own, Const(T.u32, 0xffff));
-  const group = Bin('>>', T.u32, i, Const(T.u32, 3));
-  const values = Load('u32', ptr, 12);
-  const value = Bin('+', T.u32, values, Bin('+', T.u32, Bin('*', T.u32, i, Const(T.u32, 8)), Bin('*', T.u32, group, Const(T.u32, 8))));
-  const type = Bin('+', T.u32, values, Bin('+', T.u32, i, Bin('*', T.u32, group, Const(T.u32, 64))));
-  return [ value, type, Bin('&&', T.i32, Bin('!=', T.u32, shape, Const(T.u32, 0)), Bin('==', T.u32, Bin('>>', T.u32, own, Const(T.u32, 16)), shape)) ];
-};
 // ic keys are bytestrings, passed as their pointer
 const icGet = (scope, obj, key, slot, inline) => {
-  if (!inline) return builtinCall(scope, '__Porffor_object_get_ic', [ obj, JvPtr(key), slot ]);
-  const o = reuse(scope, coerceValue(obj, T.jsval)), s = reuse(scope, slot);
-  const [ value, type, hit ] = icHit(scope, o, s);
-  return Select(hit, Box(Load('f64', value, 8), Load('u8', type, 0)), builtinCall(scope, '__Porffor_object_get_ic', [ o, JvPtr(key), s ]));
+  const call = builtinCall(scope, '__Porffor_object_get_ic', [ obj, JvPtr(key), slot ]);
+  if (inline) call[N_C] = 1;
+  return call;
 };
 const icSet = (scope, obj, key, value, slot, inline) => {
-  if (!inline) return builtinCall(scope, '__Porffor_object_set_ic', [ obj, JvPtr(key), value, slot, Const(T.i32, scope.strict ? 1 : 0) ]);
-  const o = reuse(scope, coerceValue(obj, T.jsval)), s = reuse(scope, slot), v = reuse(scope, coerceValue(value, T.jsval));
-  const [ valuePtr, typePtr, hit ] = icHit(scope, o, s);
-  emitIf(scope, hit, () => {
-    stmt(scope, Store('f64', valuePtr, 8, JvNum(v)));
-    stmt(scope, Store('u8', typePtr, 0, JvType(v)));
-    stmt(scope, If(canReferenceCheck(scope, v), [ GcBarrier(JvPtr(o), Const(T.i32, TYPES.object)) ]));
-  }, () => exprStmt(scope, builtinCall(scope, '__Porffor_object_set_ic', [ o, JvPtr(key), v, s, Const(T.i32, scope.strict ? 1 : 0) ])));
-  return v;
+  const call = builtinCall(scope, '__Porffor_object_set_ic', [ obj, JvPtr(key), value, slot, Const(T.i32, scope.strict ? 1 : 0) ]);
+  if (inline) call[N_C] = 1;
+  return call;
 };
 // top-level code outside loops runs once, so a cache there only costs memory
 const runsOnce = scope => scope.topLevel && !scope.loops;
@@ -5315,14 +5300,14 @@ const inLoop = (scope, gen) => {
   }
 };
 
-// per-site inline cache: 12 words then the key's hash
-const IC_SLOT = 56;
+// per-site inline cache: 16 words then the key's hash
+const IC_SLOT = 72;
 const icSlot = scope => {
   const unit = unitOf(scope);
   const ic = icSites[unit] ??= { site: 0, chunk: null };
   const index = ic.site++ % 256;
   if (index === 0)
-    ic.chunk = dataSeg(unit, `#ic:${unit}:${ic.site}`, new Array(256 * IC_SLOT).fill(0));
+    ic.chunk = dataSeg(unit, `#ic:${unit}:${ic.site}`, zeroSeg(256 * IC_SLOT));
 
   const chunk = DataRef(ic.chunk);
   return index === 0 ? chunk : Bin('+', T.i32, chunk, Const(T.i32, index * IC_SLOT));
@@ -5425,7 +5410,23 @@ const resolveMemberDemands = scope => {
 
 let icSites;
 
+// the literal x.k reads when x is a const object literal never written or escaping
+const constMember = decl => {
+  if (decl.computed || decl.object.type !== 'Identifier' || decl.object._tdz || decl.object._withs) return null;
+  const node = decl.object._resolvedVariable?.node;
+  if (!node || node._objEscapes || !node._constObj || decl.object._resolvedVariable.kind !== 'const') return null;
+  return node._constObj.get(decl.property.name) ?? null;
+};
+
 const generateMember = (scope, decl, objValue = null) => {
+  if (!objValue) {
+    const lit = constMember(decl);
+    if (lit) {
+      // tdz still throws
+      if (decl.object._tdzCheck) exprStmt(scope, generate(scope, decl.object));
+      return generate(scope, lit);
+    }
+  }
   const demanded = globalThis.precompile ? null : demandMemberRead(scope, decl);
   if (decl.object.type === 'Super') return generateSuperMember(scope, decl);
 
@@ -5434,7 +5435,7 @@ const generateMember = (scope, decl, objValue = null) => {
   if (slot && !objValue && decl.computed && !decl.optional && decl.object.type === 'Identifier' && decl.property.type === 'Identifier' &&
     decl.object.name === slot.obj && decl.property.name === slot.key) {
     const obj = reuse(scope, generate(scope, decl.object)), key = reuse(scope, generate(scope, decl.property));
-    if (obj[N_TYPE] === T.jsval && key[N_TYPE] === T.jsval) {
+    if (nType(obj) === T.jsval && nType(key) === T.jsval) {
       const and = (...xs) => xs.reduce((a, b) => Bin('&&', T.i32, a, b));
       const out = tmp(scope, T.jsval);
       emitIf(scope, and(
@@ -5522,7 +5523,7 @@ const generateMember = (scope, decl, objValue = null) => {
   const hash = ctHash(decl);
 
   const genericMemberGet = () => {
-    const key = prop[N_TYPE] === T.jsval ? prop : valNumber(prop);
+    const key = nType(prop) === T.jsval ? prop : valNumber(prop);
     if (hash == null) return builtinCall(scope, '__Porffor_object_get', [ obj, key ]);
 
     if (Prefs.ic && !runsOnce(scope) && (known == null || known === TYPES.object)) return icGet(scope, obj, key, icSlot(scope), decl.object.type === 'ThisExpression');
@@ -5770,7 +5771,7 @@ const generateClass = (scope, decl) => {
   if (decl._decorations) bindings.push(decl._decorations);
   for (const x of bindings) allocVar(scope, x.name, x._variable.func.type === 'Program');
   const func = decl._classFunc ?? declareClass(scope, decl);
-  func.generate();
+  func.generate?.();
 
   // a class in static code keeps the outer class's this
   const outerThis = scope.overrideThis;
@@ -6050,9 +6051,9 @@ const generateTemplate = (scope, decl) => {
   if (parts.length > 2) {
     const values = parts.map((x, i) => {
       const v = generate(scope, x);
-      return i < parts.length - 1 && v[N_KIND] !== K.Const && v[N_KIND] !== K.JvConst ? snapshot(scope, v) : v;
+      return i < parts.length - 1 && nKind(v) !== K.Const && nKind(v) !== K.JvConst ? snapshot(scope, v) : v;
     });
-    if (values.every(v => v[N_TYPE] === T.jsval || v[N_TYPE] === T.f64)) return StrJoin(values);
+    if (values.every(v => nType(v) === T.jsval || nType(v) === T.f64)) return StrJoin(values);
     return values.slice(1).reduce((a, b) => builtinCall(scope, '__Porffor_concatStrings', [ a, b ]), values[0]);
   }
 
@@ -6109,7 +6110,7 @@ const generateTaggedTemplate = (scope, decl) => {
 let anonymousId = 0;
 const anonymousName = decl => globalThis.precompile || decl.start == null ? `#${globalThis.precompile ? 'builtin_' : ''}anonymous${anonymousId++}` : `#anonymous_${decl.start}`;
 const uniqId = scope => '_' + (scope.uniqId = (scope.uniqId ?? 0) + 1);
-let objectHackers = [], allObjectHackers = [];
+let objectHackers = [], allObjectHackers = [], objectHackersSet = new Set();
 // builtin members the program writes (eg RegExp.prototype.exec = f) stay real member accesses
 let objectHackAssigned = new Set();
 // builtin names the program binds itself (function String() {}) are its own, never the builtin's
@@ -6120,7 +6121,10 @@ let mayHaveBigInt = true;
 const BIGINT_NAMES = new Set([ 'BigInt', 'BigInt64Array', 'BigUint64Array', 'getBigInt64', 'getBigUint64' ]);
 const usesBigInt = node => {
   if (!node || typeof node !== 'object') return false;
-  if (Array.isArray(node)) return node.some(usesBigInt);
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) if (usesBigInt(node[i])) return true;
+    return false;
+  }
   if (node.type === 'Literal') return node.bigint != null || BIGINT_NAMES.has(node.value);
   if (node.type === 'Identifier') return BIGINT_NAMES.has(node.name);
   // new Function sources are only parsed while generating
@@ -6134,7 +6138,7 @@ const usesBigInt = node => {
 const find = (node, f, out = []) => {
   if (!node || typeof node !== 'object') return out;
   if (Array.isArray(node)) {
-    for (const x of node) find(x, f, out);
+    for (let i = 0; i < node.length; i++) find(node[i], f, out);
     return out;
   }
   if (f(node)) out.push(node);
@@ -6292,7 +6296,6 @@ const collectDefinedKeys = program => {
     if (node.name === '__Symbol_hasInstance') out.add('#hasInstance');
     if (node.name === 'Proxy' || node.name === '__Proxy_revocable' || node.value === 'Proxy') out.add('Proxy');
     if (node._evalParsed) walk(node._evalParsed);
-    if (node.type === 'Identifier' || node.type === 'Literal') return;
     for (const k in node) if (k[0] !== '_' && k !== 'start' && k !== 'end') walk(node[k], node.type === 'CallExpression' && k === 'callee');
   };
   walk(program);
@@ -6302,7 +6305,7 @@ const collectDefinedKeys = program => {
 // builtin names the program binds and builtin members it writes (__X_y)
 const builtinShadowsAndWrites = program => {
   const shadowed = new Set(), assigned = new Set();
-  const bind = id => { if (id?.type === 'Identifier' && objectHackers.includes(id.name)) shadowed.add(id.name); };
+  const bind = id => { if (id?.type === 'Identifier' && objectHackersSet.has(id.name)) shadowed.add(id.name); };
   const path = node => {
     if (node.type === 'Identifier') return node.name;
     if (node.type !== 'MemberExpression' || node.computed || node.property.type !== 'Identifier') return null;
@@ -6326,7 +6329,7 @@ const builtinShadowsAndWrites = program => {
   const walk = node => {
     if (!node || typeof node !== 'object') return;
     if (Array.isArray(node)) {
-      for (const x of node) walk(x);
+      for (let i = 0; i < node.length; i++) walk(node[i]);
       return;
     }
     switch (node.type) {
@@ -6350,7 +6353,7 @@ const builtinShadowsAndWrites = program => {
         if (node.operator === 'delete') write(node.argument);
         break;
     }
-    for (const key in node) if (key[0] !== '_' && key !== 'start' && key !== 'end') walk(node[key]);
+    for (const key in node) if (key !== 'start' && key !== 'end' && key[0] !== '_') walk(node[key]);
   };
   walk(program);
   return { shadowed, assigned };
@@ -6361,7 +6364,7 @@ let hackScopeStack = null;
 const hackShadowed = name => hackScopeStack ? hackScopeStack.some(x => x.has(name)) : objectHackShadowed.has(name);
 const hackScopeNames = node => {
   let out = null;
-  const add = id => { if (id?.type === 'Identifier' && objectHackers.includes(id.name)) (out ??= new Set()).add(id.name); };
+  const add = id => { if (id?.type === 'Identifier' && objectHackersSet.has(id.name)) (out ??= new Set()).add(id.name); };
   const pattern = p => {
     if (!p) return;
     if (p.type === 'Identifier') return add(p);
@@ -6373,7 +6376,7 @@ const hackScopeNames = node => {
   // var and function declarations, not in nested functions or classes
   const hoisted = n => {
     if (!n || typeof n !== 'object') return;
-    if (Array.isArray(n)) { for (const x of n) hoisted(x); return; }
+    if (Array.isArray(n)) { for (let i = 0; i < n.length; i++) hoisted(n[i]); return; }
     if (n.type === 'FunctionDeclaration') return add(n.id);
     if (n.type === 'FunctionExpression' || n.type === 'ArrowFunctionExpression' || n.type === 'ClassDeclaration' || n.type === 'ClassExpression') return;
     if (n.type === 'VariableDeclaration' && n.kind === 'var') for (const d of n.declarations) pattern(d.id);
@@ -6430,7 +6433,7 @@ const objectHack = node => {
       if (node.property.name === 'propertyIsEnumerable' || node.property.name === 'hasOwnProperty' || node.property.name === 'isPrototypeOf') return;
 
       if (node.object.type !== 'Identifier' && node.object.type !== 'MemberExpression') return;
-      if (objectName && ['undefined', 'null', 'NaN', 'Infinity'].includes(objectName)) return;
+      if (objectName === 'undefined' || objectName === 'null' || objectName === 'NaN' || objectName === 'Infinity') return;
       if (node.object.type === 'Identifier' && hackShadowed(objectName)) return;
 
       let objectOut;
@@ -6438,7 +6441,11 @@ const objectHack = node => {
         objectOut = objectHack(node.object);
         objectName = objectOut?.name?.slice?.(2);
       }
-      if (!objectName || (!objectHackers.includes(objectName) && !objectHackers.some(x => objectName.startsWith(`${x}_`)))) return;
+      if (!objectName) return;
+      if (!objectHackersSet.has(objectName)) {
+        const u = objectName.indexOf('_');
+        if (u <= 0 || !objectHackersSet.has(objectName.slice(0, u))) return;
+      }
 
       const name = '__' + objectName + '_' + node.property.name;
       if (objectHackAssigned.has(name)) return;
@@ -6558,11 +6565,19 @@ const addFunc = func => {
   if (!byName.has(func.name)) byName.set(func.name, func);
 };
 let irFinalizers;
-const onFinalize = fn => { (irFinalizers ??= []).push(fn); };
+let irFinalizerCount = 0;
+const onFinalize = fn => { (irFinalizers ??= []).push(fn); irFinalizerCount++; };
 
 // run once everything else converged, eg comptime hasFunc flags which cannot be revisited
 let irLateFinalizers = [];
 const onLateFinalize = fn => { irLateFinalizers.push(fn); };
+
+// [ name, type, ... ]
+const flatLocals = locals => {
+  const out = [];
+  for (const name in locals) out.push(name, locals[name].type);
+  return out;
+};
 
 const generateFunc = (scope, decl, forceNoExpr = false) => {
   doNotMarkFuncRef = false;
@@ -6591,6 +6606,7 @@ const generateFunc = (scope, decl, forceNoExpr = false) => {
     index: currentFuncIndex++,
     arrow,
     topLevel,
+    isModule: !!decl._module,
     constr: !directCallOnly && !arrow && !decl.generator && !decl.async && !decl._method && !decl._builtinShadow,
     method: !arrow && (decl._method || decl._builtinShadow || decl.generator || decl.async),
     async: decl.async,
@@ -6736,10 +6752,10 @@ const generateFunc = (scope, decl, forceNoExpr = false) => {
           setLocalWithType(func, argName, false, Local('#rest', T.jsval), false, TYPES.array);
         } else if (def) {
           const ref = Local(argName, func.locals[argName]?.type ?? T.jsval);
-          if (ref[N_TYPE] === T.jsval) emitIf(func, Bin('==', T.i32, JvType(ref), Const(T.i32, TYPES.undefined)), () => {
+          if (nType(ref) === T.jsval) emitIf(func, Bin('==', T.i32, JvType(ref), Const(T.i32, TYPES.undefined)), () => {
             const known = getNodeType(func, def);
             const value = generate(func, def, argName);
-            assign(func, ref, value[N_TYPE] === T.jsval ? value : known != null && known !== TYPES.number ? valOf(value, known) : valNumber(value));
+            assign(func, ref, nType(value) === T.jsval ? value : known != null && known !== TYPES.number ? valOf(value, known) : valNumber(value));
           });
         }
 
@@ -6768,7 +6784,16 @@ const generateFunc = (scope, decl, forceNoExpr = false) => {
       }
 
       // implicit return on fall-off, via generateReturn so constructor coercion and void handling apply
-      if (func.body.at(-1)?.[N_KIND] !== K.Return) generateReturn(func, {});
+      const lastStmt = func.body[func.body.length - 1];
+      if (!isIrNode(lastStmt) || nKind(lastStmt) !== K.Return) generateReturn(func, {});
+
+      if (!globalThis.precompile) {
+        if (!func.topLevel && !func._hasFinalizer && !func.thisDefault && !decl._baseClassFieldInit && !func.subclass && !decl._onlyConstr) {
+          func.locals = flatLocals(func.locals);
+          func.tmpPool = func.tmpBusy = func.tmpCount = func.blockStack = func.hoists = null;
+        }
+        func.generate = null;
+      }
 
       return func.body;
     }
@@ -6889,7 +6914,9 @@ const generateModules = (scope, body) => {
     exprStmt(scope, Call(func.index, [], T.none));
     group = [];
   };
-  for (const x of body) {
+  for (let i = 0; i < body.length; i++) {
+    const x = body[i];
+    if (!globalThis.precompile) body[i] = null;
     if (x._unit == null) { flush(); genStmt(scope, x); continue; }
     if (x._unit !== unit) { flush(); unit = x._unit; }
     group.push(x);
@@ -6900,7 +6927,7 @@ const generateModules = (scope, body) => {
 const identifierNames = (node, names) => {
   if (node == null || typeof node !== 'object') return names;
   if (Array.isArray(node)) {
-    for (const x of node) identifierNames(x, names);
+    for (let i = 0; i < node.length; i++) identifierNames(node[i], names);
     return names;
   }
   if (node.type === 'Identifier') return names.add(node.name);
@@ -6927,7 +6954,7 @@ const generateBlock = (scope, decl) => {
   for (let i = 0; i < decl.body.length; i++) {
     if (!isEmptyNode(decl.body[i])) genStmt(scope, decl.body[i]);
     if (scope.hoistedGenerates && decl.body[i + 1]?.type !== 'FunctionDeclaration') {
-      for (const func of scope.hoistedGenerates.splice(0)) func.generate();
+      for (const func of scope.hoistedGenerates.splice(0)) func.generate?.();
     }
   }
   inferBranchEnd(scope);
@@ -7039,6 +7066,7 @@ const inferDirectCallParamTypes = root => {
 let userFuncByName, internalFuncByName, rawHeadUnits, globals, funcs, funcsByIndex, funcIndex, funcNameCollisions, currentFuncIndex, depth, data, dataUnits, dataKeys, dataCache, modular, rawHead, linkLibs, builtinGlobalInits, includedBuiltinGlobalInits, usedTypes, globalInfer, builtinFuncs, builtinVars, builtinPrototypeFuncs, builtinStaticFuncs, builtinPrototypeGetters, builtinPrototypeObjectGetters, topLevelFunc;
 
 export default (program, opts = {}) => {
+  resetIrCaches();
   const entryName = opts.entryName ?? '#main';
   globals = Object.create(null);
   funcs = []; funcsByIndex = []; userFuncByName = new Map(); internalFuncByName = new Map();
@@ -7056,6 +7084,7 @@ export default (program, opts = {}) => {
   builtinGlobalInits = [];
   includedBuiltinGlobalInits = new Set();
   irFinalizers = [];
+  irFinalizerCount = 0;
   irLateFinalizers = [];
   memberDemands = new Set();
   globalDemands = new Set();
@@ -7115,7 +7144,9 @@ export default (program, opts = {}) => {
       }
     }
     objectHackers = userDecls.size > 0 ? allObjectHackers.filter(x => !userDecls.has(x)) : allObjectHackers;
+    objectHackersSet = new Set(objectHackers);
     semantic.objectHackers = objectHackers;
+    semantic.objectHackersSet = objectHackersSet;
   }
   if (program._usesTemporal) {
     const polyfill = parse(temporalPolyfillSource).body;
@@ -7222,6 +7253,10 @@ export default (program, opts = {}) => {
       body: program.body
     }
   });
+  if (!globalThis.precompile) {
+    program.body = null;
+    program._variableIds = null;
+  }
 
   if (!globalThis.precompile && funcs.some(f => f.async && !f.generator)) {
     includeBuiltin(topLevelFunc, '__Porffor_promise_resolve');
@@ -7231,14 +7266,19 @@ export default (program, opts = {}) => {
   for (const f of funcs.slice()) if (f.referenced || f.export) f.generate?.();
 
   for (let pass = 0; pass < 64; pass++) {
-    const beforeFinalizers = irFinalizers.length;
+    const beforeFinalizers = irFinalizerCount;
     const beforeFuncs = funcs.length;
     const beforeTypes = usedTypes.size;
 
-    for (let i = 0; i < irFinalizers.length; i++) irFinalizers[i]();
+    let w = 0;
+    for (let i = 0; i < irFinalizers.length; i++) {
+      const fn = irFinalizers[i];
+      if (!fn()) irFinalizers[w++] = fn;
+    }
+    irFinalizers.length = w;
     for (const f of funcs.slice()) if (f.referenced || f.export) f.generate?.();
 
-    if (irFinalizers.length === beforeFinalizers && funcs.length === beforeFuncs && usedTypes.size === beforeTypes) {
+    if (irFinalizerCount === beforeFinalizers && funcs.length === beforeFuncs && usedTypes.size === beforeTypes) {
       if (irLateFinalizers.length === 0) break;
       const late = irLateFinalizers;
       irLateFinalizers = [];
@@ -7255,14 +7295,45 @@ export default (program, opts = {}) => {
 
   // render input: funcs indexed by func.index, ungenerated ones null (tree-shaken to a trapping stub), globals as {name, type}
   const renderFuncs = [];
-  for (const f of funcs) renderFuncs[f.index] = f.body ? f : null;
+  if (globalThis.precompile) {
+    for (const f of funcs) renderFuncs[f.index] = f.body ? f : null;
+  } else {
+    // only what render reads, the rest pins the ast
+    for (const f of funcs) {
+      if (!f.body) { renderFuncs[f.index] = null; continue; }
+      renderFuncs[f.index] = {
+        name: f.name,
+        index: f.index,
+        unit: f.unit,
+        params: f.params,
+        locals: Array.isArray(f.locals) ? f.locals : flatLocals(f.locals),
+        body: f.body,
+        retType: f.retType,
+        returnType: f.returnType,
+        async: f.async,
+        generator: f.generator,
+        hasAwait: f.hasAwait,
+        constr: f.constr,
+        _onlyConstr: f._onlyConstr,
+        strict: f.strict,
+        internal: f.internal,
+        indirect: f.indirect,
+        isModule: f.isModule,
+        jsLength: f.jsLength,
+        jsName: f.jsName,
+        start: f.start,
+        coroInit: f.coroInit,
+        hasTry: f.hasTry
+      };
+    }
+  }
 
   const renderGlobals = [];
   for (const name in globals) {
     renderGlobals.push({ name, type: globals[name].type ?? T.jsval });
   }
 
-  return {
+  const out = {
     funcs: renderFuncs,
     data,
     dataUnits,
@@ -7275,4 +7346,16 @@ export default (program, opts = {}) => {
     usedTypes,
     bigints: mayHaveBigInt
   };
+
+  // let the ast and codegen tables be collected before render
+  resetIrCaches();
+  globals = funcs = funcsByIndex = userFuncByName = internalFuncByName = funcIndex = funcNameCollisions = depth = null;
+  data = dataUnits = dataKeys = dataCache = null;
+  rawHead = linkLibs = builtinGlobalInits = includedBuiltinGlobalInits = usedTypes = globalInfer = topLevelFunc = null;
+  sharedFuncs = suspendAt = memberDemands = globalDemands = iteratorDemands = icSites = scriptVariables = null;
+  irFinalizers = irLateFinalizers = null;
+  objectHackAssigned = objectHackShadowed = definedKeys = preludeGlobals = moduleVars = null;
+  pendingLabels.length = 0;
+
+  return out;
 };
