@@ -326,7 +326,7 @@ class Test {
           if (this.error) throw this.error;
           await this.runHooks('before');
           this.startPending();
-          await this.childrenDone();
+          await this.withTimeout(this.childrenDone());
           await this.runHooks('after');
         } else {
           await this.settle(Promise.all(this.parent.beforeRuns));
