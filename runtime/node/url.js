@@ -2,7 +2,7 @@ import process from './process.js';
 import { resolve as resolvePath } from './path.js';
 import querystring, { unescapeBuffer } from './querystring.js';
 import { encodeUtf8 } from './internal/bytes.js';
-import { errInvalidArgType, errInvalidArgValue, errInvalidTuple, errInvalidUrl } from './internal/errors.js';
+import { errInvalidArgType, errInvalidArgValue, errInvalidFileUrlPath, errInvalidTuple, errInvalidUrl, errInvalidUrlScheme } from './internal/errors.js';
 import { validateObject, validateString } from './internal/validators.js';
 import { isURL, fileURLObjectPathname, fileURLObjectToPath } from './internal/file-url.js';
 import './c-helpers.js';
@@ -496,17 +496,34 @@ const toFileURL = path => {
   return path;
 };
 
-export const fileURLToPath = path => fileURLObjectToPath(toFileURL(path));
+// a drive or unc path, still percent-encoded
+const windowsPathname = url => {
+  if (url.protocol !== 'file:') throw errInvalidUrlScheme('file');
+  if (/%2f|%5c/i.test(url.pathname)) throw errInvalidFileUrlPath('must not include encoded \\ or / characters', url);
+  const pathname = url.pathname.replaceAll('/', '\\');
+  if (url.hostname !== '') return `\\\\${domainToUnicode(url.hostname)}${pathname}`;
+  if (!/^\\[a-z](:|%3a)/i.test(pathname)) throw errInvalidFileUrlPath('must be absolute', url);
+  return pathname.slice(1);
+};
+
+export const fileURLToPath = (path, options) => {
+  const url = toFileURL(path);
+  return options?.windows ? decodeURIComponent(windowsPathname(url)) : fileURLObjectToPath(url);
+};
 
 // percent-decoded bytes, not utf-8
-export const fileURLToPathBuffer = path => unescapeBuffer(fileURLObjectPathname(toFileURL(path)));
+export const fileURLToPathBuffer = (path, options) => {
+  const url = toFileURL(path);
+  return unescapeBuffer(options?.windows ? windowsPathname(url) : fileURLObjectPathname(url));
+};
 
 // file paths percent-encode everything but these
 const filePathSafe = new Int8Array(128);
 for (const c of "!$&'()*+,-./0123456789:;=@ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz") filePathSafe[c.charCodeAt(0)] = 1;
 
-export const pathToFileURL = filepath => {
+export const pathToFileURL = (filepath, options) => {
   validateString(filepath, 'path');
+  if (options?.windows) throw new Error('porffor: the pathToFileURL windows option is not supported');
   let resolved = resolvePath(filepath);
   if (filepath.endsWith('/') && !resolved.endsWith('/')) resolved += '/';
   let path = '';
