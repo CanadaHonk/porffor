@@ -514,6 +514,7 @@ export function Server(options, listener) {
   this._connections = 0;
   this._listeningId = 1;
   this._unref = false;
+  this.maxConnections = undefined;
   this.allowHalfOpen = options.allowHalfOpen || false;
   this.noDelay = !!options.noDelay;
   this.keepAlive = !!options.keepAlive;
@@ -534,6 +535,14 @@ V._onuv = function (kind, status) {
   socket._handle = handle;
   socket._pipe = this._pipe;
   if (uv.accept(this._handle, handle)) return socket.destroy();
+  if (this.maxConnections != null && this._connections >= this.maxConnections) {
+    const local = this._pipe ? undefined : uv.address(handle, 0), remote = this._pipe ? undefined : uv.address(handle, 1);
+    this.emit('drop', this._pipe ? undefined : {
+      localAddress: local?.address, localPort: local?.port, localFamily: local?.family,
+      remoteAddress: remote?.address, remotePort: remote?.port, remoteFamily: remote?.family
+    });
+    return uv.close(handle);
+  }
   if (this.blockList && !this._pipe) {
     // a peer that is already gone has no address to check
     const remote = uv.address(handle, 1);
