@@ -585,27 +585,28 @@ V.listen = function (...args) {
   }
 
   const port = validatePort(options.port ?? 0, 'options.port');
+  const flags = (options.ipv6Only === true ? 1 : 0) | (options.reusePort === true ? 2 : 0);
   if (!options.host) {
-    this._setupListenHandle(null, port, backlog);
+    this._setupListenHandle(null, port, backlog, flags);
     return this;
   }
   const listeningId = this._listeningId;
   dnsLookup(options.host, (err, ip) => {
     if (listeningId !== this._listeningId) return;
     if (err) this.emit('error', err);
-      else this._setupListenHandle(ip, port, backlog);
+      else this._setupListenHandle(ip, port, backlog, flags);
   });
   return this;
 };
 
 // without an address: the unspecified ipv6 address, falling back to ipv4
-V._setupListenHandle = function (address, port, backlog) {
+V._setupListenHandle = function (address, port, backlog, flags) {
   this._handle = openHandle(this, false);
-  let err = uv.tcpBind(this._handle, address ?? '::', port, 0);
+  let err = uv.tcpBind(this._handle, address ?? '::', port, flags);
   if (err && address === null) {
     uv.close(this._handle);
     this._handle = openHandle(this, false);
-    err = uv.tcpBind(this._handle, address = '0.0.0.0', port, 0);
+    err = uv.tcpBind(this._handle, address = '0.0.0.0', port, flags);
   }
   this._afterListen(err || uv.listen(this._handle, backlog), address ?? '::', port);
 };
