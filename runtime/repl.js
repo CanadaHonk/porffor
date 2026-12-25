@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import readline from 'node:readline';
 import { execFileSync } from 'node:child_process';
 import compile from '../compiler/index.js';
+import { buildDirOf } from '../compiler/modules.js';
 import runtimeImports, { globals as runtimeGlobals } from './node/sources.js';
 
 // one dir for the session: native units cache by entry path
@@ -80,15 +81,16 @@ ${current}` : current;
 };
 
 // readline over node:repl so the selfhosted binary has it too, history newest first like node's
+const historyFile = `${process.env.HOME}/.cache/porffor/repl_history`;
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: '> ', historySize: 1000 });
-rl.history = fs.existsSync('.repl_history') ? fs.readFileSync('.repl_history', 'utf8').split('\n').filter(Boolean) : [];
+rl.history = fs.existsSync(historyFile) ? fs.readFileSync(historyFile, 'utf8').split('\n').filter(Boolean) : [];
 rl.on('line', line => {
   if (line.trim() === '.exit') return rl.close();
   run(line);
-  fs.writeFileSync('.repl_history', rl.history.join('\n'));
+  fs.writeFileSync(historyFile, rl.history.join('\n'));
   rl.prompt();
 });
 rl.prompt();
 
 await new Promise(resolve => rl.on('close', resolve));
-fs.rmSync(tmp, { recursive: true, force: true });
+for (const x of [ tmp, buildDirOf(`${tmp}/input.js`) ]) fs.rmSync(x, { recursive: true, force: true });
