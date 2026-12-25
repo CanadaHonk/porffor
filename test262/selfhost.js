@@ -3,13 +3,13 @@
 // test, so N async slots (compile -> exec pipelines) replace cluster workers.
 // classification mirrors index.js so results are comparable; divergence against
 // the node-hosted baseline (results.json) is reported at the end.
-import { execSync, execFile, execFileSync, spawnSync, spawn as spawnProcess } from 'node:child_process';
+import { execFileSync, spawn as spawnProcess } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import process from 'node:process';
 import { join } from 'node:path';
 import readTest262, { readOne } from './read.js';
+import { execAsync, judge, loadPreludes, makeRunner, mkError, raiseStackLimit, resolveTccPath, uncaughtRe } from './shared.js';
 
 const __dirname = import.meta.dirname;
 const test262Path = join(__dirname, 'test262');
@@ -23,21 +23,7 @@ const nodeResultsPath = join(__dirname, parseOnly ? 'parse-results.json' : 'resu
 const diffPath = join(__dirname, parseOnly ? 'selfhost-parse-diff.json' : 'selfhost-diff.json');
 const execTimeout = 10000;
 
-const stackSoftLimit = () => {
-  try {
-    const soft = execSync('ulimit -s', { encoding: 'utf8' }).trim();
-    return soft === 'unlimited' ? Infinity : parseInt(soft);
-  } catch {
-    return 0;
-  }
-};
-
-// raise the stack soft limit to 64MB (matching porf native's -Wl,-stack_size) once
-// here so tcc -run children inherit it; node cannot setrlimit so re-exec under sh
-if (process.platform === 'darwin' && !process.env.PORFFOR_TEST262_ULIMIT && stackSoftLimit() < 65520) {
-  const { status, error } = spawnSync('/bin/sh', [ '-c', 'ulimit -s 65520 2>/dev/null; export PORFFOR_TEST262_ULIMIT=1; exec "$0" "$@"', process.execPath, ...process.argv.slice(1) ], { stdio: 'inherit' });
-  if (!error) process.exit(status ?? 0);
-}
+raiseStackLimit();
 
 const argValue = name => process.argv.find(x => x.startsWith(`--${name}=`))?.slice(name.length + 3);
 
@@ -68,25 +54,6 @@ try {
   if (fs.statSync(selfhostBin).mtimeMs < newest)
     console.warn(`${selfhostBin} is older than the compiler sources - results may not reflect current compiler`);
 } catch {}
-
-const resolveTccPath = tcc => {
-  execFileSync(tcc, [ '-v' ], { stdio: 'ignore' });
-
-  // resolve a bare name to an absolute path once: leaving it to each
-  // per-test spawn costs a PATH search every exec (~1ms/test)
-  if (!tcc.includes('/') && !tcc.includes('\\')) {
-    try {
-      tcc = execSync(`command -v ${tcc}`, { encoding: 'utf8' }).trim() || tcc;
-    } catch {}
-  }
-
-  return tcc;
-};
-
-// darwin: the coroutine runtime uses ucontext under tcc, whose SDK header
-// #errors without _XOPEN_SOURCE; _DARWIN_C_SOURCE keeps BSD symbols
-// (MAP_ANONYMOUS etc) visible despite it
-const tccArgs = [ '-w', '-lm', ...(process.platform === 'darwin' ? [ '-D_XOPEN_SOURCE=600', '-D_DARWIN_C_SOURCE' ] : []), '-run' ];
 
 const veryStart = performance.now();
 
@@ -132,104 +99,7 @@ if (tests.length === 0 && skippedTimeouts.length === 0) {
   process.exit(1);
 }
 
-// preludes come straight from the upstream test262 harness, plus our host globals
-const preludes = { '#host': fs.readFileSync(join(__dirname, 'harness.js'), 'utf8') };
-const harnessPath = join(test262Path, 'harness');
-const loadHarness = dir => {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    const fullPath = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      loadHarness(fullPath);
-      continue;
-    }
-
-    if (!entry.isFile() || !entry.name.endsWith('.js')) continue;
-
-    const relPath = fullPath.slice(harnessPath.length + 1).replaceAll('\\', '/');
-    if (preludes[relPath] !== undefined) continue;
-    preludes[relPath] = fs.readFileSync(fullPath, 'utf8') + '\n';
-  }
-};
-
-if (fs.existsSync(harnessPath)) loadHarness(harnessPath);
-
-// fast harness: strip expensive formatting from upstream assert.js failure
-// messages, exactly as index.js does (message text only; semantics untouched).
-// harness/ self-tests get the pristine preludes
-const pristineHarness = process.argv.includes('--pristine-harness');
-let fastPreludes = preludes;
-if (!pristineHarness) {
-  const r = (s, old, neu) => s.split(old).length === 2 ? s.replace(old, neu) : s;
-  let a = preludes['assert.js'];
-
-  a = r(a, `return typeof JSON !== "undefined" ? JSON.stringify(value) : '"' + value + '"';`,
-    `return '"' + value + '"';`);
-
-  a = r(a, `function formatSimpleValue(value) {
-  var basic = formatIdentityFreeValue(value);
-  if (basic) return basic;
-  try {
-    return String(value);
-  } catch (err) {
-    if (err.name === 'TypeError') {
-      return Object.prototype.toString.call(value);
-    }
-    throw err;
-  }
-}`, `function formatSimpleValue(value) {
-  var basic = formatIdentityFreeValue(value);
-  if (basic) return basic;
-  if (typeof value === 'symbol') return 'Symbol()';
-  if (typeof value === 'function') return '[function]';
-  return '[object]';
-}`);
-
-  a = r(a, `throw new Test262Error(message + ' (_isSameValue operation threw) ' + error);`,
-    `throw new Test262Error(message + ' (_isSameValue operation threw)');`);
-
-  a = r(a, `    } else if (thrown.constructor !== expectedErrorConstructor) {
-      expectedName = expectedErrorConstructor.name;
-      actualName = thrown.constructor.name;
-      if (expectedName === actualName) {
-        message += 'Expected a ' + expectedName + ' but got a different error constructor with the same name';
-      } else {
-        message += 'Expected a ' + expectedName + ' but got a ' + actualName;
-      }
-      throw new Test262Error(message);
-    }`, `    } else if (thrown.constructor !== expectedErrorConstructor) {
-      message += 'Expected error constructor did not match';
-      throw new Test262Error(message);
-    }`);
-  a = r(a, `  message += 'Expected a ' + expectedErrorConstructor.name + ' to be thrown but no exception was thrown at all';`,
-    `  message += 'Expected an error to be thrown but no exception was thrown at all';`);
-
-  a = r(a, `compareArray.format = function (arrayLike) {
-  return "[" + Array.prototype.map.call(arrayLike, String).join(", ") + "]";
-};`, `compareArray.format = function (arrayLike) {
-  var s = "[";
-  for (var i = 0; i < arrayLike.length; i++) s += (i ? ", " : "") + formatSimpleValue(arrayLike[i]);
-  return s + "]";
-};`);
-
-  fastPreludes = { ...preludes, 'assert.js': a };
-}
-
-// run tests via tcc -run, preferring the tcc server (one resident process that
-// compiles+runs in-memory) exactly like index.js
-let tcc = process.env.PORFFOR_TEST262_TCC ?? process.env.TCC ?? 'tcc';
-let hasTcc = true;
-try {
-  tcc = resolveTccPath(tcc);
-} catch {
-  hasTcc = false;
-}
-const cc = (process.env.CC ?? 'cc').split(' ');
-
-// porf native links with a 64MB main stack on darwin; match it for tcc -run.
-// normally a no-op thanks to the ulimit re-exec above
-let stackWrap = (bin, args) => [ bin, args ];
-if (process.platform === 'darwin' && stackSoftLimit() < 65520)
-  stackWrap = (bin, args) => [ '/bin/sh', [ '-c', 'ulimit -s 65520 2>/dev/null; exec "$0" "$@"', bin, ...args ] ];
+const { preludes, fastPreludes } = loadPreludes(test262Path);
 
 let tccServer = null;
 let tccServerPath = null;
@@ -311,114 +181,6 @@ const startTccServer = async () => {
 
 await startTccServer();
 
-// per-slot tcc server client: one socket, one in-flight request at a time
-const makeTccClient = () => {
-  let socket = null, buf = Buffer.alloc(0), wait = null;
-
-  const reset = err => {
-    const w = wait;
-    wait = null;
-    buf = Buffer.alloc(0);
-    socket = null;
-    if (w) w.reject(err);
-  };
-
-  const pump = () => {
-    if (!wait || buf.length < wait.len) return;
-    const w = wait;
-    const out = buf.subarray(0, w.len);
-    buf = buf.subarray(w.len);
-    wait = null;
-    w.resolve(out);
-  };
-
-  const connect = () => new Promise((res, rej) => {
-    if (socket && !socket.destroyed) return res(socket);
-
-    const s = net.createConnection(tccServerSock);
-    let pending = true;
-    s.once('connect', () => {
-      pending = false;
-      socket = s;
-      res(s);
-    });
-    s.once('error', err => {
-      if (pending) {
-        pending = false;
-        rej(err);
-      } else {
-        reset(err);
-      }
-    });
-    s.once('close', () => reset(new Error('tcc server closed')));
-    s.on('data', data => {
-      buf = Buffer.concat([ buf, data ]);
-      pump();
-    });
-  });
-
-  const read = len => new Promise((resolve, reject) => {
-    wait = { len, resolve, reject };
-    pump();
-  });
-
-  const pack = args => {
-    const bufs = [];
-    const head = Buffer.alloc(8);
-    head.writeUInt32LE(0x31535154, 0);
-    head.writeUInt32LE(args.length, 4);
-    bufs.push(head);
-    for (const arg of args) {
-      const data = Buffer.from(arg);
-      const len = Buffer.alloc(4);
-      len.writeUInt32LE(data.length, 0);
-      bufs.push(len, data);
-    }
-    return Buffer.concat(bufs);
-  };
-
-  return async args => {
-    try {
-      const s = await connect();
-      s.write(pack(args));
-      const head = await read(16);
-      if (head.readUInt32LE(0) !== 0x31535254) throw new Error('bad tcc server response');
-      const status = head.readInt32LE(4);
-      const outLen = head.readUInt32LE(8);
-      const errLen = head.readUInt32LE(12);
-      const stdout = outLen ? (await read(outLen)).toString() : '';
-      const stderr = errLen ? (await read(errLen)).toString() : '';
-      if (status === -2) return { stdout, stderr, status: null, signal: 'SIGKILL', timedOut: true };
-      return { stdout, stderr, status };
-    } catch (e) {
-      return { stdout: '', stderr: e.message, status: 1, nativeCompileError: true };
-    }
-  };
-};
-
-// async child exec: other slots' children run while this one waits
-const execAsync = (bin, args, timeout = execTimeout) => new Promise(res => {
-  execFile(bin, args, {
-    encoding: 'utf8',
-    timeout,
-    killSignal: 'SIGKILL',
-    maxBuffer: 16 * 1024 * 1024
-  }, (e, stdout, stderr) => {
-    if (!e) return res({ stdout, stderr: '', status: 0 });
-    res({
-      stdout: e.stdout ?? stdout ?? '',
-      stderr: e.stderr ?? stderr ?? '',
-      status: e.status ?? null,
-      signal: e.signal,
-      timedOut: e.killed === true && e.signal === 'SIGKILL'
-    });
-  });
-});
-
-const uncaughtRe = /^Uncaught ([A-Za-z_$][0-9A-Za-z_$]*)(?:: ?(.*))?$/m;
-
-// result: 0 pass, 2 nativeError, 3 compileError, 4 fail, 5 timeout, 6 runtimeError
-// (same numbering as index.js; 1/todo is unused there too)
 const runTest = async (file, slot) => {
   const test = await readOne(test262Path, file, file.startsWith('harness/') ? preludes : fastPreludes);
   if (!test) return { result: 3 };
@@ -431,7 +193,7 @@ const runTest = async (file, slot) => {
   // compiled test print "Uncaught <Type>: <message>" (how runtime errors are
   // classified), -quiet to suppress stage timing logs
   let t = profile ? performance.now() : 0;
-  const comp = await execAsync(selfhostBin, [ 'c', slot.js, '-o', slot.c, '-d', '-quiet', ...(parseOnly ? [ '-parse-only' ] : []), test.flags.module ? '-module' : '-no-module' ]);
+  const comp = await execAsync(selfhostBin, [ 'c', slot.js, '-o', slot.c, '-d', '-quiet', ...(parseOnly ? [ '-parse-only' ] : []), test.flags.module ? '-module' : '-no-module' ], execTimeout);
   if (profile) slot.compileMs += performance.now() - t;
 
   if (parseOnly) {
@@ -448,83 +210,20 @@ const runTest = async (file, slot) => {
     return { result: isSyntax ? 4 : 3, error: err };
   }
 
-  let stage = 0, error, log = '';
-
   if (comp.timedOut) return { result: 5, error: { name: 'Error', message: `compiler timed out after ${execTimeout}ms` } };
 
+  let error, res;
   if (comp.status !== 0) {
-    // the selfhosted compiler rejected (or crashed on) the test: stage 0.
-    // an Uncaught line is the compiler's own JS-level throw (SyntaxError etc);
-    // anything else (signal/exit) is a compiler crash
+    // SyntaxError or Uncaught lines are its own throws, anything else is a crash
     const uncaught = comp.stderr.match(uncaughtRe);
-    error = uncaught ? { name: uncaught[1], message: uncaught[2] ?? '', stack: comp.stderr.trim() }
-      : { name: 'CompilerCrash', message: comp.signal ? `killed by ${comp.signal}` : `exited with code ${comp.status}`, stack: comp.stderr.trim() };
+    error = uncaught ? mkError(uncaught[1], uncaught[2] ?? '', comp.stderr.trim())
+      : mkError('CompilerCrash', comp.signal ? `killed by ${comp.signal}` : `exited with code ${comp.status}`, comp.stderr.trim());
   } else {
-    // exec the C via tcc server / tcc -run / cc + temp binary
-    let res;
-    t = profile ? performance.now() : 0;
-    if (tccServer) {
-      res = await slot.tccExec([ ...tccArgs, slot.c ]);
-    } else if (hasTcc) {
-      res = await execAsync(...stackWrap(tcc, [ ...tccArgs, slot.c ]));
-    } else {
-      const comp2 = await execAsync(cc[0], [ ...cc.slice(1), ...(cc.some(x => x.startsWith('-O')) ? [] : [ '-O0' ]), ...(process.platform === 'darwin' ? [ '-Wl,-stack_size,0x4000000' ] : []), '-w', '-xc', slot.c, '-o', slot.bin, '-lm' ]);
-      res = comp2.status !== 0 ? { ...comp2, stdout: '', nativeCompileError: !comp2.timedOut } : await execAsync(slot.bin, []);
-    }
-    if (profile) slot.execMs += performance.now() - t;
-    if (res.status !== 0 && !res.timedOut && res.nativeCompileError === undefined)
-      res.nativeCompileError = /^[^\n]*:\d+: error:|^tcc: error:/m.test(res.stderr);
-
-    log = res.stdout ?? '';
-
-    if (res.timedOut) {
-      stage = 1;
-      error = { name: 'Error', message: `script execution timed out after ${execTimeout}ms`, code: 'ERR_SCRIPT_EXECUTION_TIMEOUT' };
-    } else if (res.status === 0) {
-      stage = 2;
-    } else {
-      const uncaught = res.stderr.match(uncaughtRe);
-      if (uncaught) {
-        stage = 1;
-        error = { name: uncaught[1], message: uncaught[2] ?? '', stack: res.stderr.trim() };
-      } else if (res.nativeCompileError) {
-        // the C compiler rejected the generated C: stage 0 + CompileError -> native compile error
-        error = { name: 'CompileError', message: res.stderr.trim().split('\n')[0] ?? '', stack: res.stderr.trim() };
-      } else {
-        stage = 1;
-        error = { name: 'RuntimeError', message: res.signal ? `killed by ${res.signal}` : `exited with code ${res.status}`, stack: res.stderr.trim() };
-      }
-    }
+    res = await slot.run(slot.c, slot.bin);
+    slot.execMs += (res.compileTime ?? 0) + (res.execTime ?? 0);
   }
 
-  if (log.includes('Test262:AsyncTestFailure')) {
-    stage = 1;
-    error = { name: 'Error', message: 'Test262 AsyncTestFailure' };
-  }
-
-  let pass = stage === 2;
-
-  // todo: parse vs runtime expected (same as index.js)
-  const negative = test.negative;
-  if (negative) {
-    if (negative.type) pass = error?.name === negative.type;
-      else pass = !pass;
-  }
-
-  let result = 0;
-  if (!pass) {
-    if (stage === 0) {
-      result = error?.name === 'CompileError' ? 2 : 3;
-    } else if (stage === 1) {
-      if (error?.name === 'Test262Error') result = 4;
-        else if (error?.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') result = 5;
-        else result = 6;
-    } else {
-      result = 4;
-    }
-  }
-
-  return { result, error };
+  return judge(test, error, res);
 };
 
 const runIconTable = [ '🤠', '📝', '🏗️', '💥', '❌', '⏰', '💀' ];
@@ -568,7 +267,7 @@ const runSlot = async id => {
     js: join(os.tmpdir(), `porffor-t262self-${process.pid}-${id}.js`),
     c: join(os.tmpdir(), `porffor-t262self-${process.pid}-${id}.c`),
     bin: join(os.tmpdir(), `porffor-t262self-${process.pid}-${id}`),
-    tccExec: tccServer ? makeTccClient() : null,
+    run: makeRunner(tccServer ? tccServerSock : null, execTimeout),
     compileMs: 0,
     execMs: 0
   };
