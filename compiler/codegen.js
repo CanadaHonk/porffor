@@ -5047,6 +5047,23 @@ const staticArraySeg = (scope, items) => {
   return dataSeg(unitOf(scope), null, seg);
 };
 
+// c compilers are quadratic on huge functions, split top-level code past this
+const INIT_SIZE = 128;
+// whether a top-level literal's items only use globals
+const splitsLiteral = (scope, items) => items.length > INIT_SIZE && scope.topLevel && !scope.loops && !scope.inEval && !scope.overrideThis && !globalThis.precompile &&
+  !findAny(items, n => n.type === 'Identifier' && (n.name in scope.locals || n._closureFunc?.type === 'Program'));
+// the first items stay in the literal, spread adds the rest
+const generateSplitLiteral = (scope, decl, key, spread) => {
+  const items = decl[key];
+  const literal = reuse(scope, generate(scope, { ...decl, [key]: items.slice(0, INIT_SIZE) }));
+  for (let i = INIT_SIZE; i < items.length; i += INIT_SIZE) {
+    const part = { type: 'CallExpression', callee: identNode(spread), arguments: [ identNode('#literal'), { type: decl.type, [key]: items.slice(i, i + INIT_SIZE) } ] };
+    const func = generateInit(scope, [ { type: 'ExpressionStatement', expression: part } ], scope.unit, scope.strict, scope.namedFuncBindings, [ identNode('#literal') ]);
+    stmt(scope, Call(func.index, [ literal ], T.none));
+  }
+  return literal;
+};
+
 const generateArray = (scope, decl, name = '$undeclared', staticAlloc = false) => {
   const elements = decl.elements;
   if (!globalThis.precompile && !staticAlloc && !decl._staticAlloc && elements.length > 0) {
@@ -5056,6 +5073,7 @@ const generateArray = (scope, decl, name = '$undeclared', staticAlloc = false) =
       return valOf(reuse(scope, Call('porf_arr_clone_static', [ DataRef(staticArraySeg(scope, items)) ], T.u32)), TYPES.array);
     }
   }
+  if (splitsLiteral(scope, elements) && elements.every(x => x && x.type !== 'SpreadElement') && !definedKeys.has('#arrayIterator')) return generateSplitLiteral(scope, decl, 'elements', '__Porffor_array_spread');
   const length = elements.length;
   const capacity = Math.max(length, 2);
 
@@ -5240,6 +5258,9 @@ const nameByKey = (scope, value, key, computed, kind) => {
 };
 
 const generateObject = (scope, decl) => {
+  if (splitsLiteral(scope, decl.properties) && !decl._home?._refs && decl.properties.every(x => x.kind === 'init' && !x.computed && x.key.name !== '__proto__' && x.key.value !== '__proto__'))
+    return generateSplitLiteral(scope, decl, 'properties', '__Porffor_object_spread');
+
   // static keys are stored as values (inline, the capacity covers them) and their shape cached per site
   // values first: stores right after the allocation take no barrier
   let obj;
@@ -6853,7 +6874,7 @@ const generateFunc = (scope, decl, forceNoExpr = false) => {
 
       if (decl._baseClassFieldInit) stmt(func, CLASS_FIELD_INIT_MARKER);
 
-      if (moduleInits || (decl.type === 'Program' && !decl._module && !globalThis.precompile && body.body.length > INIT_STATEMENTS)) generateModules(func, body.body);
+      if (moduleInits || (decl.type === 'Program' && !decl._module && !globalThis.precompile && body.body.length > INIT_SIZE)) generateModules(func, body.body);
       else genStmt(func, body);
 
       if (func.topLevel && !decl._module) {
@@ -6981,36 +7002,33 @@ const generateFunc = (scope, decl, forceNoExpr = false) => {
   return [ func, out ];
 };
 
-// c compilers take quadratic time on huge functions
-const INIT_STATEMENTS = 128;
+const generateInit = (scope, body, unit, strict, bindings, params = []) => generateFunc(scope, {
+  type: 'Program', id: { name: unit == null ? '#main_part' : `#mod_${unit}` }, _module: true, _script: unit == null && !Prefs.module, _unit: unit, strict, _bindings: bindings, params,
+  _capturedVars: scope.ast._capturedVars, _capturedThis: scope.ast._capturedThis, _variables: scope.ast._variables,
+  body: { type: 'BlockStatement', body }
+})[0];
+
 // each module's top level becomes init functions, short unitless code stays in #main
 const generateModules = (scope, body) => {
   let unit = null, group = [];
   const flush = () => {
-    if (unit == null && group.length <= INIT_STATEMENTS) {
+    if (unit == null && group.length <= INIT_SIZE) {
       for (const x of group) genStmt(scope, x);
       group = [];
       return;
     }
 
     let parts = [ group ];
-    if (group.length > INIT_STATEMENTS) {
+    if (group.length > INIT_SIZE) {
       const funcs = group.filter(x => x.type === 'FunctionDeclaration'), rest = group.filter(x => x.type !== 'FunctionDeclaration');
-      parts = [ funcs.concat(rest.splice(0, INIT_STATEMENTS)) ];
-      while (rest.length > 0) parts.push(rest.splice(0, INIT_STATEMENTS));
+      parts = [ funcs.concat(rest.splice(0, INIT_SIZE)) ];
+      while (rest.length > 0) parts.push(rest.splice(0, INIT_SIZE));
     }
 
     const strict = scope.strict || group[0].directive === 'use strict';
     // later parts call functions the first declares
     const bindings = unit == null ? scope.namedFuncBindings ??= Object.create(null) : Object.create(null);
-    for (const part of parts) {
-      const [ func ] = generateFunc(scope, {
-        type: 'Program', id: { name: unit == null ? '#main_part' : `#mod_${unit}` }, _module: true, _script: unit == null && !Prefs.module, _unit: unit, strict, _bindings: bindings,
-        _capturedVars: scope.ast._capturedVars, _capturedThis: scope.ast._capturedThis, _variables: scope.ast._variables,
-        body: { type: 'BlockStatement', body: part }
-      });
-      exprStmt(scope, Call(func.index, [], T.none));
-    }
+    for (const part of parts) stmt(scope, Call(generateInit(scope, part, unit, strict, bindings).index, [], T.none));
     group = [];
   };
   for (let i = 0; i < body.length; i++) {
