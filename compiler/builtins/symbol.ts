@@ -23,36 +23,9 @@ export const __Symbol_prototype_description$get = function (this: Symbol) {
 };
 
 export const __Symbol_prototype_toString = function (this: Symbol) {
-  const out: bytestring = Porffor.malloc();
-
-  // Symbol(
-  Porffor.IR.storeU8(out, 4, 83);
-  Porffor.IR.storeU8(out, 5, 121);
-  Porffor.IR.storeU8(out, 6, 109);
-  Porffor.IR.storeU8(out, 7, 98);
-  Porffor.IR.storeU8(out, 8, 111);
-  Porffor.IR.storeU8(out, 9, 108);
-  Porffor.IR.storeU8(out, 10, 40);
-
   const description: any = this.description;
-  let descLen: i32 = 0;
-  if (description !== undefined) {
-    descLen = description.length;
-
-    // todo: support regular string
-    let outPtr: i32 = Porffor.IR.ptr(out) + 7;
-    let descPtr: i32 = Porffor.IR.ptr(description);
-    const descPtrEnd: i32 = descPtr + descLen;
-    while (descPtr < descPtrEnd) {
-      Porffor.IR.storeU8(outPtr++, 4, Porffor.IR.loadU8(descPtr++, 4));
-    }
-  }
-
-  // )
-  Porffor.IR.storeU8(Porffor.IR.ptr(out) + descLen, 11, 41);
-
-  out.length = 8 + descLen;
-  return out;
+  if (description === undefined) return 'Symbol()';
+  return __Porffor_strcat(__Porffor_strcat('Symbol(', description), ')');
 };
 
 export const __Symbol_prototype_toLocaleString = function (this: Symbol) { return Porffor.callThis(__Symbol_prototype_toString, this); };
