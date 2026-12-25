@@ -531,11 +531,36 @@ const I$canonicalizeLocaleList = locales => {
 };
 
 const I$DEFAULT_LOCALE = 'en-US';
-const I$availableLangs = I$lazy(() => I$table('af:,am:,ar:,as:,az:,be:,bg:,bn:,bs:,ca:,cs:,cy:,da:,de:,el:,en:,es:,et:,eu:,fa:,fi:,fil:,fr:,ga:,gl:,gu:,gv:,ha:,he:,hi:,hr:,hu:,hy:,id:,ig:,is:,it:,ja:,ka:,kk:,km:,kn:,ko:,ky:,ln:,lo:,lt:,lv:,mk:,ml:,mn:,mr:,ms:,my:,nb:,ne:,nl:,nn:,no:,or:,pa:,pl:,ps:,pt:,ro:,ru:,sd:,si:,sk:,sl:,so:,sq:,sr:,sv:,sw:,ta:,te:,th:,tk:,tr:,uk:,ur:,uz:,vi:,yo:,yue:,zh:,zu:'));
-const I$isAvailable = I$memo(locale => {
-  const r = I$tagInfo(locale);
-  return r !== null && !r.variants.length && !r.exts.length && !r.pu && I$availableLangs()[r.lang] !== undefined;
+// languages with data per service: only some regions (=) or all but some (!)
+const I$LANGUAGES = 'af|am|ar|as|az|be|bg|bn|bs|ca|cs|cy|da|de|el|en|es|et|eu|fa|fi|fil|fr|ga|gl|gu|gv|ha|he|hi|hr|hu|hy|id|ig|is|it|ja|ka|kk|km|kn|ko|ky|ln|lo|lt|lv|mk|ml|mn|mr|ms|my|nb|ne|nl|nn|no|or|pa|pl|ps|pt|ro|ru|sd|si|sk|sl|so|sq|sr|sv|sw|ta|te|th|tk|tr|uk|ur|uz|vi|yo|yue|zh|zu';
+const I$SERVICE_LANGUAGES = {
+  NumberFormat: 'en=US,GB,CA,AU,NZ,IE,IN,ZA|cs|da|de!AT,CH,LI|es=ES,EA,IC,PH,419,MX,US|fi|fr!CA,CH,LU,MA|he|hi|id|it!CH|ja|ko|nb|nl!BQ|pl|pt!AO,CH,CV,GQ,GW,LU,MO,MZ,ST,TL|ru!UA|sv|th|tr|uk|vi|zh',
+  DateTimeFormat: 'en=US,GB,CA,AU,NZ,IE,IN,ZA|ca|cs|da|de|el|es=ES,BR,BZ,EA,GQ,IC|et|eu|fi|fr!BE,CA,CH,DJ,DZ,MR,SY,TD,TN,VU|gl|he|hi|hr!BA|hu|id|it!CH|ja|ko!CN|lt|lv|nb|nl!BE|pl|pt=BR|ro|ru|sk|sl|sv=SE|tr!CY|uk|vi|zh=CN,Hans',
+  PluralRules: I$LANGUAGES.replace('|pt|', '|pt!PT|'),
+  RelativeTimeFormat: 'en=US|pl',
+  ListFormat: 'en=US|de|es!DO,PY,US|fr|it|ja|ko|nl|pl|pt=BR|ru|zh!Hant,HK,MO,TW',
+  DisplayNames: 'en=US',
+  DurationFormat: 'en=US|de|ja|ko',
+  Collator: I$LANGUAGES,
+  Segmenter: I$LANGUAGES
+};
+const I$serviceLanguages = I$memo(service => {
+  const out = I$objCreate(null), rows = I$splitStr(I$SERVICE_LANGUAGES[service], '|');
+  for (let i = 0; i < rows.length; i++) {
+    const only = rows[i].indexOf('='), except = rows[i].indexOf('!'), at = only === -1 ? except : only;
+    if (at === -1) out[rows[i]] = [ false, [] ];
+    else out[rows[i].slice(0, at)] = [ only !== -1, I$splitStr(rows[i].slice(at + 1), ',') ];
+  }
+  return out;
 });
+const I$isAvailable = (service, locale) => {
+  const r = I$tagInfo(locale);
+  if (r === null || r.variants.length || r.exts.length || r.pu) return false;
+  const row = I$serviceLanguages(service)[r.lang];
+  if (row === undefined) return false;
+  if (r.region && I$contains(row[1], I$asciiUpper(r.region)) !== row[0]) return false;
+  return !r.script || I$contains(row[1], I$titleCase(r.script)) === row[0];
+};
 const I$removeUnicodeExt = locale => {
   const x = locale.indexOf('-x-');
   const head = x === -1 ? locale : locale.slice(0, x), tail = x === -1 ? '' : locale.slice(x);
@@ -555,20 +580,27 @@ const I$unicodeExtOf = locale => {
   while (j < parts.length && parts[j].length !== 1) j++;
   return '-' + I$join(parts.slice(0, j), '-');
 };
-const I$bestAvailableLocale = locale => {
+const I$LATIN_AMERICA = [ 'AR', 'BO', 'BR', 'BZ', 'CL', 'CO', 'CR', 'CU', 'DO', 'EC', 'GT', 'HN', 'NI', 'PA', 'PE', 'PR', 'PY', 'SV', 'UY', 'VE' ];
+const I$bestAvailableLocale = (service, locale) => {
   let candidate = locale;
   while (true) {
-    if (I$isAvailable(candidate)) return candidate;
+    if (I$isAvailable(service, candidate)) return candidate;
     let pos = candidate.lastIndexOf('-');
     if (pos === -1) return undefined;
     if (pos >= 2 && candidate[pos - 2] === '-') pos -= 2;
     candidate = candidate.slice(0, pos);
   }
 };
-const I$matchInfo = I$memo(locale => [ I$bestAvailableLocale(I$removeUnicodeExt(locale)), I$unicodeExtOf(locale) ]);
-const I$lookupMatcher = requested => {
+const I$matchInfo = I$memo(key => {
+  const space = key.indexOf(' '), service = key.slice(0, space), locale = key.slice(space + 1), tag = I$removeUnicodeExt(locale);
+  let found = I$bestAvailableLocale(service, tag);
+  // es-419 is closer than es for numbers
+  if (found === 'es' && service === 'NumberFormat' && I$contains(I$LATIN_AMERICA, tag.slice(3))) found = 'es-419';
+  return [ found, I$unicodeExtOf(locale) ];
+});
+const I$lookupMatcher = (service, requested) => {
   for (let i = 0; i < requested.length; i++) {
-    const m = I$matchInfo(requested[i]);
+    const m = I$matchInfo(service + ' ' + requested[i]);
     if (m[0] !== undefined) return { locale: m[0], extension: m[1] };
   }
   return { locale: I$DEFAULT_LOCALE, extension: '' };
@@ -596,8 +628,8 @@ const I$insertUnicodeExt = (locale, keywords) => {
   const s = x === -1 ? locale + ext : locale.slice(0, x) + ext + locale.slice(x);
   return I$canonicalizeTag(s);
 };
-const I$resolveLocale = (requested, options, relevantKeys, localeData) => {
-  const r = I$lookupMatcher(requested);
+const I$resolveLocale = (service, requested, options, relevantKeys, localeData) => {
+  const r = I$lookupMatcher(service, requested);
   const foundLocale = r.locale;
   const keywords = r.extension ? I$uKeywords(r.extension) : [];
   const result = I$objCreate(null);
@@ -636,12 +668,12 @@ const I$resolveLocale = (requested, options, relevantKeys, localeData) => {
   result.locale = I$insertUnicodeExt(foundLocale, supported);
   return result;
 };
-const I$supportedLocales = (requested, options) => {
+const I$supportedLocales = (service, requested, options) => {
   options = I$coerceOptionsToObject(options);
   I$getLocaleMatcher(options);
   const out = [];
   for (let i = 0; i < requested.length; i++) {
-    if (I$matchInfo(requested[i])[0] !== undefined) I$push(out, requested[i]);
+    if (I$matchInfo(service + ' ' + requested[i])[0] !== undefined) I$push(out, requested[i]);
   }
   return I$createArray(out);
 };
@@ -932,7 +964,7 @@ I$setTag(Intl, 'Intl');
 I$defProp(Intl, 'Locale', { value: I$Locale, writable: true, enumerable: false, configurable: true });
 const I$defineService = (C, len, name, proto) => {
   I$install(C, {
-    supportedLocalesOf(locales) { return I$supportedLocales(I$canonicalizeLocaleList(locales), arguments[1]); }
+    supportedLocalesOf(locales) { return I$supportedLocales(name, I$canonicalizeLocaleList(locales), arguments[1]); }
   });
   I$install(C.prototype, proto);
   I$makeCtorProps(C, len, 'Intl.' + name);
@@ -1290,7 +1322,7 @@ const I$currencyDigits = c => {
 };
 // unit patterns per locale: loc>unit=short|narrow|long (one~other); # number, [x] unit text
 const I$unitData = I$lazy(() => {
-  const o = I$objCreate(null), locs = I$splitStr('en>acre=# [ac]|#[ac]|# [acre]~# [acres];bit=# [bit]|#[bit]|# [bit]~# [bits];byte=# [byte]|#[B]|# [byte]~# [bytes];celsius=#[\u00b0C]|#[\u00b0C]|# [degree Celsius]~# [degrees Celsius];centimeter=# [cm]|#[cm]|# [centimeter]~# [centimeters];day=# [day]~# [days]|#[d]|# [day]~# [days];degree=# [deg]|#[\u00b0]|# [degree]~# [degrees];fahrenheit=#[\u00b0F]|#[\u00b0]|# [degree Fahrenheit]~# [degrees Fahrenheit];fluid-ounce=# [fl oz]|#[fl oz]|# [fluid ounce]~# [fluid ounces];foot=# [ft]|#[\u2032]|# [foot]~# [feet];gallon=# [gal]|#[gal]|# [gallon]~# [gallons];gigabit=# [Gb]|#[Gb]|# [gigabit]~# [gigabits];gigabyte=# [GB]|#[GB]|# [gigabyte]~# [gigabytes];gram=# [g]|#[g]|# [gram]~# [grams];hectare=# [ha]|#[ha]|# [hectare]~# [hectares];hour=# [hr]|#[h]|# [hour]~# [hours];inch=# [in]|#[\u2033]|# [inch]~# [inches];kilobit=# [kb]|#[kb]|# [kilobit]~# [kilobits];kilobyte=# [kB]|#[kB]|# [kilobyte]~# [kilobytes];kilogram=# [kg]|#[kg]|# [kilogram]~# [kilograms];kilometer=# [km]|#[km]|# [kilometer]~# [kilometers];liter=# [L]|#[L]|# [liter]~# [liters];megabit=# [Mb]|#[Mb]|# [megabit]~# [megabits];megabyte=# [MB]|#[MB]|# [megabyte]~# [megabytes];meter=# [m]|#[m]|# [meter]~# [meters];microsecond=# [\u03bcs]|#[\u03bcs]|# [microsecond]~# [microseconds];mile=# [mi]|#[mi]|# [mile]~# [miles];mile-scandinavian=# [smi]|#[smi]|# [mile-scandinavian]~# [miles-scandinavian];milliliter=# [mL]|#[mL]|# [milliliter]~# [milliliters];millimeter=# [mm]|#[mm]|# [millimeter]~# [millimeters];millisecond=# [ms]|#[ms]|# [millisecond]~# [milliseconds];minute=# [min]|#[m]|# [minute]~# [minutes];month=# [mth]~# [mths]|#[m]|# [month]~# [months];nanosecond=# [ns]|#[ns]|# [nanosecond]~# [nanoseconds];ounce=# [oz]|#[oz]|# [ounce]~# [ounces];percent=#[%]|#[%]|# [percent];petabyte=# [PB]|#[PB]|# [petabyte]~# [petabytes];pound=# [lb]|#[#]|# [pound]~# [pounds];second=# [sec]|#[s]|# [second]~# [seconds];stone=# [st]|#[st]|# [stone]~# [stones];terabit=# [Tb]|#[Tb]|# [terabit]~# [terabits];terabyte=# [TB]|#[TB]|# [terabyte]~# [terabytes];week=# [wk]~# [wks]|#[w]|# [week]~# [weeks];yard=# [yd]|#[yd]|# [yard]~# [yards];year=# [yr]~# [yrs]|#[y]|# [year]~# [years];kilometer-per-hour=# [km/h]|#[km/h]|# [kilometer per hour]~# [kilometers per hour];mile-per-hour=# [mph]|#[mph]|# [mile per hour]~# [miles per hour];meter-per-second=# [m/s]|#[m/s]|# [meter per second]~# [meters per second];liter-per-kilometer=# [L/km]|#[L/km]|# [liter per kilometer]~# [liters per kilometer];mile-per-gallon=# [mpg]|#[mpg]|# [mile per gallon]~# [miles per gallon]^de>acre=# [ac]|# [ac]|# [Acre]~# [Acres];bit=#\u00a0[Bit]~# [Bit]|# [b]|#\u00a0[Bit]~# [Bit];byte=#\u00a0[Byte]~# [Byte]|# [B]|#\u00a0[Byte]~# [Byte];celsius=# [\u00b0C]|# [\u00b0C]|# [Grad Celsius];centimeter=# [cm]|# [cm]|# [Zentimeter];day=# [Tg.]|# [T]|# [Tag]~# [Tage];degree=#[\u00b0]|#[\u00b0]|# [Grad];fahrenheit=# [\u00b0F]|#[\u00b0F]|# [Grad Fahrenheit];fluid-ounce=# [fl oz]|# [fl oz]|#\u00a0[Fl\u00fcssigunze]~#\u00a0[Fl\u00fcssigunzen];foot=# [ft]|# [ft]|# [Fu\u00df];gallon=# [gal]|# [gal]|#\u00a0[Gallone]~#\u00a0[Gallonen];gigabit=#\u00a0[Gb]|#\u00a0[Gb]|#\u00a0[Gigabit]~# [Gigabit];gigabyte=#\u00a0[GB]|#\u00a0[GB]|#\u00a0[Gigabyte]~# [Gigabyte];gram=# [g]|# [g]|# [Gramm];hectare=# [ha]|# [ha]|# [Hektar];hour=# [Std.]|# [Std.]|# [Stunde]~# [Stunden];inch=#\u00a0[in]~# [in]|#\u00a0[in]~# [in]|# [Zoll];kilobit=# [kb]|# [kb]|#\u00a0[Kilobit]~# [Kilobit];kilobyte=# [kB]|# [kB]|#\u00a0[Kilobyte]~# [Kilobyte];kilogram=# [kg]|# [kg]|# [Kilogramm];kilometer=# [km]|# [km]|# [Kilometer];liter=# [l]|# [l]|# [Liter];megabit=# [Mb]|# [Mb]|#\u00a0[Megabit]~# [Megabit];megabyte=# [MB]|# [MB]|#\u00a0[Megabyte]~# [Megabyte];meter=# [m]|# [m]|# [Meter];microsecond=# [\u03bcs]|# [\u03bcs]|# [Mikrosekunde]~# [Mikrosekunden];mile=# [mi]|# [mi]|# [Meile]~# [Meilen];mile-scandinavian=# [smi]|#[smi]|# [skandinavische Meile]~# [skandinavische Meilen];milliliter=#\u00a0[ml]|#\u00a0[ml]|#\u00a0[Milliliter];millimeter=# [mm]|# [mm]|# [Millimeter];millisecond=# [ms]|# [ms]|# [Millisekunde]~# [Millisekunden];minute=# [Min.]|# [Min.]|# [Minute]~# [Minuten];month=# [Mon.]|# [M]|# [Monat]~# [Monate];nanosecond=# [ns]|# [ns]|# [Nanosekunde]~# [Nanosekunden];ounce=# [oz]|# [oz]|# [Unze]~# [Unzen];percent=#\u00a0[%]|#\u00a0[%]|# [Prozent];petabyte=# [PB]|# [PB]|# [Petabyte];pound=# [lb]|# [lb]|# [Pfund];second=# [Sek.]|# [Sek.]|# [Sekunde]~# [Sekunden];stone=# [st]|# [st]|#\u00a0[Stone]~#\u00a0[Stones];terabit=# [Tb]|# [Tb]|#\u00a0[Terabit]~# [Terabit];terabyte=# [TB]|# [TB]|#\u00a0[Terabyte]~# [Terabyte];week=# [Wo.]|# [W]|# [Woche]~# [Wochen];yard=# [yd]|# [yd]|# [Yard]~# [Yards];year=# [J]|# [J]|# [Jahr]~# [Jahre];kilometer-per-hour=# [km/h]|# [km/h]|# [Kilometer pro Stunde];mile-per-hour=# [mi/h]|# [mi/h]|# [Meile pro Stunde]~# [Meilen pro Stunde];meter-per-second=# [m/s]|# [m/s]|# [Meter pro Sekunde];liter-per-kilometer=#\u00a0[l/km]|#[l/km]|#\u00a0[Liter pro Kilometer];mile-per-gallon=# [mpg]|#[mpg]|#\u00a0[Meile pro Gallone]~#\u00a0[Meilen pro Gallone]^ja>acre=# [ac]|#[ac]|# [\u30a8\u30fc\u30ab\u30fc];bit=# [bit]|#[b]|# [\u30d3\u30c3\u30c8];byte=# [byte]|#[B]|# [\u30d0\u30a4\u30c8];celsius=#[\u00b0C]|#[\u00b0C]|[\u6442\u6c0f] # [\u5ea6];centimeter=# [cm]|#[cm]|# [\u30bb\u30f3\u30c1\u30e1\u30fc\u30c8\u30eb];day=# [\u65e5]|#[d]|# [\u65e5];degree=# [\u5ea6]|#[\u00b0]|# [\u5ea6];fahrenheit=#[\u00b0F]|#[\u00b0F]|[\u83ef\u6c0f] # [\u5ea6];fluid-ounce=# [fl oz]|#[fl oz]|# [\u6db2\u91cf\u30aa\u30f3\u30b9];foot=# [ft]|#[\u2032]|# [\u30d5\u30a3\u30fc\u30c8];gallon=# [gal]|#[gal]|# [\u30ac\u30ed\u30f3];gigabit=# [Gb]|#[Gb]|# [\u30ae\u30ac\u30d3\u30c3\u30c8];gigabyte=# [GB]|#[GB]|# [\u30ae\u30ac\u30d0\u30a4\u30c8];gram=# [g]|#[g]|# [\u30b0\u30e9\u30e0];hectare=# [ha]|#[ha]|# [\u30d8\u30af\u30bf\u30fc\u30eb];hour=# [\u6642\u9593]|#[h]|# [\u6642\u9593];inch=# [in]|#[\u2033]|# [\u30a4\u30f3\u30c1];kilobit=# [kb]|#[kb]|# [\u30ad\u30ed\u30d3\u30c3\u30c8];kilobyte=# [KB]|#[KB]|# [\u30ad\u30ed\u30d0\u30a4\u30c8];kilogram=# [kg]|#[kg]|# [\u30ad\u30ed\u30b0\u30e9\u30e0];kilometer=# [km]|#[km]|# [\u30ad\u30ed\u30e1\u30fc\u30c8\u30eb];liter=# [L]|#[L]|# [\u30ea\u30c3\u30c8\u30eb];megabit=# [Mb]|#[Mb]|# [\u30e1\u30ac\u30d3\u30c3\u30c8];megabyte=# [MB]|#[MB]|# [\u30e1\u30ac\u30d0\u30a4\u30c8];meter=# [m]|#[m]|# [\u30e1\u30fc\u30c8\u30eb];microsecond=# [\u03bcs]|#[\u03bcs]|# [\u30de\u30a4\u30af\u30ed\u79d2];mile=# [mi]|#[mi]|# [\u30de\u30a4\u30eb];mile-scandinavian=# [smi]|#[smi]|# [\u30b9\u30ab\u30f3\u30b8\u30ca\u30d3\u30a2\u30de\u30a4\u30eb];milliliter=# [ml]|#[ml]|# [\u30df\u30ea\u30ea\u30c3\u30c8\u30eb];millimeter=# [mm]|#[mm]|# [\u30df\u30ea\u30e1\u30fc\u30c8\u30eb];millisecond=# [ms]|#[ms]|# [\u30df\u30ea\u79d2];minute=# [\u5206]|#[m]|# [\u5206];month=# [\u304b\u6708]|#[m]|# [\u304b\u6708];nanosecond=# [ns]|#[ns]|# [\u30ca\u30ce\u79d2];ounce=# [oz]|#[oz]|# [\u30aa\u30f3\u30b9];percent=#[%]|#[%]|# [\u30d1\u30fc\u30bb\u30f3\u30c8];petabyte=# [PB]|#[PB]|# [\u30da\u30bf\u30d0\u30a4\u30c8];pound=# [lb]|#[lb]|# [\u30dd\u30f3\u30c9];second=# [\u79d2]|#[s]|# [\u79d2];stone=# [st]|#[st]|# [\u30b9\u30c8\u30fc\u30f3];terabit=# [Tb]|#[Tb]|# [\u30c6\u30e9\u30d3\u30c3\u30c8];terabyte=# [TB]|#[TB]|# [\u30c6\u30e9\u30d0\u30a4\u30c8];week=# [\u9031\u9593]|#[w]|# [\u9031\u9593];yard=# [yd]|#[yd]|# [\u30e4\u30fc\u30c9];year=# [\u5e74]|#[y]|# [\u5e74];kilometer-per-hour=# [km/h]|#[km/h]|[\u6642\u901f] # [\u30ad\u30ed\u30e1\u30fc\u30c8\u30eb];mile-per-hour=# [mph]|#[mi/h]|[\u6642\u901f] # [\u30de\u30a4\u30eb];meter-per-second=# [m/s]|#[m/s]|[\u79d2\u901f] # [\u30e1\u30fc\u30c8\u30eb];liter-per-kilometer=# [L/km]|#[L/km]|# [\u30ea\u30c3\u30c8\u30eb\u6bce\u30ad\u30ed\u30e1\u30fc\u30c8\u30eb];mile-per-gallon=# [mpg]|#[mpg]|# [\u30de\u30a4\u30eb\u6bce\u30ac\u30ed\u30f3]^ko>acre=#[ac]|#[ac]|#[\uc5d0\uc774\ucee4];bit=#[bit]|#[bit]|#[\ube44\ud2b8];byte=#[byte]|#[byte]|#[\ubc14\uc774\ud2b8];celsius=#[\u00b0C]|#[\u00b0C]|[\uc12d\uc528] #[\ub3c4];centimeter=#[cm]|#[cm]|#[\uc13c\ud2f0\ubbf8\ud130];day=#[\uc77c]|#[\uc77c]|#[\uc77c];degree=#[\u00b0]|#[\u00b0]|#[\ub3c4];fahrenheit=#[\u00b0F]|#[\u00b0F]|[\ud654\uc528] #[\ub3c4];fluid-ounce=#[fl oz]|#[fl oz]|#[\uc561\ub7c9 \uc628\uc2a4];foot=#[ft]|#[\u2032]|#[\ud53c\ud2b8];gallon=#[gal]|#[gal]|#[\uac24\ub7f0];gigabit=#[Gb]|#[Gb]|#[\uae30\uac00\ube44\ud2b8];gigabyte=#[GB]|#[GB]|#[\uae30\uac00\ubc14\uc774\ud2b8];gram=#[g]|#[g]|#[\uadf8\ub7a8];hectare=#[ha]|#[ha]|#[\ud5e5\ud0c0\ub974];hour=#[\uc2dc\uac04]|#[\uc2dc\uac04]|#[\uc2dc\uac04];inch=#[in]|#[\u2033]|#[\uc778\uce58];kilobit=#[kb]|#[kb]|#[\ud0ac\ub85c\ube44\ud2b8];kilobyte=#[kB]|#[kB]|#[\ud0ac\ub85c\ubc14\uc774\ud2b8];kilogram=#[kg]|#[kg]|#[\ud0ac\ub85c\uadf8\ub7a8];kilometer=#[km]|#[km]|#[\ud0ac\ub85c\ubbf8\ud130];liter=#[L]|#[L]|#[\ub9ac\ud130];megabit=#[Mb]|#[Mb]|#[\uba54\uac00\ube44\ud2b8];megabyte=#[MB]|#[MB]|#[\uba54\uac00\ubc14\uc774\ud2b8];meter=#[m]|#[m]|#[\ubbf8\ud130];microsecond=#[\u03bcs]|#[\u03bcs]|#[\ub9c8\uc774\ud06c\ub85c\ucd08];mile=#[mi]|#[mi]|#[\ub9c8\uc77c];mile-scandinavian=#[smi]|#[smi]|#[\uc2a4\uce78\ub514\ub098\ube44\uc544 \ub9c8\uc77c];milliliter=#[mL]|#[mL]|#[\ubc00\ub9ac\ub9ac\ud130];millimeter=#[mm]|#[mm]|#[\ubc00\ub9ac\ubbf8\ud130];millisecond=#[ms]|#[ms]|#[\ubc00\ub9ac\ucd08];minute=#[\ubd84]|#[\ubd84]|#[\ubd84];month=#[\uac1c\uc6d4]|#[\uac1c\uc6d4]|#[\uac1c\uc6d4];nanosecond=#[ns]|#[ns]|#[\ub098\ub178\ucd08];ounce=#[oz]|#[oz]|#[\uc628\uc2a4];percent=#[%]|#[%]|#[%];petabyte=#[PB]|#[PB]|#[\ud398\ud0c0\ubc14\uc774\ud2b8];pound=#[lb]|#[lb]|#[\ud30c\uc6b4\ub4dc];second=#[\ucd08]|#[\ucd08]|#[\ucd08];stone=#[st]|#[st]|#[\uc2a4\ud1a4];terabit=#[Tb]|#[Tb]|#[\ud14c\ub77c\ube44\ud2b8];terabyte=#[TB]|#[TB]|#[\ud14c\ub77c\ubc14\uc774\ud2b8];week=#[\uc8fc]|#[\uc8fc]|#[\uc8fc];yard=#[yd]|#[yd]|#[\uc57c\ub4dc];year=#[\ub144]|#[\ub144]|#[\ub144];kilometer-per-hour=#[km/h]|#[km/h]|[\uc2dc\uc18d] #[\ud0ac\ub85c\ubbf8\ud130];mile-per-hour=#[mi/h]|#[mph]|[\uc2dc\uc18d] #[\ub9c8\uc77c];meter-per-second=#[m/s]|#[m/s]|[\ucd08\uc18d] #[\ubbf8\ud130];liter-per-kilometer=#[L/km]|#[L/km]|[\ud0ac\ub85c\ubbf8\ud130\ub2f9] #[\ub9ac\ud130];mile-per-gallon=#[mpg]|#[mpg]|[\uac24\ub7f0\ub2f9] #[\ub9c8\uc77c]^zh-Hant>acre=# [\u82f1\u755d]|#[\u82f1\u755d]|# [\u82f1\u755d];bit=# [bit]|#[bit]|# [bit];byte=# [byte]|#[byte]|# [byte];celsius=#[\u00b0C]|#[\u00b0C]|[\u651d\u6c0f] # [\u5ea6];centimeter=# [\u516c\u5206]|#[\u516c\u5206]|# [\u516c\u5206];day=# [\u5929]|# [\u5929]|# [\u5929];degree=# [\u5ea6]|#[\u00b0]|# [\u5ea6];fahrenheit=#[\u00b0F]|#[\u00b0F]|[\u83ef\u6c0f] # [\u5ea6];fluid-ounce=# [\u6db2\u76ce\u53f8]|#[\u6db2\u76ce\u53f8]|# [\u6db2\u76ce\u53f8];foot=# [\u544e]|#[\u544e]|# [\u82f1\u5c3a];gallon=# [\u52a0\u4f96]|#[\u52a0\u4f96]|# [\u52a0\u4f96];gigabit=# [Gb]|#[Gb]|# [Gb];gigabyte=# [GB]|#[GB]|# [GB];gram=# [\u514b]|#[\u514b]|# [\u514b];hectare=# [\u516c\u9803]|#[\u516c\u9803]|# [\u516c\u9803];hour=# [\u5c0f\u6642]|# [\u5c0f\u6642]|# [\u5c0f\u6642];inch=# [\u540b]|#[\u540b]|# [\u82f1\u5bf8];kilobit=# [kb]|#[kb]|# [kb];kilobyte=# [kB]|#[kB]|# [kB];kilogram=# [\u516c\u65a4]|#[\u516c\u65a4]|# [\u516c\u65a4];kilometer=# [\u516c\u91cc]|#[\u516c\u91cc]|# [\u516c\u91cc];liter=# [\u5347]|#[\u5347]|# [\u516c\u5347];megabit=# [Mb]|#[Mb]|# [Mb];megabyte=# [MB]|#[MB]|# [MB];meter=# [\u516c\u5c3a]|#[\u516c\u5c3a]|# [\u516c\u5c3a];microsecond=# [\u5fae\u79d2]|#[\u03bcs]|# [\u5fae\u79d2];mile=# [\u82f1\u91cc]|#[\u82f1\u91cc]|# [\u82f1\u91cc];mile-scandinavian=# [\u65af\u582a\u5730\u90a3\u7dad\u4e9e\u91cc]|#[smi]|# [\u65af\u582a\u5730\u90a3\u7dad\u4e9e\u91cc];milliliter=# [\u6beb\u5347]|#[\u6beb\u5347]|# [\u6beb\u5347];millimeter=# [\u516c\u91d0]|#[\u516c\u91d0]|# [\u516c\u91d0];millisecond=# [\u6beb\u79d2]|# [\u6beb\u79d2]|# [\u6beb\u79d2];minute=# [\u5206\u9418]|# [\u5206\u9418]|# [\u5206\u9418];month=# [\u500b\u6708]|# [\u500b\u6708]|# [\u500b\u6708];nanosecond=# [\u5948\u79d2]|#[ns]|# [\u5948\u79d2];ounce=# [\u76ce\u53f8]|#[\u76ce\u53f8]|# [\u76ce\u53f8];percent=#[%]|#[%]|#[%];petabyte=# [PB]|#[PB]|# [PB];pound=# [\u78c5]|#[\u78c5]|# [\u78c5];second=# [\u79d2]|# [\u79d2]|# [\u79d2];stone=# [\u82f1\u77f3]|#[\u82f1\u77f3]|# [\u82f1\u77f3];terabit=# [Tb]|#[Tb]|# [Tb];terabyte=# [TB]|#[TB]|# [TB];week=# [\u9031]|# [\u9031]|# [\u9031];yard=# [\u78bc]|#[\u78bc]|# [\u78bc];year=# [\u5e74]|# [\u5e74]|# [\u5e74];kilometer-per-hour=# [\u516c\u91cc/\u5c0f\u6642]|#[\u516c\u91cc/\u5c0f\u6642]|[\u6bcf\u5c0f\u6642] # [\u516c\u91cc];mile-per-hour=# [\u82f1\u91cc/\u5c0f\u6642]|#[\u82f1\u91cc/\u5c0f\u6642]|[\u6bcf\u5c0f\u6642] # [\u82f1\u91cc];meter-per-second=# [\u516c\u5c3a/\u79d2]|#[\u516c\u5c3a/\u79d2]|[\u6bcf\u79d2] # [\u516c\u5c3a];liter-per-kilometer=# [\u5347/\u516c\u91cc]|#[\u5347/\u516c\u91cc]|[\u6bcf\u516c\u91cc] # [\u516c\u5347];mile-per-gallon=# [\u82f1\u91cc/\u52a0\u4f96]|#[\u82f1\u91cc/\u52a0\u4f96]|[\u6bcf\u52a0\u4f96] # [\u82f1\u91cc]', '^');
+  const o = I$objCreate(null), locs = I$splitStr('en>acre=# [ac]|#[ac]|# [acre]~# [acres];bit=# [bit]|#[bit]|# [bit]~# [bits];byte=# [byte]|#[B]|# [byte]~# [bytes];celsius=#[\u00b0C]|#[\u00b0C]|# [degree Celsius]~# [degrees Celsius];centimeter=# [cm]|#[cm]|# [centimeter]~# [centimeters];day=# [day]~# [days]|#[d]|# [day]~# [days];degree=# [deg]|#[\u00b0]|# [degree]~# [degrees];fahrenheit=#[\u00b0F]|#[\u00b0]|# [degree Fahrenheit]~# [degrees Fahrenheit];fluid-ounce=# [fl oz]|#[fl oz]|# [fluid ounce]~# [fluid ounces];foot=# [ft]|#[\u2032]|# [foot]~# [feet];gallon=# [gal]|#[gal]|# [gallon]~# [gallons];gigabit=# [Gb]|#[Gb]|# [gigabit]~# [gigabits];gigabyte=# [GB]|#[GB]|# [gigabyte]~# [gigabytes];gram=# [g]|#[g]|# [gram]~# [grams];hectare=# [ha]|#[ha]|# [hectare]~# [hectares];hour=# [hr]|#[h]|# [hour]~# [hours];inch=# [in]|#[\u2033]|# [inch]~# [inches];kilobit=# [kb]|#[kb]|# [kilobit]~# [kilobits];kilobyte=# [kB]|#[kB]|# [kilobyte]~# [kilobytes];kilogram=# [kg]|#[kg]|# [kilogram]~# [kilograms];kilometer=# [km]|#[km]|# [kilometer]~# [kilometers];liter=# [L]|#[L]|# [liter]~# [liters];megabit=# [Mb]|#[Mb]|# [megabit]~# [megabits];megabyte=# [MB]|#[MB]|# [megabyte]~# [megabytes];meter=# [m]|#[m]|# [meter]~# [meters];microsecond=# [\u03bcs]|#[\u03bcs]|# [microsecond]~# [microseconds];mile=# [mi]|#[mi]|# [mile]~# [miles];mile-scandinavian=# [smi]|#[smi]|# [mile-scandinavian]~# [miles-scandinavian];milliliter=# [mL]|#[mL]|# [milliliter]~# [milliliters];millimeter=# [mm]|#[mm]|# [millimeter]~# [millimeters];millisecond=# [ms]|#[ms]|# [millisecond]~# [milliseconds];minute=# [min]|#[m]|# [minute]~# [minutes];month=# [mth]~# [mths]|#[m]|# [month]~# [months];nanosecond=# [ns]|#[ns]|# [nanosecond]~# [nanoseconds];ounce=# [oz]|#[oz]|# [ounce]~# [ounces];percent=#[%]|#[%]|# [percent];petabyte=# [PB]|#[PB]|# [petabyte]~# [petabytes];pound=# [lb]|#[#]|# [pound]~# [pounds];second=# [sec]|#[s]|# [second]~# [seconds];stone=# [st]|#[st]|# [stone]~# [stones];terabit=# [Tb]|#[Tb]|# [terabit]~# [terabits];terabyte=# [TB]|#[TB]|# [terabyte]~# [terabytes];week=# [wk]~# [wks]|#[w]|# [week]~# [weeks];yard=# [yd]|#[yd]|# [yard]~# [yards];year=# [yr]~# [yrs]|#[y]|# [year]~# [years];kilometer-per-hour=# [km/h]|#[km/h]|# [kilometer per hour]~# [kilometers per hour];mile-per-hour=# [mph]|#[mph]|# [mile per hour]~# [miles per hour];meter-per-second=# [m/s]|#[m/s]|# [meter per second]~# [meters per second];liter-per-kilometer=# [L/km]|#[L/km]|# [liter per kilometer]~# [liters per kilometer];mile-per-gallon=# [mpg]|#[mpg]|# [mile per gallon]~# [miles per gallon]^de>acre=# [ac]|# [ac]|# [Acre]~# [Acres];bit=#\u00a0[Bit]~# [Bit]|# [b]|#\u00a0[Bit]~# [Bit];byte=#\u00a0[Byte]~# [Byte]|# [B]|#\u00a0[Byte]~# [Byte];celsius=# [\u00b0C]|# [\u00b0C]|# [Grad Celsius];centimeter=# [cm]|# [cm]|# [Zentimeter];day=# [Tg.]|# [T]|# [Tag]~# [Tage];degree=#[\u00b0]|#[\u00b0]|# [Grad];fahrenheit=# [\u00b0F]|#[\u00b0F]|# [Grad Fahrenheit];fluid-ounce=# [fl oz]|# [fl oz]|#\u00a0[Fl\u00fcssigunze]~#\u00a0[Fl\u00fcssigunzen];foot=# [ft]|# [ft]|# [Fu\u00df];gallon=# [gal]|# [gal]|#\u00a0[Gallone]~#\u00a0[Gallonen];gigabit=#\u00a0[Gb]|#\u00a0[Gb]|#\u00a0[Gigabit]~# [Gigabit];gigabyte=#\u00a0[GB]|#\u00a0[GB]|#\u00a0[Gigabyte]~# [Gigabyte];gram=# [g]|# [g]|# [Gramm];hectare=# [ha]|# [ha]|# [Hektar];hour=# [Std.]|#[h]|# [Stunde]~# [Stunden];inch=#\u00a0[in]~# [in]|#\u00a0[in]~# [in]|# [Zoll];kilobit=# [kb]|# [kb]|#\u00a0[Kilobit]~# [Kilobit];kilobyte=# [kB]|# [kB]|#\u00a0[Kilobyte]~# [Kilobyte];kilogram=# [kg]|# [kg]|# [Kilogramm];kilometer=# [km]|# [km]|# [Kilometer];liter=# [l]|# [l]|# [Liter];megabit=# [Mb]|# [Mb]|#\u00a0[Megabit]~# [Megabit];megabyte=# [MB]|# [MB]|#\u00a0[Megabyte]~# [Megabyte];meter=# [m]|# [m]|# [Meter];microsecond=# [\u03bcs]|# [\u03bcs]|# [Mikrosekunde]~# [Mikrosekunden];mile=# [mi]|# [mi]|# [Meile]~# [Meilen];mile-scandinavian=# [smi]|#[smi]|# [skandinavische Meile]~# [skandinavische Meilen];milliliter=#\u00a0[ml]|#\u00a0[ml]|#\u00a0[Milliliter];millimeter=# [mm]|# [mm]|# [Millimeter];millisecond=# [ms]|# [ms]|# [Millisekunde]~# [Millisekunden];minute=# [Min.]|# [Min.]|# [Minute]~# [Minuten];month=# [Mon.]|# [M]|# [Monat]~# [Monate];nanosecond=# [ns]|# [ns]|# [Nanosekunde]~# [Nanosekunden];ounce=# [oz]|# [oz]|# [Unze]~# [Unzen];percent=#\u00a0[%]|#\u00a0[%]|# [Prozent];petabyte=# [PB]|# [PB]|# [Petabyte];pound=# [lb]|# [lb]|# [Pfund];second=# [Sek.]|# [Sek.]|# [Sekunde]~# [Sekunden];stone=# [st]|# [st]|#\u00a0[Stone]~#\u00a0[Stones];terabit=# [Tb]|# [Tb]|#\u00a0[Terabit]~# [Terabit];terabyte=# [TB]|# [TB]|#\u00a0[Terabyte]~# [Terabyte];week=# [Wo.]|# [W]|# [Woche]~# [Wochen];yard=# [yd]|# [yd]|# [Yard]~# [Yards];year=# [J]|# [J]|# [Jahr]~# [Jahre];kilometer-per-hour=# [km/h]|# [km/h]|# [Kilometer pro Stunde];mile-per-hour=# [mi/h]|# [mi/h]|# [Meile pro Stunde]~# [Meilen pro Stunde];meter-per-second=# [m/s]|# [m/s]|# [Meter pro Sekunde];liter-per-kilometer=#\u00a0[l/km]|#[l/km]|#\u00a0[Liter pro Kilometer];mile-per-gallon=# [mpg]|#[mpg]|#\u00a0[Meile pro Gallone]~#\u00a0[Meilen pro Gallone]^ja>acre=# [ac]|#[ac]|# [\u30a8\u30fc\u30ab\u30fc];bit=# [bit]|#[b]|# [\u30d3\u30c3\u30c8];byte=# [byte]|#[B]|# [\u30d0\u30a4\u30c8];celsius=#[\u00b0C]|#[\u00b0C]|[\u6442\u6c0f] # [\u5ea6];centimeter=# [cm]|#[cm]|# [\u30bb\u30f3\u30c1\u30e1\u30fc\u30c8\u30eb];day=# [\u65e5]|#[d]|# [\u65e5];degree=# [\u5ea6]|#[\u00b0]|# [\u5ea6];fahrenheit=#[\u00b0F]|#[\u00b0F]|[\u83ef\u6c0f] # [\u5ea6];fluid-ounce=# [fl oz]|#[fl oz]|# [\u6db2\u91cf\u30aa\u30f3\u30b9];foot=# [ft]|#[\u2032]|# [\u30d5\u30a3\u30fc\u30c8];gallon=# [gal]|#[gal]|# [\u30ac\u30ed\u30f3];gigabit=# [Gb]|#[Gb]|# [\u30ae\u30ac\u30d3\u30c3\u30c8];gigabyte=# [GB]|#[GB]|# [\u30ae\u30ac\u30d0\u30a4\u30c8];gram=# [g]|#[g]|# [\u30b0\u30e9\u30e0];hectare=# [ha]|#[ha]|# [\u30d8\u30af\u30bf\u30fc\u30eb];hour=# [\u6642\u9593]|#[h]|# [\u6642\u9593];inch=# [in]|#[\u2033]|# [\u30a4\u30f3\u30c1];kilobit=# [kb]|#[kb]|# [\u30ad\u30ed\u30d3\u30c3\u30c8];kilobyte=# [KB]|#[KB]|# [\u30ad\u30ed\u30d0\u30a4\u30c8];kilogram=# [kg]|#[kg]|# [\u30ad\u30ed\u30b0\u30e9\u30e0];kilometer=# [km]|#[km]|# [\u30ad\u30ed\u30e1\u30fc\u30c8\u30eb];liter=# [L]|#[L]|# [\u30ea\u30c3\u30c8\u30eb];megabit=# [Mb]|#[Mb]|# [\u30e1\u30ac\u30d3\u30c3\u30c8];megabyte=# [MB]|#[MB]|# [\u30e1\u30ac\u30d0\u30a4\u30c8];meter=# [m]|#[m]|# [\u30e1\u30fc\u30c8\u30eb];microsecond=# [\u03bcs]|#[\u03bcs]|# [\u30de\u30a4\u30af\u30ed\u79d2];mile=# [mi]|#[mi]|# [\u30de\u30a4\u30eb];mile-scandinavian=# [smi]|#[smi]|# [\u30b9\u30ab\u30f3\u30b8\u30ca\u30d3\u30a2\u30de\u30a4\u30eb];milliliter=# [ml]|#[ml]|# [\u30df\u30ea\u30ea\u30c3\u30c8\u30eb];millimeter=# [mm]|#[mm]|# [\u30df\u30ea\u30e1\u30fc\u30c8\u30eb];millisecond=# [ms]|#[ms]|# [\u30df\u30ea\u79d2];minute=# [\u5206]|#[m]|# [\u5206];month=# [\u304b\u6708]|#[m]|# [\u304b\u6708];nanosecond=# [ns]|#[ns]|# [\u30ca\u30ce\u79d2];ounce=# [oz]|#[oz]|# [\u30aa\u30f3\u30b9];percent=#[%]|#[%]|# [\u30d1\u30fc\u30bb\u30f3\u30c8];petabyte=# [PB]|#[PB]|# [\u30da\u30bf\u30d0\u30a4\u30c8];pound=# [lb]|#[lb]|# [\u30dd\u30f3\u30c9];second=# [\u79d2]|#[s]|# [\u79d2];stone=# [st]|#[st]|# [\u30b9\u30c8\u30fc\u30f3];terabit=# [Tb]|#[Tb]|# [\u30c6\u30e9\u30d3\u30c3\u30c8];terabyte=# [TB]|#[TB]|# [\u30c6\u30e9\u30d0\u30a4\u30c8];week=# [\u9031\u9593]|#[w]|# [\u9031\u9593];yard=# [yd]|#[yd]|# [\u30e4\u30fc\u30c9];year=# [\u5e74]|#[y]|# [\u5e74];kilometer-per-hour=# [km/h]|#[km/h]|[\u6642\u901f] # [\u30ad\u30ed\u30e1\u30fc\u30c8\u30eb];mile-per-hour=# [mph]|#[mi/h]|[\u6642\u901f] # [\u30de\u30a4\u30eb];meter-per-second=# [m/s]|#[m/s]|[\u79d2\u901f] # [\u30e1\u30fc\u30c8\u30eb];liter-per-kilometer=# [L/km]|#[L/km]|# [\u30ea\u30c3\u30c8\u30eb\u6bce\u30ad\u30ed\u30e1\u30fc\u30c8\u30eb];mile-per-gallon=# [mpg]|#[mpg]|# [\u30de\u30a4\u30eb\u6bce\u30ac\u30ed\u30f3]^ko>acre=#[ac]|#[ac]|#[\uc5d0\uc774\ucee4];bit=#[bit]|#[bit]|#[\ube44\ud2b8];byte=#[byte]|#[byte]|#[\ubc14\uc774\ud2b8];celsius=#[\u00b0C]|#[\u00b0C]|[\uc12d\uc528] #[\ub3c4];centimeter=#[cm]|#[cm]|#[\uc13c\ud2f0\ubbf8\ud130];day=#[\uc77c]|#[\uc77c]|#[\uc77c];degree=#[\u00b0]|#[\u00b0]|#[\ub3c4];fahrenheit=#[\u00b0F]|#[\u00b0F]|[\ud654\uc528] #[\ub3c4];fluid-ounce=#[fl oz]|#[fl oz]|#[\uc561\ub7c9 \uc628\uc2a4];foot=#[ft]|#[\u2032]|#[\ud53c\ud2b8];gallon=#[gal]|#[gal]|#[\uac24\ub7f0];gigabit=#[Gb]|#[Gb]|#[\uae30\uac00\ube44\ud2b8];gigabyte=#[GB]|#[GB]|#[\uae30\uac00\ubc14\uc774\ud2b8];gram=#[g]|#[g]|#[\uadf8\ub7a8];hectare=#[ha]|#[ha]|#[\ud5e5\ud0c0\ub974];hour=#[\uc2dc\uac04]|#[\uc2dc\uac04]|#[\uc2dc\uac04];inch=#[in]|#[\u2033]|#[\uc778\uce58];kilobit=#[kb]|#[kb]|#[\ud0ac\ub85c\ube44\ud2b8];kilobyte=#[kB]|#[kB]|#[\ud0ac\ub85c\ubc14\uc774\ud2b8];kilogram=#[kg]|#[kg]|#[\ud0ac\ub85c\uadf8\ub7a8];kilometer=#[km]|#[km]|#[\ud0ac\ub85c\ubbf8\ud130];liter=#[L]|#[L]|#[\ub9ac\ud130];megabit=#[Mb]|#[Mb]|#[\uba54\uac00\ube44\ud2b8];megabyte=#[MB]|#[MB]|#[\uba54\uac00\ubc14\uc774\ud2b8];meter=#[m]|#[m]|#[\ubbf8\ud130];microsecond=#[\u03bcs]|#[\u03bcs]|#[\ub9c8\uc774\ud06c\ub85c\ucd08];mile=#[mi]|#[mi]|#[\ub9c8\uc77c];mile-scandinavian=#[smi]|#[smi]|#[\uc2a4\uce78\ub514\ub098\ube44\uc544 \ub9c8\uc77c];milliliter=#[mL]|#[mL]|#[\ubc00\ub9ac\ub9ac\ud130];millimeter=#[mm]|#[mm]|#[\ubc00\ub9ac\ubbf8\ud130];millisecond=#[ms]|#[ms]|#[\ubc00\ub9ac\ucd08];minute=#[\ubd84]|#[\ubd84]|#[\ubd84];month=#[\uac1c\uc6d4]|#[\uac1c\uc6d4]|#[\uac1c\uc6d4];nanosecond=#[ns]|#[ns]|#[\ub098\ub178\ucd08];ounce=#[oz]|#[oz]|#[\uc628\uc2a4];percent=#[%]|#[%]|#[%];petabyte=#[PB]|#[PB]|#[\ud398\ud0c0\ubc14\uc774\ud2b8];pound=#[lb]|#[lb]|#[\ud30c\uc6b4\ub4dc];second=#[\ucd08]|#[\ucd08]|#[\ucd08];stone=#[st]|#[st]|#[\uc2a4\ud1a4];terabit=#[Tb]|#[Tb]|#[\ud14c\ub77c\ube44\ud2b8];terabyte=#[TB]|#[TB]|#[\ud14c\ub77c\ubc14\uc774\ud2b8];week=#[\uc8fc]|#[\uc8fc]|#[\uc8fc];yard=#[yd]|#[yd]|#[\uc57c\ub4dc];year=#[\ub144]|#[\ub144]|#[\ub144];kilometer-per-hour=#[km/h]|#[km/h]|[\uc2dc\uc18d] #[\ud0ac\ub85c\ubbf8\ud130];mile-per-hour=#[mi/h]|#[mph]|[\uc2dc\uc18d] #[\ub9c8\uc77c];meter-per-second=#[m/s]|#[m/s]|[\ucd08\uc18d] #[\ubbf8\ud130];liter-per-kilometer=#[L/km]|#[L/km]|[\ud0ac\ub85c\ubbf8\ud130\ub2f9] #[\ub9ac\ud130];mile-per-gallon=#[mpg]|#[mpg]|[\uac24\ub7f0\ub2f9] #[\ub9c8\uc77c]^zh-Hant>acre=# [\u82f1\u755d]|#[\u82f1\u755d]|# [\u82f1\u755d];bit=# [bit]|#[bit]|# [bit];byte=# [byte]|#[byte]|# [byte];celsius=#[\u00b0C]|#[\u00b0C]|[\u651d\u6c0f] # [\u5ea6];centimeter=# [\u516c\u5206]|#[\u516c\u5206]|# [\u516c\u5206];day=# [\u5929]|# [\u5929]|# [\u5929];degree=# [\u5ea6]|#[\u00b0]|# [\u5ea6];fahrenheit=#[\u00b0F]|#[\u00b0F]|[\u83ef\u6c0f] # [\u5ea6];fluid-ounce=# [\u6db2\u76ce\u53f8]|#[\u6db2\u76ce\u53f8]|# [\u6db2\u76ce\u53f8];foot=# [\u544e]|#[\u544e]|# [\u82f1\u5c3a];gallon=# [\u52a0\u4f96]|#[\u52a0\u4f96]|# [\u52a0\u4f96];gigabit=# [Gb]|#[Gb]|# [Gb];gigabyte=# [GB]|#[GB]|# [GB];gram=# [\u514b]|#[\u514b]|# [\u514b];hectare=# [\u516c\u9803]|#[\u516c\u9803]|# [\u516c\u9803];hour=# [\u5c0f\u6642]|# [\u5c0f\u6642]|# [\u5c0f\u6642];inch=# [\u540b]|#[\u540b]|# [\u82f1\u5bf8];kilobit=# [kb]|#[kb]|# [kb];kilobyte=# [kB]|#[kB]|# [kB];kilogram=# [\u516c\u65a4]|#[\u516c\u65a4]|# [\u516c\u65a4];kilometer=# [\u516c\u91cc]|#[\u516c\u91cc]|# [\u516c\u91cc];liter=# [\u5347]|#[\u5347]|# [\u516c\u5347];megabit=# [Mb]|#[Mb]|# [Mb];megabyte=# [MB]|#[MB]|# [MB];meter=# [\u516c\u5c3a]|#[\u516c\u5c3a]|# [\u516c\u5c3a];microsecond=# [\u5fae\u79d2]|#[\u03bcs]|# [\u5fae\u79d2];mile=# [\u82f1\u91cc]|#[\u82f1\u91cc]|# [\u82f1\u91cc];mile-scandinavian=# [\u65af\u582a\u5730\u90a3\u7dad\u4e9e\u91cc]|#[smi]|# [\u65af\u582a\u5730\u90a3\u7dad\u4e9e\u91cc];milliliter=# [\u6beb\u5347]|#[\u6beb\u5347]|# [\u6beb\u5347];millimeter=# [\u516c\u91d0]|#[\u516c\u91d0]|# [\u516c\u91d0];millisecond=# [\u6beb\u79d2]|# [\u6beb\u79d2]|# [\u6beb\u79d2];minute=# [\u5206\u9418]|# [\u5206\u9418]|# [\u5206\u9418];month=# [\u500b\u6708]|# [\u500b\u6708]|# [\u500b\u6708];nanosecond=# [\u5948\u79d2]|#[ns]|# [\u5948\u79d2];ounce=# [\u76ce\u53f8]|#[\u76ce\u53f8]|# [\u76ce\u53f8];percent=#[%]|#[%]|#[%];petabyte=# [PB]|#[PB]|# [PB];pound=# [\u78c5]|#[\u78c5]|# [\u78c5];second=# [\u79d2]|# [\u79d2]|# [\u79d2];stone=# [\u82f1\u77f3]|#[\u82f1\u77f3]|# [\u82f1\u77f3];terabit=# [Tb]|#[Tb]|# [Tb];terabyte=# [TB]|#[TB]|# [TB];week=# [\u9031]|# [\u9031]|# [\u9031];yard=# [\u78bc]|#[\u78bc]|# [\u78bc];year=# [\u5e74]|# [\u5e74]|# [\u5e74];kilometer-per-hour=# [\u516c\u91cc/\u5c0f\u6642]|#[\u516c\u91cc/\u5c0f\u6642]|[\u6bcf\u5c0f\u6642] # [\u516c\u91cc];mile-per-hour=# [\u82f1\u91cc/\u5c0f\u6642]|#[\u82f1\u91cc/\u5c0f\u6642]|[\u6bcf\u5c0f\u6642] # [\u82f1\u91cc];meter-per-second=# [\u516c\u5c3a/\u79d2]|#[\u516c\u5c3a/\u79d2]|[\u6bcf\u79d2] # [\u516c\u5c3a];liter-per-kilometer=# [\u5347/\u516c\u91cc]|#[\u5347/\u516c\u91cc]|[\u6bcf\u516c\u91cc] # [\u516c\u5347];mile-per-gallon=# [\u82f1\u91cc/\u52a0\u4f96]|#[\u82f1\u91cc/\u52a0\u4f96]|[\u6bcf\u52a0\u4f96] # [\u82f1\u91cc]', '^');
   for (let i = 0; i < locs.length; i++) {
     const j = locs[i].indexOf('>');
     o[locs[i].slice(0, j)] = locs[i].slice(j + 1);
@@ -1312,11 +1344,19 @@ const I$isWellFormedUnit = u => {
   return I$isSanctionedUnit(u.slice(0, i)) && I$isSanctionedUnit(u.slice(i + 5));
 };
 const I$isWellFormedCurrency = c => c.length === 3 && I$allAlpha(c);
+const I$unitLocaleKey = dataLocale => {
+  const r = I$tagInfo(dataLocale);
+  return r.lang === 'zh' ? I$addLikely(r.lang, r.script, r.region)[1] === 'Hant' ? 'zh-Hant' : '' : r.lang;
+};
+// regional english spells some units differently
+const I$hasUnitNames = dataLocale => {
+  const key = I$unitLocaleKey(dataLocale);
+  return key === 'en' ? dataLocale === 'en' || dataLocale === 'en-US' : I$unitData()[key] !== undefined;
+};
 const I$unitPatternCache = I$objCreate(null);
 const I$unitPatternUncached = (unit, display, plural, dataLocale) => {
   const di = display === 'short' ? 0 : display === 'narrow' ? 1 : 2;
-  let r = I$tagInfo(dataLocale || I$DEFAULT_LOCALE), key = r.lang;
-  if (key === 'zh') key = I$addLikely(r.lang, r.script, r.region)[1] === 'Hant' ? 'zh-Hant' : '';
+  const key = I$unitLocaleKey(dataLocale || I$DEFAULT_LOCALE);
   const t = I$unitData()[key] !== undefined ? I$unitTable(key) : I$unitTable('en');
   let row = t[unit];
   if (row === undefined) {
@@ -1455,12 +1495,13 @@ const I$initializeNumberFormat = (locales, options) => {
   options = I$coerceOptionsToObject(options);
   const o = I$newDigitSlots();
   const opt = { localeMatcher: I$getLocaleMatcher(options), nu: I$getUTypeOption(options, 'numberingSystem') };
-  const r = I$resolveLocale(requested, opt, I$NF_LOCALE_KEYS, I$nfLocaleData);
+  const r = I$resolveLocale('NumberFormat', requested, opt, I$NF_LOCALE_KEYS, I$nfLocaleData);
   o.locale = r.locale;
   o.dataLocale = r.dataLocale;
   o.numberingSystem = r.nu;
   I$setNumberFormatUnitOptions(o, options);
   const style = o.style;
+  if (style === 'unit' ? !I$hasUnitNames(o.dataLocale) : o.currencyDisplay === 'name' && I$tagInfo(o.dataLocale).lang !== 'en') o.locale = o.dataLocale = I$DEFAULT_LOCALE;
   const notation = I$getOption(options, 'notation', 'string', [ 'standard', 'scientific', 'engineering', 'compact' ], 'standard');
   o.notation = notation;
   let mnfdDefault, mxfdDefault;
@@ -1950,7 +1991,7 @@ const I$PluralRules = function PluralRules(locales, options) {
   const compactDisplay = I$getOption(options, 'compactDisplay', 'string', [ 'short', 'long' ], 'short');
   if (o.notation === 'compact') o.compactDisplay = compactDisplay;
   I$setNumberFormatDigitOptions(o, options, 0, 3, o.notation);
-  const r = I$resolveLocale(requested, opt, [], I$nfLocaleData);
+  const r = I$resolveLocale('PluralRules', requested, opt, [], I$nfLocaleData);
   o.locale = r.locale;
   o.dataLocale = r.dataLocale;
   I$setSlots(this, 'an Intl.PluralRules', o);
@@ -2108,7 +2149,7 @@ const I$Collator = function Collator(locales, options) {
   if (numeric !== undefined) numeric = String(numeric);
   opt.kn = numeric;
   opt.kf = I$getOption(options, 'caseFirst', 'string', [ 'upper', 'lower', 'false' ], undefined);
-  const r = I$resolveLocale(requested, opt, [ 'co', 'kf', 'kn' ], I$collatorLocaleData);
+  const r = I$resolveLocale('Collator', requested, opt, [ 'co', 'kf', 'kn' ], I$collatorLocaleData);
   o.locale = r.locale;
   o.dataLocale = I$tagInfo(r.dataLocale).lang;
   o.collation = r.co === null ? 'default' : r.co;
@@ -2230,7 +2271,7 @@ const I$createDateTimeFormat = (locales, options, required, defaults, toLocaleSt
   let hourCycle = I$getOption(options, 'hourCycle', 'string', [ 'h11', 'h12', 'h23', 'h24' ], undefined);
   if (hour12 !== undefined) hourCycle = null;
   opt.hc = hourCycle;
-  const r = I$resolveLocale(requested, opt, [ 'ca', 'hc', 'nu' ], I$dtfLocaleData);
+  const r = I$resolveLocale('DateTimeFormat', requested, opt, [ 'ca', 'hc', 'nu' ], I$dtfLocaleData);
   o.locale = r.locale;
   o.dataLocale = r.dataLocale;
   o.calendar = r.ca;
@@ -2568,7 +2609,7 @@ const I$NUMERIC_DATES = I$table('en=m/d/y|m/y|m/d|m/d/yy|, ;en-GB=dd/mm/y|mm/y|d
   'lt=y-mm-dd|y-mm|mm-d|y-mm-dd| ;lv=d.mm.y.|mm.y.|dd.mm.|dd.mm.yy| ;nb=d.m.y|m.y|d.m.|dd.mm.y|, ;nl=d-m-y|m-y|d-m|dd-mm-y|, ;pl=d.mm.y|mm.y|d.mm|d.mm.y|, ;pt=dd/mm/y|mm/y|dd/mm|dd/mm/y|, ;ro=dd.mm.y|mm.y|dd.mm|dd.mm.y|, ;' +
   'ru=dd.mm.y|mm.y|dd.mm|dd.mm.y|, ;sk=d. m. y|m/y|d. m.|d. m. y| ;sl=d. m. y|m/y|d. m.|d. m. y|, ;sv=y-mm-dd|y-mm|d/m|y-mm-dd| ;tr=dd.mm.y|mm/y|d/m|d.mm.y| ;uk=dd.mm.y|mm.y|dd.mm|dd.mm.yy|, ;vi=d/m/y|m/y|d/m|d/m/yy|;zh=y/m/d|y/m|m/d|y/m/d| ', ';', '=');
 const I$numericDates = I$memo(dataLocale => {
-  const r = I$tagInfo(dataLocale), row = I$NUMERIC_DATES[r.lang + '-' + I$asciiUpper(r.region || '')] || I$NUMERIC_DATES[r.lang] || I$NUMERIC_DATES.en;
+  const r = I$tagInfo(dataLocale), row = I$NUMERIC_DATES[r.lang + '-' + I$asciiUpper(r.region || '')] || I$NUMERIC_DATES[r.lang];
   return I$splitStr(row, '|');
 });
 // [ d, m or y, two digits, literal after ]
@@ -2993,7 +3034,7 @@ const I$RelativeTimeFormat = function RelativeTimeFormat(locales, options) {
   const requested = I$canonicalizeLocaleList(locales);
   options = I$coerceOptionsToObject(options);
   const opt = { localeMatcher: I$getLocaleMatcher(options), nu: I$getUTypeOption(options, 'numberingSystem') };
-  const r = I$resolveLocale(requested, opt, [ 'nu' ], I$nfLocaleData);
+  const r = I$resolveLocale('RelativeTimeFormat', requested, opt, [ 'nu' ], I$nfLocaleData);
   const o = { locale: r.locale, dataLocale: r.dataLocale, numberingSystem: r.nu, style: '', numeric: '', nf: null };
   o.style = I$getOption(options, 'style', 'string', [ 'long', 'short', 'narrow' ], 'long');
   o.numeric = I$getOption(options, 'numeric', 'string', [ 'always', 'auto' ], 'always');
@@ -3053,7 +3094,7 @@ const I$ListFormat = function ListFormat(locales, options) {
   if (new.target === undefined) throw new TypeError('Constructor Intl.ListFormat requires \'new\'');
   const requested = I$canonicalizeLocaleList(locales);
   options = I$getOptionsObject(options);
-  const r = I$resolveLocale(requested, { localeMatcher: I$getLocaleMatcher(options) }, [], I$nfLocaleData);
+  const r = I$resolveLocale('ListFormat', requested, { localeMatcher: I$getLocaleMatcher(options) }, [], I$nfLocaleData);
   const o = { locale: r.locale, dataLocale: r.dataLocale, type: '', style: '' };
   o.type = I$getOption(options, 'type', 'string', [ 'conjunction', 'disjunction', 'unit' ], 'conjunction');
   o.style = I$getOption(options, 'style', 'string', [ 'long', 'short', 'narrow' ], 'long');
@@ -3125,7 +3166,7 @@ const I$DisplayNames = function DisplayNames(locales, options) {
   if (new.target === undefined) throw new TypeError('Constructor Intl.DisplayNames requires \'new\'');
   const requested = I$canonicalizeLocaleList(locales);
   options = I$getOptionsObject(options);
-  const r = I$resolveLocale(requested, { localeMatcher: I$getLocaleMatcher(options) }, [], I$nfLocaleData);
+  const r = I$resolveLocale('DisplayNames', requested, { localeMatcher: I$getLocaleMatcher(options) }, [], I$nfLocaleData);
   const o = { locale: r.locale, style: '', type: '', fallback: '', languageDisplay: undefined };
   o.style = I$getOption(options, 'style', 'string', [ 'narrow', 'short', 'long' ], 'long');
   const type = I$getOption(options, 'type', 'string', [ 'language', 'region', 'script', 'currency', 'calendar', 'dateTimeField' ], undefined);
@@ -3195,7 +3236,7 @@ const I$Segmenter = function Segmenter(locales, options) {
   if (new.target === undefined) throw new TypeError('Constructor Intl.Segmenter requires \'new\'');
   const requested = I$canonicalizeLocaleList(locales);
   options = I$getOptionsObject(options);
-  const r = I$resolveLocale(requested, { localeMatcher: I$getLocaleMatcher(options) }, [], I$nfLocaleData);
+  const r = I$resolveLocale('Segmenter', requested, { localeMatcher: I$getLocaleMatcher(options) }, [], I$nfLocaleData);
   const o = { locale: r.locale, granularity: '' };
   o.granularity = I$getOption(options, 'granularity', 'string', [ 'grapheme', 'word', 'sentence' ], 'grapheme');
   I$setSlots(this, 'an Intl.Segmenter', o);
@@ -3375,7 +3416,7 @@ const I$DurationFormat = function DurationFormat(locales, options) {
   const requested = I$canonicalizeLocaleList(locales);
   options = I$getOptionsObject(options);
   const opt = { localeMatcher: I$getLocaleMatcher(options), nu: I$getUTypeOption(options, 'numberingSystem') };
-  const r = I$resolveLocale(requested, opt, [ 'nu' ], I$nfLocaleData);
+  const r = I$resolveLocale('DurationFormat', requested, opt, [ 'nu' ], I$nfLocaleData);
   const o = I$objCreate(null);
   o.locale = r.locale;
   o.dataLocale = r.dataLocale;
