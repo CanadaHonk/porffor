@@ -75,7 +75,6 @@ export function IncomingMessage(socket) {
   this._rawHeaders = [];
   // uWebSockets requests: "name\0value\0..." until rawHeaders is read
   this._rawBlob = null;
-  // trailers aren't parsed, a message has none
   this.trailers = {};
   this.rawTrailers = [];
   this.aborted = false;
@@ -105,18 +104,26 @@ Object.defineProperty(I, 'rawHeaders', {
 });
 
 // node's matchKnownFields: single value fields drop duplicates, set-cookie collects, cookie joins with '; ', the rest with ', '
+const joinFields = raw => {
+  const headers = {};
+  for (let i = 0; i < raw.length; i += 2) {
+    const field = raw[i].toLowerCase(), value = raw[i + 1];
+    if (field === 'set-cookie') (headers[field] ??= []).push(value);
+      else if (singleValueHeaders.has(field)) headers[field] ??= value;
+      else if (typeof headers[field] === 'string') headers[field] += (field === 'cookie' ? '; ' : ', ') + value;
+      else headers[field] = value;
+  }
+  return headers;
+};
+
+const setTrailers = (msg, raw) => {
+  msg.rawTrailers = raw;
+  msg.trailers = joinFields(raw);
+};
+
 Object.defineProperty(I, 'headers', {
   get() {
-    if (this._headers) return this._headers;
-    const raw = this.rawHeaders, headers = this._headers = {};
-    for (let i = 0; i < raw.length; i += 2) {
-      const field = raw[i].toLowerCase(), value = raw[i + 1];
-      if (field === 'set-cookie') (headers[field] ??= []).push(value);
-        else if (singleValueHeaders.has(field)) headers[field] ??= value;
-        else if (typeof headers[field] === 'string') headers[field] += (field === 'cookie' ? '; ' : ', ') + value;
-        else headers[field] = value;
-    }
-    return headers;
+    return this._headers ??= joinFields(this.rawHeaders);
   },
   set(value) {
     this._headers = value;
@@ -1675,7 +1682,7 @@ const listenSocketTimeout = req => {
 const freeParser = socket => {
   const parser = socket.parser;
   if (!parser) return;
-  parser.onHeaders = parser.onBody = parser.onComplete = () => {};
+  parser.onHeaders = parser.onBody = parser.onTrailers = parser.onComplete = () => {};
   parser.incoming = null;
   socket.parser = null;
 };
@@ -1704,6 +1711,10 @@ const tickOnSocket = (req, socket) => {
   parser.onBody = chunk => {
     const res = parser.incoming;
     if (res !== null && !res._dumped && !res._skipPendingData && !res.push(chunk)) socket.pause();
+  };
+
+  parser.onTrailers = raw => {
+    if (parser.incoming !== null) setTrailers(parser.incoming, raw);
   };
 
   parser.onComplete = () => {

@@ -59,6 +59,30 @@ const findLineEnd = (buf, from, len) => {
   return -1;
 };
 
+// a "name: value" line onto the raw list, returns a parse error, else null
+const parseField = (line, raw) => {
+  const colon = line.indexOf(':');
+  if (colon <= 0 || isOws(line.charCodeAt(0)) || line.includes('\r')) return parseError('HPE_INVALID_HEADER_TOKEN', 'Invalid header value char');
+  const name = line.slice(0, colon);
+  if (!isToken(name)) return parseError('HPE_INVALID_HEADER_TOKEN', 'Invalid header token');
+
+  let start = colon + 1, end = line.length;
+  while (start < end && isOws(line.charCodeAt(start))) start++;
+  while (end > start && isOws(line.charCodeAt(end - 1))) end--;
+  const value = line.slice(start, end);
+  if (!isFieldValue(value)) return parseError('HPE_INVALID_HEADER_TOKEN', 'Invalid header value char');
+  raw.push(name, value);
+  return null;
+};
+
+export const parseTrailers = (text, raw) => {
+  for (const line of text.split('\r\n')) {
+    const err = parseField(line, raw);
+    if (err) return err;
+  }
+  return null;
+};
+
 export class HTTPParser {
   constructor(maxHeaderSize) {
     this.maxHeaderSize = maxHeaderSize;
@@ -67,6 +91,7 @@ export class HTTPParser {
     this.remaining = 0;
     this.onHeaders = null;
     this.onBody = null;
+    this.onTrailers = null;
     this.onComplete = null;
   }
 
@@ -171,13 +196,16 @@ export class HTTPParser {
           this.complete();
           continue;
         }
-        // trailers are skipped
         const end = findHeadersEnd(buf, pos, len);
         if (end === -1) {
           if (len - pos > this.maxHeaderSize) return parseError('HPE_HEADER_OVERFLOW', 'Header overflow');
           this.pending = buf.subarray(pos);
           return null;
         }
+        const rawTrailers = [];
+        const err = parseTrailers(decodeLatin1(buf, pos, end), rawTrailers);
+        if (err) return err;
+        this.onTrailers(rawTrailers);
         pos = end + 4;
         this.complete();
       } else if (state === BODY_EOF) {
@@ -210,18 +238,9 @@ export class HTTPParser {
     let contentLength = -1, chunked = false, transferEncoding = false, connectionClose = false, connectionKeepAlive = false;
     const raw = info.rawHeaders;
     for (let i = 1; i < lines.length; i++) {
-      const line = lines[i];
-      const colon = line.indexOf(':');
-      if (colon <= 0 || isOws(line.charCodeAt(0)) || line.includes('\r')) return parseError('HPE_INVALID_HEADER_TOKEN', 'Invalid header value char');
-      const name = line.slice(0, colon);
-      if (!isToken(name)) return parseError('HPE_INVALID_HEADER_TOKEN', 'Invalid header token');
-
-      let start = colon + 1, end = line.length;
-      while (start < end && isOws(line.charCodeAt(start))) start++;
-      while (end > start && isOws(line.charCodeAt(end - 1))) end--;
-      const value = line.slice(start, end);
-      if (!isFieldValue(value)) return parseError('HPE_INVALID_HEADER_TOKEN', 'Invalid header value char');
-      raw.push(name, value);
+      const err = parseField(lines[i], raw);
+      if (err) return err;
+      const name = raw[raw.length - 2], value = raw[raw.length - 1];
 
       // framing headers, by length first to skip lowercasing the rest
       const n = name.length;
