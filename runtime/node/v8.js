@@ -1,17 +1,14 @@
-import process from './process.js';
+import { heapUsage } from './process.js';
 import { Buffer } from './buffer.js';
 import { DOMException } from './internal/domexception.js';
 import { errNotBuildingSnapshot } from './internal/errors.js';
 import { validateString } from './internal/validators.js';
 
-// porffor has one heap, measured by the process' resident size
-const heapSizeLimit = 4 * 1024 ** 3;
-
 export const getHeapStatistics = () => {
-  const rss = process.memoryUsage.rss();
+  const [ used, total, limit ] = heapUsage();
   return {
-    total_heap_size: rss, total_heap_size_executable: 0, total_physical_size: rss, total_available_size: heapSizeLimit - rss, used_heap_size: rss,
-    heap_size_limit: heapSizeLimit, malloced_memory: 0, peak_malloced_memory: 0, does_zap_garbage: 0, number_of_native_contexts: 1,
+    total_heap_size: total, total_heap_size_executable: 0, total_physical_size: total, total_available_size: limit - used, used_heap_size: used,
+    heap_size_limit: limit, malloced_memory: 0, peak_malloced_memory: 0, does_zap_garbage: 0, number_of_native_contexts: 1,
     number_of_detached_contexts: 0, total_global_handles_size: 0, used_global_handles_size: 0, external_memory: 0
   };
 };
