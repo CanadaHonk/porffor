@@ -994,6 +994,12 @@ export const __Porffor_regex_parseUnicodeProperty = (): i32 => {
   return 0;
 };
 
+export const __Porffor_regex_isGroupNameChar = (cp: i32, first: boolean): boolean => {
+  if (cp < 128) return Porffor.fastOr(cp == 36, cp == 95, Porffor.fastAnd((cp | 32) >= 97, (cp | 32) <= 122), Porffor.fastAnd(!first, cp >= 48, cp <= 57));
+  if (first) return __Porffor_regex_propHas(32, cp);
+  return Porffor.fastOr(cp == 0x200C, cp == 0x200D) || __Porffor_regex_propHas(31, cp);
+};
+
 // does cp have the binary property, used by group name parsing
 export const __Porffor_regex_propHas = (propIdx: i32, cp: i32): boolean => {
   const saveTop: i32 = __Porffor_regex_rangesTop;
@@ -1104,10 +1110,7 @@ export const __Porffor_regex_parseGroupName = (): any => {
       w = 0; // pos already advanced
       escaped = true;
     }
-    const idOk: boolean = first
-      ? Porffor.fastOr(cp == 36, cp == 95, __Porffor_regex_propHas(32, cp))
-      : Porffor.fastOr(cp == 36, cp == 0x200C, cp == 0x200D, __Porffor_regex_propHas(31, cp));
-    if (!idOk) __Porffor_regex_err('Regex parse: invalid group name');
+    if (!__Porffor_regex_isGroupNameChar(cp, first)) __Porffor_regex_err('Regex parse: invalid group name');
     first = false;
     built = __Porffor_strcat(built, String.fromCodePoint(cp));
     __Porffor_regex_pPos += w;
