@@ -713,21 +713,16 @@ export const __console_dirxml = (obj: any): void => __console_dir(obj);
 
 const countMap = new Map();
 export const __console_count = (label: any): void => {
-  label ??= 'default';
+  label = label === undefined ? 'default' : ecma262.ToString(label);
   const val = (countMap.get(label) ?? 0) + 1;
   countMap.set(label, val);
 
-  __Porffor_consoleIndent();
-  __Porffor_consolePrint(label);
-  Porffor.printStatic(': ');
-  Porffor.c`printf("%.15g", ${val}.val);`;
-  Porffor.printStatic('\n');
+  __Porffor_consolePrintArgs([ label + ': ' + val ]);
 };
 
 export const __console_countReset = (label: any): void => {
-  label ??= 'default';
-  countMap.set(label, -1);
-  __console_count(label);
+  label = label === undefined ? 'default' : ecma262.ToString(label);
+  if (!countMap.delete(label)) __Porffor_consolePrintErr([ "Warning: Count for '" + label + "' does not exist" ]);
 };
 
 const timeMap = new Map();
