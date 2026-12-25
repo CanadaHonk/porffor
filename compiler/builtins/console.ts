@@ -162,7 +162,7 @@ export const __Porffor_printProperty = (obj: any, key: any, colors: boolean, dep
 };
 
 export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleColors(), depth: number = 0): void => {
-  const __Porffor_printArray = (arg: any[]|Uint8Array|Int8Array|Uint8ClampedArray|Uint16Array|Int16Array|Uint32Array|Int32Array|BigUint64Array|BigInt64Array|Float16Array|Float32Array|Float64Array, colors: boolean, length: boolean = false) => {
+  const __Porffor_printArray = (arg: any[]|Uint8Array|Int8Array|Uint8ClampedArray|Uint16Array|Int16Array|Uint32Array|Int32Array|BigUint64Array|BigInt64Array|Float16Array|Float32Array|Float64Array, colors: boolean, depth: number, length: boolean = false) => {
     const arrLen: i32 = arg.length;
     if (length) {
       Porffor.printStatic('(');
@@ -175,7 +175,7 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
     } else if (__Porffor_printEnter(arg)) {
       Porffor.printStatic('[ ');
       for (let i: i32 = 0; i < arrLen; i++) {
-        __Porffor_print(arg[i], colors);
+        __Porffor_print(arg[i], colors, depth);
         if (i != arrLen - 1) Porffor.printStatic(', ');
       }
       Porffor.printStatic(' ]');
@@ -320,7 +320,7 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
       return;
 
     case Porffor.TYPES.array:
-      __Porffor_printArray(arg, colors, false);
+      __Porffor_printArray(arg, colors, depth);
       return;
 
     case Porffor.TYPES.uint8array:
@@ -336,7 +336,7 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
     case Porffor.TYPES.float32array:
     case Porffor.TYPES.float64array:
       __Porffor_printString(Porffor.typeName(Porffor.type(arg)));
-      __Porffor_printArray(arg, colors, true);
+      __Porffor_printArray(arg, colors, depth, true);
       return;
 
     case Porffor.TYPES.sharedarraybuffer:
@@ -411,10 +411,10 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
         if (!first) Porffor.printStatic(', ');
         first = false;
 
-        __Porffor_print(keys[i], colors);
+        __Porffor_print(keys[i], colors, depth);
         if (Porffor.fastOr(Porffor.type(arg) == Porffor.TYPES.map, Porffor.type(arg) == Porffor.TYPES.weakmap)) {
           Porffor.printStatic(' => ');
-          __Porffor_print(vals[i], colors);
+          __Porffor_print(vals[i], colors, depth);
         }
       }
 
