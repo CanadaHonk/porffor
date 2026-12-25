@@ -90,6 +90,24 @@ export const __Porffor_consoleColors = (): boolean => {
   return consoleColors == 1;
 };
 
+// what made an object, undefined for null prototypes
+export const __Porffor_className = (arg: any): any => {
+  let proto: any = __Porffor_object_getPrototype(arg);
+  if (proto === null) return undefined;
+  while (Porffor.type(proto) == Porffor.TYPES.object && proto !== null) {
+    const slot: i32 = __Porffor_object_find(proto, 'constructor', __Porffor_object_hash('constructor'));
+    if (slot != 0 && (__Porffor_object_slotFlags(proto, slot - 1) & 0b0001) == 0) {
+      const constructor: any = __Porffor_object_slotValue(proto, slot - 1);
+      if (Porffor.type(constructor) == Porffor.TYPES.function) {
+        const name: any = __Porffor_funcLut_name(constructor);
+        if (name != '') return name;
+      }
+    }
+    proto = __Porffor_object_getPrototype(proto);
+  }
+  return 'Object';
+};
+
 // values being printed, for cycles
 let printStack: any = 0;
 
@@ -116,6 +134,24 @@ export const __Porffor_printNewline = (depth: number): void => {
   Porffor.printStatic('\n');
   __Porffor_consoleIndent();
   for (let i: i32 = 0; i < depth; i++) Porffor.printStatic('  ');
+};
+
+export const __Porffor_printProperty = (obj: any, key: any, colors: boolean, depth: number): void => {
+  if (Porffor.type(key) == Porffor.TYPES.symbol) __Porffor_printString(Porffor.callThis(__Symbol_prototype_toString, key));
+    else __Porffor_printString(key);
+  Porffor.printStatic(': ');
+
+  const target: any = __Porffor_object_underlying(obj);
+  const slot: i32 = __Porffor_object_find(target, key, __Porffor_object_hash(key)) - 1;
+  if (__Porffor_object_slotFlags(target, slot) & 0b0001) {
+    const get: any = __Porffor_object_slotGetter(target, slot);
+    const set: any = __Porffor_object_slotSetter(target, slot);
+    if (get === undefined) Porffor.printStatic('[Setter]');
+      else if (set === undefined) Porffor.printStatic('[Getter]');
+      else Porffor.printStatic('[Getter/Setter]');
+    return;
+  }
+  __Porffor_print(__Porffor_object_slotValue(target, slot), colors, depth);
 };
 
 export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleColors(), depth: number = 0): void => {
@@ -190,25 +226,27 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
 
     case Porffor.TYPES.object:
       if (arg) {
-        const keys: any[] = Object.keys(arg);
-        if (keys.length == 0) {
+        // enumerable strings and symbols
+        const keys: any[] = __Porffor_object_ownKeys(arg, 0b111);
+        const len: i32 = keys.length;
+        if (len != 0) if (!__Porffor_printEnter(arg)) return;
+
+        const name: any = __Porffor_className(arg);
+        if (name === undefined) Porffor.printStatic('[Object: null prototype] ');
+          else if (name != 'Object') {
+            __Porffor_printString(name);
+            Porffor.printStatic(' ');
+          }
+        if (len == 0) {
           Porffor.printStatic('{}');
           return;
         }
-        if (!__Porffor_printEnter(arg)) return;
 
         Porffor.printStatic('{');
-        const len: i32 = keys.length - 1;
-        for (let i: i32 = 0; i <= len; i++) {
-          const x: any = keys[i];
-
+        for (let i: i32 = 0; i < len; i++) {
+          if (i != 0) Porffor.printStatic(',');
           __Porffor_printNewline(depth + 1);
-          __Porffor_printString(x);
-
-          Porffor.printStatic(': ');
-          __Porffor_print(Porffor.object.get(arg, ecma262.ToPropertyKey(x)), colors, depth + 1);
-
-          if (i != len) Porffor.printStatic(',');
+          __Porffor_printProperty(arg, keys[i], colors, depth + 1);
         }
 
         __Porffor_printNewline(depth);
