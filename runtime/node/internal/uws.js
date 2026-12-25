@@ -12,13 +12,14 @@ int porf_uws_listen(int app, const char *host, int port, const char *path, int f
 void porf_uws_close(int app);
 void porf_uws_ref(int app, int ref);
 void porf_uws_release(int slot);
-void porf_uws_end(int slot, const char *status, size_t status_len, const char **headers, const size_t *header_lens, int header_count, const char *body, size_t body_len, int no_body, double reported, int close);
+int porf_uws_end(int slot, const char *status, size_t status_len, const char **headers, const size_t *header_lens, int header_count, const char *body, size_t body_len, int no_body, double reported, int close);
 void porf_uws_write_head(int slot, const char *status, size_t status_len, const char **headers, const size_t *header_lens, int header_count, double total, int has_body);
 int porf_uws_write(int slot, const char *data, size_t len, double total);
-void porf_uws_finish(int slot, const char *data, size_t len, double total, int close);
+int porf_uws_finish(int slot, const char *data, size_t len, double total, int close);
 void porf_uws_write_continue(int slot);
 void porf_uws_pause(int slot, int pause);
-void porf_uws_conn_write(int conn, const char *data, size_t len);
+int porf_uws_conn_write(int conn, const char *data, size_t len);
+double porf_uws_buffered(int conn);
 void porf_uws_conn_close(int conn, int end);
 int porf_uws_detach(int slot, const char **head, size_t *head_len);
 double porf_uws_receiving(int conn);
@@ -130,7 +131,7 @@ const DATA = 1, ABORTED = 2, WRITABLE = 3, OPEN = 4, CLOSE = 5, CLIENT_ERROR = 6
 const apps = [], contexts = [];
 // per slot: the response, with _uwsData(chunk, last), _uwsAborted() and _uwsWritable()
 const owners = [];
-// per connection: its socket, with _uwsClose() and _uwsClientError(err)
+// per connection: its socket, with _uwsClose(), _uwsWritable() and _uwsClientError(err)
 const conns = [];
 
 // js calling in can have uWebSockets call back (a connection closing): the outer js drains after
@@ -156,13 +157,15 @@ const onEvent = (kind, id, ptr, length, extra) => {
         conns[id] = undefined;
         socket._uwsClose();
       } else if (kind === CLIENT_ERROR) conns[id]._uwsClientError(extra);
-      else if (kind === SNI) conns[id]._uwsSni();
+      else if (kind === WRITABLE) {
+        conns[id]._uwsWritable();
+        if (extra >= 0) owners[extra]?._uwsWritable();
+      } else if (kind === SNI) conns[id]._uwsSni();
       else {
         const owner = owners[id];
         if (!owner) return;
         if (kind === DATA) owner._uwsData(copyBytes(ptr, length), extra === 1);
           else if (kind === ABORTED) owner._uwsAborted();
-          else if (kind === WRITABLE) owner._uwsWritable();
       }
   } catch (err) {
     reportUncaught(err);
@@ -241,9 +244,10 @@ export const release = slot => {
   Porffor.c`porf_uws_release((int)porf_jv_val(${slot}));`;
 };
 
-// noBody: none sent (head, 204, 304), with reported as its length unless -1
+// noBody: none sent, reported is its length unless -1. false if still buffered
 export const end = (slot, status, headers, body, noBody, reported, closeConnection) => {
   const length = typeof body === 'string' ? 0 : body.byteLength;
+  let ok = 1;
   nested++;
   Porffor.c`{
   size_t status_len, body_len = (size_t)porf_jv_val(${length});
@@ -252,12 +256,13 @@ export const end = (slot, status, headers, body, noBody, reported, closeConnecti
   const char *body_data = porf_uws_text(${body}, &body_len, &body_owned, 1);
   porf_uws_pairs pairs;
   porf_uws_pairs_of(${headers}, &pairs);
-  porf_uws_end((int)porf_jv_val(${slot}), status_text, status_len, pairs.ptrs, pairs.lens, pairs.n, body_data, body_len, (int)porf_jv_val(${noBody}), porf_jv_val(${reported}), (int)porf_jv_val(${closeConnection}));
+  ${ok} = porf_uws_end((int)porf_jv_val(${slot}), status_text, status_len, pairs.ptrs, pairs.lens, pairs.n, body_data, body_len, (int)porf_jv_val(${noBody}), porf_jv_val(${reported}), (int)porf_jv_val(${closeConnection}));
   porf_uws_pairs_free(&pairs);
   free(status_owned);
   free(body_owned);
 }`;
   nested--;
+  return ok !== 0;
 };
 
 // total: content-length or -1 for chunked
@@ -274,7 +279,7 @@ export const writeHead = (slot, status, headers, total, hasBody) => {
 }`;
 };
 
-// total: content-length or -1 for chunked, false on backpressure until a WRITABLE event
+// total: content-length or -1 for chunked, false as for end
 export const write = (slot, chunk, total) => {
   const length = typeof chunk === 'string' ? 0 : chunk.byteLength;
   let ok = 1;
@@ -290,15 +295,17 @@ export const write = (slot, chunk, total) => {
 
 export const finish = (slot, chunk, total, closeConnection) => {
   const length = typeof chunk === 'string' ? 0 : chunk.byteLength;
+  let ok = 1;
   nested++;
   Porffor.c`{
   size_t len = (size_t)porf_jv_val(${length});
   char *data_owned = NULL;
   const char *data = porf_uws_text(${chunk}, &len, &data_owned, 1);
-  porf_uws_finish((int)porf_jv_val(${slot}), data, len, porf_jv_val(${total}), (int)porf_jv_val(${closeConnection}));
+  ${ok} = porf_uws_finish((int)porf_jv_val(${slot}), data, len, porf_jv_val(${total}), (int)porf_jv_val(${closeConnection}));
   free(data_owned);
 }`;
   nested--;
+  return ok !== 0;
 };
 
 export const writeContinue = slot => {
@@ -313,16 +320,25 @@ export const ownConn = (conn, socket) => {
   conns[conn] = socket;
 };
 
-// raw bytes onto a connection
+// raw bytes, false as for end
 export const connWrite = (conn, chunk) => {
   const length = typeof chunk === 'string' ? 0 : chunk.byteLength;
+  let ok = 1;
   Porffor.c`{
   size_t len = (size_t)porf_jv_val(${length});
   char *data_owned = NULL;
   const char *data = porf_uws_text(${chunk}, &len, &data_owned, 1);
-  porf_uws_conn_write((int)porf_jv_val(${conn}), data, len);
+  ${ok} = porf_uws_conn_write((int)porf_jv_val(${conn}), data, len);
   free(data_owned);
 }`;
+  return ok !== 0;
+};
+
+// unsent bytes
+export const buffered = conn => {
+  let n = 0;
+  Porffor.c`${n} = porf_uws_buffered((int)porf_jv_val(${conn}));`;
+  return n;
 };
 
 // end: send a fin after what was written, else close at once

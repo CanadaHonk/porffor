@@ -86,7 +86,7 @@ export const serve = options => {
   const app = uws.createApp(true, {
     _uwsConnection(conn) {
       conns.add(conn);
-      return { _uwsClose: () => conns.delete(conn), _uwsClientError() {} };
+      return { _uwsClose: () => conns.delete(conn), _uwsClientError() {}, _uwsWritable() {} };
     },
     _uwsRequest: (socket, slot, method, url, raw, flags, body, host) => onRequest(slot, method, url, raw, flags, body, host)
   });

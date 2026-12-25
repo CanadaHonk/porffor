@@ -1,5 +1,5 @@
 diff --git a/src/HttpContext.h b/src/HttpContext.h
-index e70f4b0..d9196d7 100644
+index e70f4b0..ff96907 100644
 --- a/src/HttpContext.h
 +++ b/src/HttpContext.h
 @@ -33,6 +33,12 @@
@@ -37,7 +37,19 @@ index e70f4b0..d9196d7 100644
              /* Cork this socket */
              ((AsyncSocket<SSL> *) s)->cork();
  
-@@ -276,7 +286,9 @@ private:
+@@ -174,11 +184,6 @@ private:
+                 /* Mark pending request and emit it */
+                 httpResponseData->state = HttpResponseData<SSL>::HTTP_RESPONSE_PENDING;
+ 
+-                /* Mark this response as connectionClose if ancient or connection: close */
+-                if (httpRequest->isAncient() || httpRequest->getHeader("connection").length() == 5) {
+-                    httpResponseData->state |= HttpResponseData<SSL>::HTTP_CONNECTION_CLOSE;
+-                }
+-
+                 /* Select the router based on SNI (only possible for SSL) */
+                 auto *selectedRouter = &httpContextData->router;
+                 if constexpr (SSL) {
+@@ -276,7 +281,9 @@ private:
              /* If we got fullptr that means the parser wants us to close the socket from error (same as calling the errorHandler) */
              if (returnedSocket == FULLPTR) {
                  /* For errors, we only deliver them "at most once". We don't care if they get halfways delivered or not. */
@@ -82,7 +94,7 @@ index a17a1c7..3cbd408 100644
  };
  #endif
 diff --git a/src/HttpParser.h b/src/HttpParser.h
-index f595898..7ce002e 100644
+index f595898..2c4c2d1 100644
 --- a/src/HttpParser.h
 +++ b/src/HttpParser.h
 @@ -48,7 +48,11 @@ std::optional<T *> optional_ptr(T *ptr) {

@@ -692,7 +692,7 @@ S.setTimeout = function (ms, callback) {
 S.close = function (callback) {
   if (!this._listen) {
     if (typeof callback === 'function') this.once('close', () => callback(errServerNotRunning()));
-    nextTick(() => this.emit('close'));
+    this.emit('close');
     return this;
   }
   if (typeof callback === 'function') this.once('close', callback);
@@ -912,6 +912,9 @@ export class _ServerSocket extends EventEmitter {
     this._requests = 0;
     this._requestAt = 0;
     this._idleAt = 0;
+    this._needDrain = false;
+    // callbacks of buffered writes
+    this._held = null;
     this.destroyed = false;
     this.readable = true;
     this.writable = true;
@@ -940,7 +943,7 @@ export class _ServerSocket extends EventEmitter {
   get connecting() { return false; }
   get pending() { return false; }
   get readyState() { return this.destroyed ? 'closed' : 'open'; }
-  get writableLength() { return 0; }
+  get writableLength() { return this.destroyed ? 0 : uws.buffered(this._conn); }
   get writableHighWaterMark() { return 16384; }
 
   address() {
@@ -963,9 +966,38 @@ export class _ServerSocket extends EventEmitter {
     if (this.destroyed) return false;
     const chunk = toChunk(data, typeof encoding === 'string' ? encoding : null);
     this.bytesWritten += byteLength(chunk);
-    uws.connWrite(this._conn, chunk);
-    if (callback) nextTick(callback);
-    return true;
+    const ok = uws.connWrite(this._conn, chunk);
+    if (!ok) this._needDrain = true;
+    if (callback) this._flushed(ok, callback);
+    return ok;
+  }
+
+  // callback(err) once written out
+  _flushed(ok, callback) {
+    if (ok) nextTick(callback);
+      else (this._held ??= []).push(callback);
+  }
+
+  _uwsWritable() {
+    const held = this._held;
+    if (held !== null) {
+      this._held = null;
+      for (const callback of held) nextTick(callback);
+      if (this._httpMessage === null) this._wait();
+    }
+    if (this._needDrain) {
+      this._needDrain = false;
+      this.emit('drain');
+    }
+  }
+
+  // wait keepAliveTimeout at most for the next request
+  _wait() {
+    const server = this.server;
+    if (server.keepAliveTimeout <= 0) return;
+    this._idleAt = performance.now();
+    server._idle.add(this);
+    server._idleTimer ??= setTimeout(idleTimeout, server.keepAliveTimeout + 1000, server).unref();
   }
 
   end(data, encoding, callback) {
@@ -1015,6 +1047,8 @@ export class _ServerSocket extends EventEmitter {
     this.readable = this.writable = false;
     clearTimeout(this._timer);
     this.server._idle.delete(this);
+    if (this._held !== null) for (const callback of this._held) nextTick(callback, errStreamDestroyed('write'));
+    this._held = null;
   }
 }
 
@@ -1069,7 +1103,7 @@ U._uwsAborted = function () {
 };
 
 U._uwsWritable = function () {
-  if (this._needDrain) {
+  if (this._needDrain && !this.finished) {
     this._needDrain = false;
     this.emit('drain');
   }
@@ -1078,13 +1112,10 @@ U._uwsWritable = function () {
 // the slot is reused once both sides are done with it, the connection waits for its next request
 U._maybeRelease = function () {
   if (!this._requestDone || !this._responseDone) return;
-  const socket = this.socket, server = this._server;
+  const socket = this.socket;
   socket._httpMessage = null;
   uws.release(this._slot);
-  if (socket.destroyed || this._closeConnection || server.keepAliveTimeout <= 0) return;
-  socket._idleAt = performance.now();
-  server._idle.add(socket);
-  server._idleTimer ??= setTimeout(idleTimeout, server.keepAliveTimeout + 1000, server).unref();
+  if (!socket.destroyed && !this._closeConnection && socket._held === null) socket._wait();
 };
 
 // keep what uWebSockets writes itself (framing and date) out of the header list
@@ -1151,17 +1182,21 @@ U.write = function (chunk, encoding, callback) {
     return false;
   }
   if (!this._header) this._implicitHeader();
-  if (callback) nextTick(callback);
-  if (!this._hasBody || chunk == null || byteLength(chunk) === 0) return true;
+  if (!this._hasBody || chunk == null || byteLength(chunk) === 0) {
+    if (callback) nextTick(callback);
+    return true;
+  }
 
   this._bytesWritten += byteLength(chunk);
   if (this._buffered !== null) {
     this._buffered.push(toChunk(chunk, encoding));
+    if (callback) nextTick(callback);
     return true;
   }
   this.flushHeaders();
   const ok = uws.write(this._slot, toChunk(chunk, encoding), this._total);
   if (!ok) this._needDrain = true;
+  if (callback) this.socket._flushed(ok, callback);
   return ok;
 };
 
@@ -1186,22 +1221,30 @@ U.end = function (chunk, encoding, callback) {
   this._bytesWritten += byteLength(body);
   this.finished = true;
   this._responseDone = true;
-  if (this._headerSent) uws.finish(this._slot, body, this._total, this._closeConnection);
-    else uws.end(this._slot, this._status, this._list, body, !this._hasBody, this._total, this._closeConnection);
+  const ok = this._headerSent ? uws.finish(this._slot, body, this._total, this._closeConnection) :
+    uws.end(this._slot, this._status, this._list, body, !this._hasBody, this._total, this._closeConnection);
   this._headerSent = true;
+  if (!ok) this.socket._flushed(false, err => this._sent(err));
   this._maybeRelease();
   nextTick(() => {
     // drop an unread body like node's _dump, and end a bodiless request once anything listens for that
     const req = this.req;
     if (!req._consuming && (!req.complete || req.listenerCount('end') + req.listenerCount('close') > 0)) req._dump();
+    if (ok) this._sent();
+  });
+  return this;
+};
+
+// the response is out or its connection closed
+U._sent = function (err) {
+  if (!err) {
     this.emit('prefinish');
     this._finishEmitted = true;
     this.emit('finish');
-    this.destroyed = true;
-    this._closed = true;
-    this.emit('close');
-  });
-  return this;
+  }
+  this.destroyed = true;
+  this._closed = true;
+  this.emit('close');
 };
 
 U.writeContinue = function (callback) {
@@ -1219,7 +1262,7 @@ U.destroy = function (err) {
 
 U.cork = U.uncork = function () {};
 
-for (const name of [ '_uwsData', '_uwsAborted', '_uwsWritable', '_maybeRelease' ]) R[name] = U[name];
+for (const name of [ '_uwsData', '_uwsAborted', '_uwsWritable', '_maybeRelease', '_sent' ]) R[name] = U[name];
 // responses made outside a server keep the net versions
 for (const name of [ '_storeHeader', 'flushHeaders', 'write', 'end', 'writeContinue', 'destroy', 'cork', 'uncork' ]) {
   const net = R[name], uw = U[name];
