@@ -1,84 +1,170 @@
-// fs.watch and fs.watchFile, both polling stat on a timer
+// fs.watch on uv_fs_event, fs.watchFile on uv_fs_poll
+import { Buffer } from '../../buffer.js';
 import { EventEmitter } from '../../events.js';
 import { basename, join, resolve } from '../../path.js';
-import { setInterval, clearInterval } from '../../timers.js';
 import { nextTick } from '../loop.js';
 import { validateFunction } from '../validators.js';
+import * as uv from '../uv.js';
 import * as binding from './binding.js';
-import { Stats, getOptions, getValidatedPath } from './utils.js';
+import { getOptions, getValidatedPath, statsFrom } from './utils.js';
 
-// what changes when an entry is modified
-const statKey = stats => `${stats.ino} ${stats.mode} ${stats.size} ${stats.mtimeMs} ${stats.ctimeMs}`;
+Porffor.c`
+static void porf_fs_event_cb(uv_fs_event_t *h, const char *name, i32 events, i32 status) {
+  const size_t len = name ? strlen(name) : 0;
+  char *data = NULL;
+  if (len) memcpy(data = malloc(len), name, len);
+  porf_uv_push(PORF_UV_FS_EVENT, PORF_UV_ID(h), status ? status : events, data, len);
+}
 
-// stats by path relative to the watched one, with what is under it when it is a directory
-const snapshot = (path, recursive) => {
-  const stats = binding.tryStat(path);
-  if (stats === undefined) return null;
-  const out = new Map([ [ '', stats ] ]);
-  const walk = (dir, prefix) => {
-    let names;
-    try {
-      [ names ] = binding.readdir(dir);
-    } catch {
-      return;
-    }
-    for (const name of names) {
-      const child = binding.tryStat(join(dir, name), true);
-      if (child === undefined) continue;
-      out.set(prefix + name, child);
-      if (recursive && child.isDirectory()) walk(join(dir, name), `${prefix}${name}/`);
-    }
-  };
-  if (stats.isDirectory()) walk(path, '');
-  return out;
+// the current stat then the previous
+static void porf_fs_poll_cb(uv_fs_poll_t *h, i32 status, const uv_stat_t *prev, const uv_stat_t *curr) {
+  i64 *stats = malloc(sizeof(i64) * 36);
+  porf_fs_stat_out(curr, stats);
+  porf_fs_stat_out(prev, stats + 18);
+  porf_uv_push(PORF_UV_FS_POLL, PORF_UV_ID(h), status, (char*)stats, 0);
+}
+`;
+
+const RENAME = 1;
+
+// only macos and windows watch a whole tree with one handle
+const watchesTrees = () => {
+  let out = 0;
+  Porffor.c`#ifdef __APPLE__
+${out} = 1;
+#endif`;
+  return out === 1;
+};
+
+const eventNew = id => {
+  let p = 0;
+  Porffor.c`{
+  porf_uv_handle *h = porf_uv_new(porf_jv_val(${id}));
+  uv_fs_event_init(porf_uv_loop, &h->h.fs_event);
+  ${p} = (f64)(u64)h;
+}`;
+  return p;
+};
+
+const eventStart = (handle, path, recursive) => {
+  let err = 0;
+  Porffor.c`{
+  char *s = porf_node_bytes(${path}, NULL);
+  ${err} = uv_fs_event_start(&PORF_UV_H(${handle})->h.fs_event, porf_fs_event_cb, s, porf_jv_val(${recursive}) ? UV_FS_EVENT_RECURSIVE : 0);
+  free(s);
+}`;
+  return err;
+};
+
+const pollNew = id => {
+  let p = 0;
+  Porffor.c`{
+  porf_uv_handle *h = porf_uv_new(porf_jv_val(${id}));
+  uv_fs_poll_init(porf_uv_loop, &h->h.fs_poll);
+  ${p} = (f64)(u64)h;
+}`;
+  return p;
+};
+
+const pollStart = (handle, path, interval) => {
+  Porffor.c`{
+  char *s = porf_node_bytes(${path}, NULL);
+  uv_fs_poll_start(&PORF_UV_H(${handle})->h.fs_poll, porf_fs_poll_cb, s, (u32)porf_jv_val(${interval}));
+  free(s);
+}`;
+};
+
+const freeStats = p => {
+  Porffor.c`free((void*)(u64)porf_jv_val(${p}));`;
 };
 
 class FSWatcher extends EventEmitter {
-  #timer;
+  #path;
+  #encoding;
+  // directories under path need their own handles
+  #tree;
+  // by path relative to the watched one
+  #handles = new Map();
+  #closed = false;
 
-  constructor(path, persistent, recursive) {
+  constructor(path, persistent, recursive, encoding) {
     super();
-    let prev = snapshot(path, recursive);
-    if (prev === null) throw Object.assign(binding.uvException(2, 'watch', path), { filename: path });
-    const isDir = prev.get('').isDirectory();
-    const name = rel => isDir ? rel : basename(path);
-    this.#timer = setInterval(() => {
-      const curr = snapshot(path, recursive);
-      if (curr === null) {
-        this.emit('change', 'rename', name(''));
-        if (!isDir) return this.close();
-        prev = new Map();
-        return;
-      }
-      const changes = [];
-      for (const [ rel, stats ] of curr) {
-        if (rel === '' && isDir) continue;
-        const old = prev.get(rel);
-        if (!old || old.ino !== stats.ino) changes.push([ 'rename', rel ]);
-          else if (!stats.isDirectory() && statKey(old) !== statKey(stats)) changes.push([ 'change', rel ]);
-      }
-      for (const rel of prev.keys()) if (!curr.has(rel)) changes.push([ 'rename', rel ]);
-      prev = curr;
-      // a listener may close the watcher
-      for (const [ type, rel ] of changes) if (this.#timer !== null) this.emit('change', type, name(rel));
-    }, 50);
-    if (!persistent) this.#timer.unref();
+    this.#path = path;
+    this.#encoding = encoding;
+    this.#tree = recursive && !watchesTrees();
+    const err = this.#start('', recursive && !this.#tree);
+    if (err) throw this.#error(err);
+    if (this.#tree) this.#addTree('', false);
+    if (!persistent) this.unref();
+  }
+
+  #error(err) {
+    return Object.assign(binding.uvException(-err, 'watch', this.#path), { filename: this.#path });
+  }
+
+  #start(rel, recursive) {
+    const handle = eventNew(uv.register((kind, status, name) => {
+      if (kind === uv.FS_EVENT && !this.#closed) this.#onEvent(rel, status, name);
+    }));
+    const err = eventStart(handle, join(this.#path, rel), recursive);
+    if (err) uv.close(handle);
+      else this.#handles.set(rel, handle);
+    return err;
+  }
+
+  #onEvent(dir, status, name) {
+    if (status < 0) {
+      this.close();
+      return this.emit('error', this.#error(status));
+    }
+    const event = status & RENAME ? 'rename' : 'change';
+    if (name !== null) name = Buffer.from(name.buffer);
+    if (!this.#tree) return this.#report(event, name);
+
+    // a removed directory reports itself too
+    if (dir !== '' && binding.tryStat(join(this.#path, dir)) === undefined) return this.#removeTree(dir);
+    const rel = join(dir, name.toString());
+    this.#report(event, Buffer.from(rel));
+    if (event === 'rename' && !this.#closed) this.#addTree(rel, true);
+  }
+
+  #report(event, name) {
+    this.emit('change', event, name === null || this.#encoding === 'buffer' ? name : name.toString(this.#encoding ?? 'utf8'));
+  }
+
+  #removeTree(rel) {
+    for (const [ dir, handle ] of this.#handles) {
+      if (dir !== rel && !dir.startsWith(`${rel}/`)) continue;
+      uv.close(handle);
+      this.#handles.delete(dir);
+    }
+  }
+
+  // watches rel and directories under it, reporting new entries
+  #addTree(rel, report) {
+    const path = join(this.#path, rel);
+    if (!binding.tryStat(path, true)?.isDirectory() || (rel !== '' && (this.#handles.has(rel) || this.#start(rel, false)))) return;
+    for (const name of binding.readdir(path)[0]) {
+      const child = join(rel, name);
+      if (report) this.#report('rename', Buffer.from(child));
+      this.#addTree(child, report);
+    }
   }
 
   close() {
-    if (this.#timer === null) return;
-    clearInterval(this.#timer);
-    this.#timer = null;
+    if (this.#closed) return;
+    this.#closed = true;
+    for (const handle of this.#handles.values()) uv.close(handle);
     nextTick(() => this.emit('close'));
   }
 
   ref() {
-    this.#timer?.ref();
+    if (!this.#closed) for (const handle of this.#handles.values()) uv.ref(handle);
     return this;
   }
 
   unref() {
-    this.#timer?.unref();
+    if (!this.#closed) for (const handle of this.#handles.values()) uv.unref(handle);
     return this;
   }
 }
@@ -86,43 +172,45 @@ class FSWatcher extends EventEmitter {
 export function watch(filename, options, listener) {
   if (typeof options === 'function') listener = options;
   options = getOptions(options);
-  const watcher = new FSWatcher(String(getValidatedPath(filename)), options.persistent ?? true, !!options.recursive);
+  const { signal } = options;
+  const watcher = new FSWatcher(String(getValidatedPath(filename)), options.persistent ?? true, !!options.recursive, options.encoding);
   if (listener) watcher.on('change', listener);
-  options.signal?.addEventListener('abort', () => watcher.close(), { once: true });
+  if (signal?.aborted) nextTick(() => watcher.close());
+    else signal?.addEventListener('abort', () => watcher.close(), { once: true });
   return watcher;
 }
 
-const zero = new Stats(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-
-// emits (curr, prev) when stat changes between polls
+// a missing file is all zero
 class StatWatcher extends EventEmitter {
-  #timer;
+  #handle;
+  #stopped = false;
 
-  constructor(path, interval, persistent) {
+  constructor(path, interval, persistent, bigint) {
     super();
-    let prev = binding.tryStat(path) ?? zero;
-    // a missing file reports once, all zero
-    if (prev === zero) nextTick(() => this.emit('change', zero, zero));
-    this.#timer = setInterval(() => {
-      const curr = binding.tryStat(path) ?? zero;
-      if (statKey(curr) !== statKey(prev)) this.emit('change', curr, prev);
-      prev = curr;
-    }, interval);
-    if (!persistent) this.#timer.unref();
+    this.#handle = pollNew(uv.register((kind, status, p) => {
+      if (kind !== uv.FS_POLL) return;
+      const stats = binding.numbersAt(p, bigint, 36);
+      freeStats(p);
+      if (!this.#stopped) this.emit('change', statsFrom(stats.subarray(0, 18)), statsFrom(stats.subarray(18)));
+    }));
+    pollStart(this.#handle, path, interval);
+    if (!persistent) this.unref();
   }
 
   stop() {
-    clearInterval(this.#timer);
+    if (this.#stopped) return;
+    this.#stopped = true;
+    uv.close(this.#handle);
     nextTick(() => this.emit('stop'));
   }
 
   ref() {
-    this.#timer.ref();
+    if (!this.#stopped) uv.ref(this.#handle);
     return this;
   }
 
   unref() {
-    this.#timer.unref();
+    if (!this.#stopped) uv.unref(this.#handle);
     return this;
   }
 }
@@ -138,7 +226,7 @@ export function watchFile(filename, options, listener) {
   validateFunction(listener, 'listener');
   let watcher = statWatchers.get(path);
   if (watcher === undefined) {
-    watcher = new StatWatcher(path, options?.interval ?? 5007, options?.persistent ?? true);
+    watcher = new StatWatcher(path, options?.interval ?? 5007, options?.persistent ?? true, !!options?.bigint);
     statWatchers.set(path, watcher);
   }
   watcher.on('change', listener);

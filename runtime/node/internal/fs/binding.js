@@ -1,32 +1,30 @@
-// fs syscalls: each validates its arguments then runs inline without a callback, else on the threadpool calling cb(err, value)
+// fs on libuv: blocking without a callback, else on the threadpool
 import '../../c-helpers.js';
 import { Buffer } from '../../buffer.js';
-import { queueWork } from '../loop.js';
-import { setImmediate } from '../../timers.js';
+import { nextTick } from '../loop.js';
+import { register, release } from '../uv.js';
 import { adoptBytes, adoptString, errnoError } from '../bytes.js';
-import { errOutOfRange, systemError } from '../errors.js';
+import { errInvalidArgType, errOutOfRange, systemError } from '../errors.js';
 import { parseFileMode, validateBuffer, validateInteger } from '../validators.js';
-import { StatFs, getValidatedFd, getValidatedPath, statsFrom, stringToFlags, toUnixTimestamp } from './utils.js';
+import { StatFs, constants, getValidatedFd, getValidatedPath, statsFrom, stringToFlags, toUnixTimestamp } from './utils.js';
 
 Porffor.c`
-#include <dirent.h>
-#ifdef __APPLE__
-#include <sys/mount.h>
-#else
-#include <sys/vfs.h>
-#endif
-
+// from READFILE on, several calls in one job
 enum {
-  PORF_FS_OPEN = 1, PORF_FS_CLOSE, PORF_FS_READ, PORF_FS_WRITE, PORF_FS_STAT, PORF_FS_LSTAT, PORF_FS_FSTAT, PORF_FS_READFILE, PORF_FS_WRITEFILE,
-  PORF_FS_UNLINK, PORF_FS_RMDIR, PORF_FS_RM, PORF_FS_RENAME, PORF_FS_SYMLINK, PORF_FS_LINK, PORF_FS_READLINK, PORF_FS_REALPATH, PORF_FS_CHMOD,
-  PORF_FS_CHOWN, PORF_FS_FCHOWN, PORF_FS_LCHOWN, PORF_FS_ACCESS, PORF_FS_MKDIR, PORF_FS_MKDIRP, PORF_FS_MKDTEMP, PORF_FS_READDIR, PORF_FS_FSYNC,
-  PORF_FS_COPYFILE, PORF_FS_UTIMES, PORF_FS_FUTIMES, PORF_FS_FCHMOD, PORF_FS_FTRUNCATE, PORF_FS_LUTIMES, PORF_FS_LCHMOD, PORF_FS_STATFS
+  PORF_FS_OPEN = 1, PORF_FS_CLOSE, PORF_FS_READ, PORF_FS_WRITE, PORF_FS_STAT, PORF_FS_LSTAT, PORF_FS_FSTAT, PORF_FS_UNLINK, PORF_FS_RMDIR,
+  PORF_FS_RENAME, PORF_FS_SYMLINK, PORF_FS_LINK, PORF_FS_READLINK, PORF_FS_REALPATH, PORF_FS_CHMOD, PORF_FS_FCHMOD, PORF_FS_CHOWN, PORF_FS_FCHOWN,
+  PORF_FS_LCHOWN, PORF_FS_ACCESS, PORF_FS_MKDIR, PORF_FS_MKDTEMP, PORF_FS_SCANDIR, PORF_FS_OPENDIR, PORF_FS_READDIR, PORF_FS_CLOSEDIR, PORF_FS_FSYNC,
+  PORF_FS_FDATASYNC, PORF_FS_FTRUNCATE, PORF_FS_COPYFILE, PORF_FS_UTIMES, PORF_FS_FUTIMES, PORF_FS_LUTIMES, PORF_FS_STATFS,
+  PORF_FS_READFILE, PORF_FS_WRITEFILE, PORF_FS_MKDIRP, PORF_FS_RM
 };
 
 typedef struct {
-  i32 kind, fd, flags, mode, err;
+  uv_fs_t req;
+  i32 kind, id, fd, flags, mode, opened;
   char *path, *path2;
-  u8 *buf;
+  uv_buf_t buf, *bufs;
+  u32 nbufs;
+  uv_dir_t *dir;
   i64 len, pos, result;
   f64 atime, mtime;
   char *data;
@@ -34,236 +32,206 @@ typedef struct {
   i64 stat[18];
 } porf_fs_op;
 
-static void porf_fs_stat_out(const struct stat *st, i64 *o) {
+static void porf_fs_stat_out(const uv_stat_t *st, i64 *o) {
   o[0] = st->st_dev; o[1] = st->st_mode; o[2] = st->st_nlink; o[3] = st->st_uid; o[4] = st->st_gid; o[5] = st->st_rdev;
   o[6] = st->st_blksize; o[7] = st->st_ino; o[8] = st->st_size; o[9] = st->st_blocks;
-#ifdef __APPLE__
-  o[10] = st->st_atimespec.tv_sec; o[11] = st->st_atimespec.tv_nsec;
-  o[12] = st->st_mtimespec.tv_sec; o[13] = st->st_mtimespec.tv_nsec;
-  o[14] = st->st_ctimespec.tv_sec; o[15] = st->st_ctimespec.tv_nsec;
-  o[16] = st->st_birthtimespec.tv_sec; o[17] = st->st_birthtimespec.tv_nsec;
-#else
   o[10] = st->st_atim.tv_sec; o[11] = st->st_atim.tv_nsec;
   o[12] = st->st_mtim.tv_sec; o[13] = st->st_mtim.tv_nsec;
   o[14] = st->st_ctim.tv_sec; o[15] = st->st_ctim.tv_nsec;
-  o[16] = st->st_ctim.tv_sec; o[17] = st->st_ctim.tv_nsec;
-#endif
+  o[16] = st->st_birthtim.tv_sec; o[17] = st->st_birthtim.tv_nsec;
 }
 
-static i64 porf_fs_write_all(i32 fd, const u8 *buf, size_t len) {
-  size_t done = 0;
-  while (done < len) {
-    const ssize_t n = write(fd, buf + done, len - done);
+static i32 porf_fs_readfile(porf_fs_op *o) {
+  uv_fs_t *r = &o->req;
+  i32 fd = o->fd;
+  if (o->path && (fd = uv_fs_open(NULL, r, o->path, o->flags, o->mode, NULL)) < 0) return fd;
+  o->opened = 1;
+  i32 err = uv_fs_fstat(NULL, r, fd, NULL);
+  const u64 size = (r->statbuf.st_mode & S_IFMT) == S_IFREG ? r->statbuf.st_size : 0;
+  if (!err && size > 2147483647) err = UV_EFBIG;
+  if (!err) {
+    // an extra byte so the next read sees the end
+    size_t cap = size ? size + 1 : 65536;
+    o->data = malloc(cap);
+    for (;;) {
+      if (o->data_len == cap) o->data = realloc(o->data, cap *= 2);
+      const size_t left = cap - o->data_len;
+      const uv_buf_t buf = uv_buf_init(o->data + o->data_len, left > 1 << 30 ? 1 << 30 : left);
+      const i32 n = uv_fs_read(NULL, r, fd, &buf, 1, -1, NULL);
+      if (n < 0) err = n;
+      if (n <= 0) break;
+      o->data_len += n;
+    }
+  }
+  if (o->path) uv_fs_close(NULL, r, fd, NULL);
+  return err;
+}
+
+static i32 porf_fs_writefile(porf_fs_op *o) {
+  uv_fs_t *r = &o->req;
+  i32 fd = o->fd, err = 0;
+  if (o->path && (fd = uv_fs_open(NULL, r, o->path, o->flags, o->mode, NULL)) < 0) return fd;
+  o->opened = 1;
+  for (size_t done = 0; done < o->buf.len;) {
+    const size_t left = o->buf.len - done;
+    const uv_buf_t buf = uv_buf_init(o->buf.base + done, left > 1 << 30 ? 1 << 30 : left);
+    const i32 n = uv_fs_write(NULL, r, fd, &buf, 1, -1, NULL);
     if (n < 0) {
-      if (errno == EINTR) continue;
-      return -1;
+      err = n;
+      break;
     }
     done += n;
   }
-  return (i64)done;
+  if (o->path) {
+    const i32 closed = uv_fs_close(NULL, r, fd, NULL);
+    if (!err) err = closed;
+  }
+  return err;
 }
 
-static i32 porf_fs_copy(const char *from, const char *to, i32 excl) {
-  const i32 in = open(from, O_RDONLY | O_CLOEXEC);
-  if (in < 0) return errno;
-  struct stat st, dst;
-  i32 err = 0, out = -1;
-  if (fstat(in, &st) != 0) err = errno;
-    else if (S_ISDIR(st.st_mode)) err = EISDIR;
-    else if ((out = open(to, O_WRONLY | O_CREAT | O_CLOEXEC | (excl ? O_EXCL : 0), st.st_mode & 07777)) < 0) err = errno;
-    else if (fstat(out, &dst) != 0) err = errno;
-    else if (dst.st_dev == st.st_dev && dst.st_ino == st.st_ino) goto done;
-    else if (ftruncate(out, 0) != 0 || fchmod(out, st.st_mode & 07777) != 0) err = errno;
-  if (!err) {
-    char buf[65536];
-    for (;;) {
-      const ssize_t n = read(in, buf, sizeof(buf));
-      if (n == 0) break;
-      if (n < 0 || porf_fs_write_all(out, (u8*)buf, n) < 0) {
-        err = errno;
-        break;
-      }
-    }
-  }
-done:
-  close(in);
-  if (out >= 0 && close(out) != 0 && !err) err = errno;
-  return err;
+// 1 for a directory, 0 otherwise, or an error
+static i32 porf_fs_is_dir(uv_fs_t *r, const char *path) {
+  const i32 err = uv_fs_stat(NULL, r, path, NULL);
+  return err ? err : (r->statbuf.st_mode & S_IFMT) == S_IFDIR;
 }
 
 // the first directory made goes in data, none when it all existed
 static i32 porf_fs_mkdirp(porf_fs_op *o) {
+  uv_fs_t *r = &o->req;
   char *path = o->path;
-  struct stat st;
-  if (stat(path, &st) == 0) return S_ISDIR(st.st_mode) ? 0 : EEXIST;
-  if (!*path) return ENOENT;
+  const i32 dir = porf_fs_is_dir(r, path);
+  if (dir >= 0) return dir ? 0 : UV_EEXIST;
+  if (!*path) return UV_ENOENT;
   for (char *p = path + 1;; p++) {
     if (*p != '/' && *p) continue;
     const char c = *p;
     *p = 0;
-    if (mkdir(path, (mode_t)o->mode) == 0) {
-      if (!o->data) {
-        o->data_len = strlen(path);
-        memcpy(o->data = malloc(o->data_len), path, o->data_len);
+    const i32 err = uv_fs_mkdir(NULL, r, path, o->mode, NULL);
+    if (err == 0) {
+      if (!o->data) o->data = strdup(path);
+    } else {
+      const i32 file = porf_fs_is_dir(r, path) == 0;
+      if (err != UV_EEXIST || file) {
+        *p = c;
+        return !file ? err : c || err == UV_ENOENT ? UV_ENOTDIR : UV_EEXIST;
       }
-    } else if (errno != EEXIST) {
-      *p = c;
-      return errno == ENOENT && stat(path, &st) == 0 && !S_ISDIR(st.st_mode) ? ENOTDIR : errno;
-    } else if (stat(path, &st) == 0 && !S_ISDIR(st.st_mode)) {
-      *p = c;
-      return c ? ENOTDIR : EEXIST;
     }
     *p = c;
     if (!c) return 0;
   }
 }
 
-// entries as <u8 type><name>\\0, type being the S_IF* bits >> 12
-static i32 porf_fs_readdir(porf_fs_op *o) {
-  DIR *d = opendir(o->path);
-  if (!d) return errno;
-  size_t cap = 1024, len = 0;
-  char *out = malloc(cap);
-  struct dirent *e;
-  for (;;) {
-    errno = 0;
-    if (!(e = readdir(d))) break;
-    if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-    u8 type = e->d_type;
-    struct stat st;
-    if (type == DT_UNKNOWN && fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0) type = (st.st_mode & S_IFMT) >> 12;
-    const size_t n = strlen(e->d_name);
-    if (len + n + 2 > cap) out = realloc(out, cap = (cap + n + 2) * 2);
-    out[len] = type;
-    memcpy(out + len + 1, e->d_name, n + 1);
-    len += n + 2;
+static i32 porf_fs_rm(const char *path, i32 recursive) {
+  uv_fs_t r;
+  i32 err = uv_fs_lstat(NULL, &r, path, NULL);
+  if (err) return err;
+  if ((r.statbuf.st_mode & S_IFMT) != S_IFDIR) return uv_fs_unlink(NULL, &r, path, NULL);
+  if (!recursive) return UV_EISDIR;
+  if ((err = uv_fs_scandir(NULL, &r, path, 0, NULL)) < 0) return err;
+
+  uv_dirent_t e;
+  err = 0;
+  while (!err && uv_fs_scandir_next(&r, &e) == 0) {
+    char *child = malloc(strlen(path) + strlen(e.name) + 2);
+    sprintf(child, "%s/%s", path, e.name);
+    err = porf_fs_rm(child, 1);
+    free(child);
   }
-  const i32 err = errno;
-  closedir(d);
-  o->data = out;
-  o->data_len = len;
-  return err;
+  uv_fs_req_cleanup(&r);
+  return err ? err : uv_fs_rmdir(NULL, &r, path, NULL);
 }
 
-static void porf_fs_time(f64 t, struct timespec *ts) {
-  const f64 s = floor(t);
-  ts->tv_sec = (time_t)s;
-  ts->tv_nsec = (long)((t - s) * 1e9);
-}
-
-static void porf_fs_run(void *arg) {
+static void porf_fs_job(void *arg) {
   porf_fs_op *o = arg;
-  i64 r = 0;
-  i32 err = 0;
-  struct stat st;
   switch (o->kind) {
-    case PORF_FS_OPEN: r = open(o->path, o->flags | O_CLOEXEC, (mode_t)o->mode); break;
-    case PORF_FS_CLOSE: r = close(o->fd); break;
-    case PORF_FS_READ:
-      do r = o->pos >= 0 ? pread(o->fd, o->buf, o->len, o->pos) : read(o->fd, o->buf, o->len);
-      while (r < 0 && errno == EINTR);
-      break;
-    case PORF_FS_WRITE:
-      do r = o->pos >= 0 ? pwrite(o->fd, o->buf, o->len, o->pos) : write(o->fd, o->buf, o->len);
-      while (r < 0 && errno == EINTR);
-      break;
-    case PORF_FS_STAT: case PORF_FS_LSTAT: case PORF_FS_FSTAT:
-      r = o->kind == PORF_FS_FSTAT ? fstat(o->fd, &st) : o->kind == PORF_FS_LSTAT ? lstat(o->path, &st) : stat(o->path, &st);
-      if (r == 0) porf_fs_stat_out(&st, o->stat);
-      break;
-    // mode becomes 1 once the file is open
-    case PORF_FS_READFILE: {
-      const i32 fd = o->path ? open(o->path, o->flags | O_CLOEXEC) : dup(o->fd);
-      FILE *f = fd < 0 ? NULL : fdopen(fd, "rb");
-      o->mode = f != NULL;
-      if (!f) r = -1;
-        else if (fstat(fd, &st) == 0 && (S_ISDIR(st.st_mode) || (S_ISREG(st.st_mode) && st.st_size > 2147483647))) {
-          fclose(f);
-          r = -1;
-          errno = S_ISDIR(st.st_mode) ? EISDIR : EFBIG;
-        } else {
-          o->data = porf_node_slurp(f, &o->data_len);
-          if (ferror(f)) r = -1;
-          const i32 e = errno;
-          fclose(f);
-          errno = e;
-        }
-      break;
-    }
-    case PORF_FS_WRITEFILE: {
-      const i32 fd = o->path ? open(o->path, o->flags | O_CLOEXEC, (mode_t)o->mode) : o->fd;
-      o->mode = fd >= 0;
-      if (fd < 0) {
-        r = -1;
-        break;
-      }
-      r = porf_fs_write_all(fd, o->buf, o->len);
-      if (o->path) {
-        const i32 e = errno;
-        if (close(fd) != 0 && r >= 0) r = -1;
-          else errno = e;
-      }
-      break;
-    }
-    case PORF_FS_UNLINK: r = unlink(o->path); break;
-    case PORF_FS_RMDIR: r = rmdir(o->path); break;
-    case PORF_FS_RM: err = porf_node_rm(o->path, o->flags); break;
-    case PORF_FS_RENAME: r = rename(o->path, o->path2); break;
-    case PORF_FS_SYMLINK: r = symlink(o->path, o->path2); break;
-    case PORF_FS_LINK: r = link(o->path, o->path2); break;
-    case PORF_FS_READLINK: {
-      char buf[4096];
-      const ssize_t n = readlink(o->path, buf, sizeof(buf));
-      if (n < 0) r = -1;
-        else memcpy(o->data = malloc(o->data_len = n), buf, n);
-      break;
-    }
-    case PORF_FS_REALPATH:
-      o->data = realpath(o->path, NULL);
-      if (o->data) o->data_len = strlen(o->data);
-        else r = -1;
-      break;
-    case PORF_FS_CHMOD: r = chmod(o->path, (mode_t)o->mode); break;
-    case PORF_FS_LCHMOD: r = fchmodat(AT_FDCWD, o->path, (mode_t)o->mode, AT_SYMLINK_NOFOLLOW); break;
-    case PORF_FS_CHOWN: r = chown(o->path, (uid_t)o->flags, (gid_t)o->mode); break;
-    case PORF_FS_FCHOWN: r = fchown(o->fd, (uid_t)o->flags, (gid_t)o->mode); break;
-    case PORF_FS_FCHMOD: r = fchmod(o->fd, (mode_t)o->mode); break;
-    case PORF_FS_FTRUNCATE: r = ftruncate(o->fd, (off_t)o->len); break;
-    case PORF_FS_LCHOWN: r = lchown(o->path, (uid_t)o->flags, (gid_t)o->mode); break;
-    case PORF_FS_ACCESS: r = access(o->path, o->mode); break;
-    case PORF_FS_MKDIR: r = mkdir(o->path, (mode_t)o->mode); break;
-    case PORF_FS_MKDIRP: err = porf_fs_mkdirp(o); break;
-    case PORF_FS_MKDTEMP:
-      if (mkdtemp(o->path)) memcpy(o->data = malloc(o->data_len = strlen(o->path)), o->path, o->data_len);
-        else r = -1;
-      break;
-    case PORF_FS_READDIR: err = porf_fs_readdir(o); break;
-    case PORF_FS_FSYNC: r = fsync(o->fd); break;
-    case PORF_FS_COPYFILE: err = porf_fs_copy(o->path, o->path2, o->flags & 1); break;
-    case PORF_FS_UTIMES: case PORF_FS_FUTIMES: case PORF_FS_LUTIMES: {
-      struct timespec ts[2];
-      porf_fs_time(o->atime, &ts[0]);
-      porf_fs_time(o->mtime, &ts[1]);
-      r = o->kind == PORF_FS_FUTIMES ? futimens(o->fd, ts) : utimensat(AT_FDCWD, o->path, ts, o->kind == PORF_FS_LUTIMES ? AT_SYMLINK_NOFOLLOW : 0);
-      break;
-    }
-    // type, bsize, frsize, blocks, bfree, bavail, files, ffree
-    case PORF_FS_STATFS: {
-      struct statfs sf;
-      r = statfs(o->path, &sf);
-      if (r != 0) break;
-      i64 *f = o->stat;
-      f[0] = sf.f_type; f[1] = sf.f_bsize; f[3] = sf.f_blocks; f[4] = sf.f_bfree; f[5] = sf.f_bavail; f[6] = sf.f_files; f[7] = sf.f_ffree;
-#ifdef __APPLE__
-      f[2] = sf.f_bsize;
-#else
-      f[2] = sf.f_frsize;
-#endif
-      break;
-    }
+    case PORF_FS_READFILE: o->result = porf_fs_readfile(o); break;
+    case PORF_FS_WRITEFILE: o->result = porf_fs_writefile(o); break;
+    case PORF_FS_MKDIRP: o->result = porf_fs_mkdirp(o); break;
+    case PORF_FS_RM: o->result = porf_fs_rm(o->path, o->flags); break;
   }
-  o->result = err ? -1 : r;
-  o->err = err ? err : r < 0 ? errno : 0;
+}
+
+// blocks without a callback
+static i32 porf_fs_call(porf_fs_op *o, uv_fs_cb cb) {
+  uv_loop_t *l = porf_uv_loop;
+  uv_fs_t *r = &o->req;
+  switch (o->kind) {
+    case PORF_FS_OPEN: return uv_fs_open(l, r, o->path, o->flags, o->mode, cb);
+    case PORF_FS_CLOSE: return uv_fs_close(l, r, o->fd, cb);
+    case PORF_FS_READ: return uv_fs_read(l, r, o->fd, o->bufs ? o->bufs : &o->buf, o->nbufs, o->pos, cb);
+    case PORF_FS_WRITE: return uv_fs_write(l, r, o->fd, o->bufs ? o->bufs : &o->buf, o->nbufs, o->pos, cb);
+    case PORF_FS_STAT: return uv_fs_stat(l, r, o->path, cb);
+    case PORF_FS_LSTAT: return uv_fs_lstat(l, r, o->path, cb);
+    case PORF_FS_FSTAT: return uv_fs_fstat(l, r, o->fd, cb);
+    case PORF_FS_UNLINK: return uv_fs_unlink(l, r, o->path, cb);
+    case PORF_FS_RMDIR: return uv_fs_rmdir(l, r, o->path, cb);
+    case PORF_FS_RENAME: return uv_fs_rename(l, r, o->path, o->path2, cb);
+    case PORF_FS_SYMLINK: return uv_fs_symlink(l, r, o->path, o->path2, 0, cb);
+    case PORF_FS_LINK: return uv_fs_link(l, r, o->path, o->path2, cb);
+    case PORF_FS_READLINK: return uv_fs_readlink(l, r, o->path, cb);
+    case PORF_FS_REALPATH: return uv_fs_realpath(l, r, o->path, cb);
+    case PORF_FS_CHMOD: return uv_fs_chmod(l, r, o->path, o->mode, cb);
+    case PORF_FS_FCHMOD: return uv_fs_fchmod(l, r, o->fd, o->mode, cb);
+    case PORF_FS_CHOWN: return uv_fs_chown(l, r, o->path, (uv_uid_t)o->flags, (uv_gid_t)o->mode, cb);
+    case PORF_FS_FCHOWN: return uv_fs_fchown(l, r, o->fd, (uv_uid_t)o->flags, (uv_gid_t)o->mode, cb);
+    case PORF_FS_LCHOWN: return uv_fs_lchown(l, r, o->path, (uv_uid_t)o->flags, (uv_gid_t)o->mode, cb);
+    case PORF_FS_ACCESS: return uv_fs_access(l, r, o->path, o->mode, cb);
+    case PORF_FS_MKDIR: return uv_fs_mkdir(l, r, o->path, o->mode, cb);
+    case PORF_FS_MKDTEMP: return uv_fs_mkdtemp(l, r, o->path, cb);
+    case PORF_FS_SCANDIR: return uv_fs_scandir(l, r, o->path, 0, cb);
+    case PORF_FS_OPENDIR: return uv_fs_opendir(l, r, o->path, cb);
+    case PORF_FS_READDIR: return uv_fs_readdir(l, r, o->dir, cb);
+    case PORF_FS_CLOSEDIR: return uv_fs_closedir(l, r, o->dir, cb);
+    case PORF_FS_FSYNC: return uv_fs_fsync(l, r, o->fd, cb);
+    case PORF_FS_FDATASYNC: return uv_fs_fdatasync(l, r, o->fd, cb);
+    case PORF_FS_FTRUNCATE: return uv_fs_ftruncate(l, r, o->fd, o->len, cb);
+    case PORF_FS_COPYFILE: return uv_fs_copyfile(l, r, o->path, o->path2, o->mode, cb);
+    case PORF_FS_UTIMES: return uv_fs_utime(l, r, o->path, o->atime, o->mtime, cb);
+    case PORF_FS_FUTIMES: return uv_fs_futime(l, r, o->fd, o->atime, o->mtime, cb);
+    case PORF_FS_LUTIMES: return uv_fs_lutime(l, r, o->path, o->atime, o->mtime, cb);
+    case PORF_FS_STATFS: return uv_fs_statfs(l, r, o->path, cb);
+  }
+  return UV_ENOSYS;
+}
+
+static void porf_fs_finish(porf_fs_op *o) {
+  o->result = o->req.result;
+  if (o->result < 0) return;
+  if (o->kind == PORF_FS_STAT || o->kind == PORF_FS_LSTAT || o->kind == PORF_FS_FSTAT) porf_fs_stat_out(&o->req.statbuf, o->stat);
+  if (o->kind == PORF_FS_STATFS) {
+    const uv_statfs_t *s = o->req.ptr;
+    i64 *f = o->stat;
+    f[0] = s->f_type; f[1] = s->f_bsize; f[3] = s->f_blocks; f[4] = s->f_bfree; f[5] = s->f_bavail; f[6] = s->f_files; f[7] = s->f_ffree;
+#if UV_VERSION_HEX >= 0x013400
+    f[2] = s->f_frsize;
+#else
+    f[2] = s->f_bsize;
+#endif
+  }
+}
+
+static void porf_fs_done(uv_fs_t *req) {
+  porf_fs_op *o = (porf_fs_op*)req;
+  porf_fs_finish(o);
+  porf_uv_push(PORF_UV_WORK, o->id, 0, NULL, 0);
+}
+
+static void porf_fs_run(porf_fs_op *o) {
+  if (o->kind >= PORF_FS_READFILE) {
+    porf_fs_job(o);
+    return;
+  }
+  const i32 err = porf_fs_call(o, NULL);
+  if (err < 0) o->result = err;
+    else porf_fs_finish(o);
+}
+
+// a WORK event to id follows unless it errors
+static i32 porf_fs_start(porf_fs_op *o, i32 id) {
+  o->id = id;
+  const i32 err = o->kind >= PORF_FS_READFILE ? porf_uv_queue(id, porf_fs_job, o) : porf_fs_call(o, porf_fs_done);
+  if (err < 0) o->result = err;
+  return err;
 }
 
 // a path arg: utf-8 of a string, the bytes of a buffer
@@ -276,11 +244,12 @@ static char *porf_fs_path(jsval v, f64 len) {
 }
 `;
 
-const OPEN = 1, CLOSE = 2, READ = 3, WRITE = 4, STAT = 5, LSTAT = 6, FSTAT = 7, READFILE = 8, WRITEFILE = 9, UNLINK = 10, RMDIR = 11, RM = 12,
-  RENAME = 13, SYMLINK = 14, LINK = 15, READLINK = 16, REALPATH = 17, CHMOD = 18, CHOWN = 19, FCHOWN = 20, LCHOWN = 21, ACCESS = 22, MKDIR = 23,
-  MKDIRP = 24, MKDTEMP = 25, READDIR = 26, FSYNC = 27, COPYFILE = 28, UTIMES = 29, FUTIMES = 30, FCHMOD = 31, FTRUNCATE = 32, LUTIMES = 33, LCHMOD = 34,
-  STATFS = 35;
+const OPEN = 1, CLOSE = 2, READ = 3, WRITE = 4, STAT = 5, LSTAT = 6, FSTAT = 7, UNLINK = 8, RMDIR = 9, RENAME = 10, SYMLINK = 11, LINK = 12,
+  READLINK = 13, REALPATH = 14, CHMOD = 15, FCHMOD = 16, CHOWN = 17, FCHOWN = 18, LCHOWN = 19, ACCESS = 20, MKDIR = 21, MKDTEMP = 22, SCANDIR = 23,
+  OPENDIR = 24, READDIR = 25, CLOSEDIR = 26, FSYNC = 27, FDATASYNC = 28, FTRUNCATE = 29, COPYFILE = 30, UTIMES = 31, FUTIMES = 32, LUTIMES = 33,
+  STATFS = 34, READFILE = 35, WRITEFILE = 36, MKDIRP = 37, RM = 38;
 
+const { S_IFREG, S_IFDIR, S_IFLNK, S_IFIFO, S_IFSOCK, S_IFCHR, S_IFBLK } = constants;
 const ENOENT = 2, ENOTDIR = 20, EISDIR = 21, EINVAL = 22;
 
 const pathLength = path => path instanceof Uint8Array ? path.byteLength : 0;
@@ -294,7 +263,6 @@ const newOp = (kind, path, path2, fd = -1, flags = 0, mode = 0) => {
   o->fd = (i32)porf_jv_val(${fd});
   o->flags = (i32)(i64)porf_jv_val(${flags});
   o->mode = (i32)(i64)porf_jv_val(${mode});
-  o->pos = -1;
   if (porf_jv_type(${path}) != 0 && porf_jv_type(${path}) != 7) o->path = porf_fs_path(${path}, porf_jv_val(${len}));
   if (porf_jv_type(${path2}) != 0 && porf_jv_type(${path2}) != 7) o->path2 = porf_fs_path(${path2}, porf_jv_val(${len2}));
   ${op} = (f64)(u64)o;
@@ -306,10 +274,32 @@ const setBuffer = (op, view, pos) => {
   const len = view.byteLength;
   Porffor.c`{
   porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(${op});
-  o->buf = (u8*)porf_node_u8(${view});
-  o->len = (i64)porf_jv_val(${len});
+  o->buf.base = porf_node_u8(${view});
+  o->buf.len = (size_t)porf_jv_val(${len});
+  o->nbufs = 1;
   o->pos = (i64)porf_jv_val(${pos});
 }`;
+  return op;
+};
+
+const addBuffer = (op, view) => {
+  const len = view.byteLength;
+  Porffor.c`{
+  porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(${op});
+  uv_buf_t *buf = &o->bufs[o->nbufs++];
+  buf->base = porf_node_u8(${view});
+  buf->len = (size_t)porf_jv_val(${len});
+}`;
+};
+
+const setBuffers = (op, views, pos) => {
+  const count = views.length;
+  Porffor.c`{
+  porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(${op});
+  o->bufs = malloc(((size_t)porf_jv_val(${count}) + 1) * sizeof(uv_buf_t));
+  o->pos = (i64)porf_jv_val(${pos});
+}`;
+  for (const view of views) addBuffer(op, view);
   return op;
 };
 
@@ -322,19 +312,31 @@ const setTimes = (op, atime, mtime) => {
   return op;
 };
 
+const setDir = (op, dir) => {
+  Porffor.c`((porf_fs_op*)(u64)porf_jv_val(${op}))->dir = (uv_dir_t*)(u64)porf_jv_val(${dir});`;
+  return op;
+};
+
 const execute = op => {
   Porffor.c`porf_fs_run((porf_fs_op*)(u64)porf_jv_val(${op}));`;
 };
 
-const runPointer = () => {
-  let p = 0;
-  Porffor.c`${p} = (f64)(u64)&porf_fs_run;`;
-  return p;
+const start = (op, callback) => {
+  const id = register(callback);
+  let err = 0;
+  Porffor.c`${err} = porf_fs_start((porf_fs_op*)(u64)porf_jv_val(${op}), (i32)porf_jv_val(${id}));`;
+  if (err < 0) {
+    release(id);
+    nextTick(callback);
+  }
 };
 
 const opError = op => {
   let err = 0;
-  Porffor.c`${err} = ((porf_fs_op*)(u64)porf_jv_val(${op}))->err;`;
+  Porffor.c`{
+  const i64 r = ((porf_fs_op*)(u64)porf_jv_val(${op}))->result;
+  ${err} = r < 0 ? (f64)-r : 0;
+}`;
   return err;
 };
 
@@ -346,11 +348,11 @@ const opResult = op => {
 
 const opOpened = op => {
   let out = 0;
-  Porffor.c`${out} = ((porf_fs_op*)(u64)porf_jv_val(${op}))->mode;`;
+  Porffor.c`${out} = ((porf_fs_op*)(u64)porf_jv_val(${op}))->opened;`;
   return out === 1;
 };
 
-// the op's output as [ pointer, length ], which the op stops owning
+// a read file's [ pointer, length ], no longer owned by the op
 const takeData = op => {
   let p = 0, n = 0;
   Porffor.c`{
@@ -372,26 +374,26 @@ const opString = op => {
   return adoptString(p, n);
 };
 
-const opHasData = op => {
-  let out = 0;
-  Porffor.c`${out} = ((porf_fs_op*)(u64)porf_jv_val(${op}))->data != NULL;`;
-  return out === 1;
-};
-
-const opNumbers = (op, bigint, count) => {
+export const numbersAt = (p, bigint, count) => {
   let out;
   if (bigint) {
     out = new BigInt64Array(count);
-    Porffor.c`memcpy(porf_node_u8(${out}), ((porf_fs_op*)(u64)porf_jv_val(${op}))->stat, sizeof(i64) * (size_t)porf_jv_val(${count}));`;
+    Porffor.c`memcpy(porf_node_u8(${out}), (i64*)(u64)porf_jv_val(${p}), sizeof(i64) * (size_t)porf_jv_val(${count}));`;
   } else {
     out = new Float64Array(count);
     Porffor.c`{
-  porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(${op});
+  const i64 *s = (i64*)(u64)porf_jv_val(${p});
   f64 *d = (f64*)porf_node_u8(${out});
-  for (i32 i = 0; i < (i32)porf_jv_val(${count}); i++) d[i] = (f64)o->stat[i];
+  for (i32 i = 0; i < (i32)porf_jv_val(${count}); i++) d[i] = (f64)s[i];
 }`;
   }
   return out;
+};
+
+const opNumbers = (op, bigint, count) => {
+  let p = 0;
+  Porffor.c`${p} = (f64)(u64)((porf_fs_op*)(u64)porf_jv_val(${op}))->stat;`;
+  return numbersAt(p, bigint, count);
 };
 
 const opStats = (op, bigint) => statsFrom(opNumbers(op, bigint, 18));
@@ -399,6 +401,9 @@ const opStats = (op, bigint) => statsFrom(opNumbers(op, bigint, 18));
 const free = op => {
   Porffor.c`{
   porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(${op});
+  uv_fs_req_cleanup(&o->req);
+  if (o->kind == PORF_FS_READDIR) free(o->dir->dirents);
+  free(o->bufs);
   free(o->path);
   free(o->path2);
   free(o->data);
@@ -406,9 +411,50 @@ const free = op => {
 }`;
 };
 
-// output paths as strings, Buffers or in another encoding
-const opPath = (op, encoding) => encoding == null || encoding === 'utf8' || encoding === 'utf-8' ? opString(op)
-  : encoding === 'buffer' ? opBytes(op) : opBytes(op).toString(encoding);
+// c string as a string, Buffer or in another encoding
+const pathAt = (p, encoding) => {
+  if (encoding == null || encoding === 'utf8' || encoding === 'utf-8') {
+    let out;
+    Porffor.c`${out} = porf_node_cstr((char*)(u64)porf_jv_val(${p}));`;
+    return out;
+  }
+  let n = 0;
+  Porffor.c`${n} = strlen((char*)(u64)porf_jv_val(${p}));`;
+  const bytes = Buffer.alloc(n);
+  Porffor.c`memcpy(porf_node_u8(${bytes}), (char*)(u64)porf_jv_val(${p}), (size_t)${n});`;
+  return encoding === 'buffer' ? bytes : bytes.toString(encoding);
+};
+
+const opPath = (op, encoding) => {
+  let p = 0;
+  Porffor.c`{
+  const porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(${op});
+  ${p} = (f64)(u64)(o->kind == PORF_FS_MKDIRP ? o->data : o->kind == PORF_FS_MKDTEMP ? o->req.path : (const char*)o->req.ptr);
+}`;
+  return p === 0 ? undefined : pathAt(p, encoding);
+};
+
+// by uv_dirent_type_t, 0 when unknown
+const direntTypes = [ 0, S_IFREG, S_IFDIR, S_IFLNK, S_IFIFO, S_IFSOCK, S_IFCHR, S_IFBLK ];
+
+// [ names, types ] with types as S_IF* bits
+const opEntries = (op, encoding) => {
+  const names = [], types = [], count = opResult(op);
+  let i = 0, p = 0, type = 0;
+  for (; i < count; i++) {
+    Porffor.c`{
+  porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(${op});
+  uv_dirent_t e;
+  if (o->kind == PORF_FS_READDIR) e = o->dir->dirents[(size_t)${i}];
+    else uv_fs_scandir_next(&o->req, &e);
+  ${p} = (f64)(u64)e.name;
+  ${type} = e.type;
+}`;
+    names.push(pathAt(p, encoding));
+    types.push(direntTypes[type]);
+  }
+  return [ names, types ];
+};
 
 const pathString = path => path instanceof Uint8Array ? Buffer.from(path).toString() : path;
 export const uvException = (err, syscall, path, dest) => errnoError(err, syscall, pathString(path), pathString(dest));
@@ -437,7 +483,7 @@ const call = (op, cb, syscall, path, dest, finish, undone) => {
     }
   }
 
-  const done = () => {
+  start(op, () => {
     let value, error = null;
     try {
       value = settle(op, syscall, path, dest, finish, undone);
@@ -448,13 +494,7 @@ const call = (op, cb, syscall, path, dest, finish, undone) => {
     if (error) cb(error);
       else if (value === undefined) cb(null);
       else cb(null, value);
-  };
-  if (!queueWork(runPointer(), op, done)) {
-    setImmediate(() => {
-      execute(op);
-      done();
-    });
-  }
+  });
 };
 
 const none = () => {};
@@ -522,6 +562,23 @@ export const write = (fd, data, offset, length, pos, cb) => {
   return call(setBuffer(newOp(WRITE, undefined, undefined, fd), view, position(pos)), holding(cb, view), 'write', undefined, undefined, opResult);
 };
 
+const bufferViews = buffers => {
+  if (!Array.isArray(buffers) || !buffers.every(x => ArrayBuffer.isView(x))) throw errInvalidArgType('buffers', 'ArrayBufferView[]', buffers);
+  return buffers.map(toBytes);
+};
+
+export const readv = (fd, buffers, pos, cb) => {
+  fd = getValidatedFd(fd);
+  const views = bufferViews(buffers);
+  return call(setBuffers(newOp(READ, undefined, undefined, fd), views, position(pos)), holding(cb, views), 'read', undefined, undefined, opResult);
+};
+
+export const writev = (fd, buffers, pos, cb) => {
+  fd = getValidatedFd(fd);
+  const views = bufferViews(buffers);
+  return call(setBuffers(newOp(WRITE, undefined, undefined, fd), views, position(pos)), holding(cb, views), 'write', undefined, undefined, opResult);
+};
+
 const statOp = (kind, syscall, path, fd, options, cb) => call(newOp(kind, path, undefined, fd), cb, syscall, path, undefined,
   op => opStats(op, options?.bigint), options?.throwIfNoEntry === false ? err => err === ENOENT || err === ENOTDIR : undefined);
 
@@ -535,7 +592,7 @@ export const statfs = (path, options, cb) => {
 };
 
 // undefined for any error
-export const tryStat = (path, noFollow) => call(newOp(noFollow ? LSTAT : STAT, path), undefined, 'stat', path, undefined, op => opStats(op, false), () => true);
+export const tryStat = (path, noFollow, cb) => call(newOp(noFollow ? LSTAT : STAT, path), cb, 'stat', path, undefined, op => opStats(op, false), () => true);
 
 const fileOp = (kind, path, flags, mode) => typeof path === 'number' ? newOp(kind, undefined, undefined, getValidatedFd(path))
   : newOp(kind, path, undefined, -1, stringToFlags(flags), parseFileMode(mode, 'mode', 0o666));
@@ -591,7 +648,7 @@ export const readlink = (path, encoding, cb) => {
 };
 
 // a symlink's target, undefined for anything else
-export const linkTarget = path => call(newOp(READLINK, path), undefined, 'readlink', path, undefined, opString, err => err === EINVAL);
+export const linkTarget = (path, cb) => call(newOp(READLINK, path), cb, 'readlink', path, undefined, op => opPath(op), err => err === EINVAL);
 
 export const realpath = (path, encoding, cb) => {
   path = getValidatedPath(path);
@@ -601,11 +658,6 @@ export const realpath = (path, encoding, cb) => {
 export const chmod = (path, mode, cb) => {
   path = getValidatedPath(path);
   return call(newOp(CHMOD, path, undefined, -1, 0, parseFileMode(mode, 'mode')), cb, 'chmod', path, undefined, none);
-};
-
-export const lchmod = (path, mode, cb) => {
-  path = getValidatedPath(path);
-  return call(newOp(LCHMOD, path, undefined, -1, 0, parseFileMode(mode, 'mode')), cb, 'lchmod', path, undefined, none);
 };
 
 export const chown = (path, uid, gid, cb) => {
@@ -631,12 +683,9 @@ export const fchmod = (fd, mode, cb) =>
 
 export const ftruncate = (fd, len, cb) => {
   const op = newOp(FTRUNCATE, undefined, undefined, getValidatedFd(fd));
-  // the length rides in the 64 bit len, negative ones truncate to 0 like node
+  // negative lengths truncate to 0 like node
   len = Math.max(0, len);
-  Porffor.c`{
-  porf_fs_op *o = (porf_fs_op*)(u64)porf_jv_val(${op});
-  o->len = (i64)porf_jv_val(${len});
-}`;
+  Porffor.c`((porf_fs_op*)(u64)porf_jv_val(${op}))->len = (i64)porf_jv_val(${len});`;
   return call(op, cb, 'ftruncate', undefined, undefined, none);
 };
 
@@ -644,7 +693,7 @@ export const ftruncate = (fd, len, cb) => {
 export const mkdir = (path, mode, recursive, cb) => {
   path = getValidatedPath(path);
   return call(newOp(recursive ? MKDIRP : MKDIR, path, undefined, -1, 0, parseFileMode(mode, 'mode', 0o777)), cb, 'mkdir', path, undefined,
-    op => recursive && opHasData(op) ? (typeof path === 'string' ? opString(op) : opBytes(op)) : undefined);
+    op => recursive ? opPath(op, typeof path === 'string' ? 'utf8' : 'buffer') : undefined);
 };
 
 export const mkdtemp = (prefix, encoding, cb) => {
@@ -653,28 +702,40 @@ export const mkdtemp = (prefix, encoding, cb) => {
   return call(newOp(MKDTEMP, template), cb, 'mkdtemp', template, undefined, op => opPath(op, encoding));
 };
 
-// [ names, types ] with types as S_IF* bits
 export const readdir = (path, encoding, cb) => {
   path = getValidatedPath(path);
-  return call(newOp(READDIR, path), cb, 'scandir', path, undefined, op => {
-    const data = opBytes(op), names = [], types = [];
-    for (let i = 0; i < data.length;) {
-      let end = i + 1;
-      while (data[end] !== 0) end++;
-      types.push(data[i] << 12);
-      names.push(encoding === 'buffer' ? Buffer.from(data.subarray(i + 1, end)) : data.toString(encoding ?? 'utf8', i + 1, end));
-      i = end + 1;
-    }
-    return [ names, types ];
+  return call(newOp(SCANDIR, path), cb, 'scandir', path, undefined, op => opEntries(op, encoding));
+};
+
+export const opendir = (path, cb) => {
+  path = getValidatedPath(path);
+  return call(newOp(OPENDIR, path), cb, 'opendir', path, undefined, op => {
+    let dir = 0;
+    Porffor.c`${dir} = (f64)(u64)((porf_fs_op*)(u64)porf_jv_val(${op}))->req.ptr;`;
+    return dir;
   });
 };
 
+// none at the end
+export const dirRead = (dir, count, encoding, cb) => {
+  Porffor.c`{
+  uv_dir_t *d = (uv_dir_t*)(u64)porf_jv_val(${dir});
+  d->nentries = (size_t)porf_jv_val(${count});
+  d->dirents = malloc(d->nentries * sizeof(uv_dirent_t));
+}`;
+  return call(setDir(newOp(READDIR), dir), cb, 'scandir', undefined, undefined, op => opEntries(op, encoding));
+};
+
+export const dirClose = (dir, cb) => call(setDir(newOp(CLOSEDIR), dir), cb, 'closedir', undefined, undefined, none);
+
 export const fsync = (fd, cb) => call(newOp(FSYNC, undefined, undefined, getValidatedFd(fd)), cb, 'fsync', undefined, undefined, none);
+
+export const fdatasync = (fd, cb) => call(newOp(FDATASYNC, undefined, undefined, getValidatedFd(fd)), cb, 'fdatasync', undefined, undefined, none);
 
 export const copyFile = (src, dest, mode, cb) => {
   src = getValidatedPath(src, 'src');
   dest = getValidatedPath(dest, 'dest');
-  return call(newOp(COPYFILE, src, dest, -1, smallMode(mode)), cb, 'copyfile', src, dest, none);
+  return call(newOp(COPYFILE, src, dest, -1, 0, smallMode(mode)), cb, 'copyfile', src, dest, none);
 };
 
 export const utimes = (path, atime, mtime, cb) => {

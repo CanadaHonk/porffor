@@ -177,27 +177,6 @@ static char *porf_node_slurp(FILE *f, size_t *len) {
   return buf;
 }
 
-static i32 porf_node_rm(const char *path, i32 recursive) {
-  struct stat st;
-  if (lstat(path, &st) != 0) return errno;
-  if (!S_ISDIR(st.st_mode)) return unlink(path) != 0 ? errno : 0;
-  if (!recursive) return EISDIR;
-
-  DIR *dir = opendir(path);
-  if (!dir) return errno;
-  struct dirent *e;
-  i32 err = 0;
-  while (!err && (e = readdir(dir))) {
-    if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-    char *child = malloc(strlen(path) + strlen(e->d_name) + 2);
-    sprintf(child, "%s/%s", path, e->d_name);
-    err = porf_node_rm(child, 1);
-    free(child);
-  }
-  closedir(dir);
-  return err ? err : rmdir(path) != 0 ? errno : 0;
-}
-
 // in the order of signalNames (internal/bytes.js)
 static const i32 porf_node_signals[] = {
   SIGHUP, SIGINT, SIGQUIT, SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGKILL, SIGUSR1, SIGSEGV, SIGUSR2, SIGPIPE, SIGALRM, SIGTERM,

@@ -8,7 +8,7 @@ Porffor.link`static libuv`;
 Porffor.c`
 #include <uv.h>
 
-enum { PORF_UV_READ = 1, PORF_UV_CONNECTION, PORF_UV_CONNECT, PORF_UV_WRITE, PORF_UV_SHUTDOWN, PORF_UV_CLOSE, PORF_UV_DNS, PORF_UV_EXIT, PORF_UV_WORK, PORF_UV_RECV, PORF_UV_SEND };
+enum { PORF_UV_READ = 1, PORF_UV_CONNECTION, PORF_UV_CONNECT, PORF_UV_WRITE, PORF_UV_SHUTDOWN, PORF_UV_CLOSE, PORF_UV_DNS, PORF_UV_EXIT, PORF_UV_WORK, PORF_UV_RECV, PORF_UV_SEND, PORF_UV_FS_EVENT, PORF_UV_FS_POLL };
 
 typedef struct { i32 kind, id; i64 status; char *data; size_t len; } porf_uv_event;
 static porf_uv_event *porf_uv_events;
@@ -23,7 +23,7 @@ static void porf_uv_push(i32 kind, i32 id, i64 status, char *data, size_t len) {
 }
 
 typedef struct {
-  union { uv_handle_t handle; uv_stream_t stream; uv_tcp_t tcp; uv_pipe_t pipe; uv_process_t process; uv_udp_t udp; } h;
+  union { uv_handle_t handle; uv_stream_t stream; uv_tcp_t tcp; uv_pipe_t pipe; uv_process_t process; uv_udp_t udp; uv_fs_event_t fs_event; uv_fs_poll_t fs_poll; } h;
   i32 id;
 } porf_uv_handle;
 
@@ -218,7 +218,7 @@ uv_unref((uv_handle_t*)&porf_uv_wake);`;
 };
 init();
 
-export const READ = 1, CONNECTION = 2, CONNECT = 3, WRITE = 4, SHUTDOWN = 5, CLOSE = 6, DNS = 7, EXIT = 8, WORK = 9, RECV = 10, SEND = 11;
+export const READ = 1, CONNECTION = 2, CONNECT = 3, WRITE = 4, SHUTDOWN = 5, CLOSE = 6, DNS = 7, EXIT = 8, WORK = 9, RECV = 10, SEND = 11, FS_EVENT = 12, FS_POLL = 13;
 export const EOF = -4095;
 export const [ ETIMEDOUT, EADDRINUSE, EBADF, EINVAL ] = (() => {
   let timedOut = 0, inUse = 0, badFd = 0, invalid = 0;
@@ -265,7 +265,8 @@ const adoptDatagram = (p, bytes) => {
 const dispatch = (kind, id, status, p, n) => {
   const callback = callbacks[id], context = contexts[id];
   let data = null, extra = n;
-  if (kind === READ && status > 0) data = adoptBytes(p, n);
+  if ((kind === READ && status > 0) || (kind === FS_EVENT && n > 0)) data = adoptBytes(p, n);
+    else if (kind === FS_POLL) data = p;
     else if (kind === DNS) data = adoptString(p, n);
     else if (kind === RECV && status >= 0) {
       data = new Uint8Array(n);

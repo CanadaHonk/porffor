@@ -1,19 +1,20 @@
 import { Buffer } from './buffer.js';
 import { nextTick } from './internal/loop.js';
 import { basename, dirname, isAbsolute, join, resolve, sep } from './path.js';
-import { abortError, aggregateTwoErrors, errInvalidArgType, errInvalidReturnValue, systemError } from './internal/errors.js';
-import { validateFunction, validateInteger } from './internal/validators.js';
+import { abortError, aggregateTwoErrors, errInvalidArgType, errInvalidReturnValue, errMethodNotImplemented, systemError } from './internal/errors.js';
+import { parseFileMode, validateFunction, validateInteger } from './internal/validators.js';
 import * as binding from './internal/fs/binding.js';
-import { constants, Dirent, Stats, getOptions, getValidatedPath } from './internal/fs/utils.js';
+import { constants, Dirent, Stats, getOptions, getValidatedPath, promise, runAsync, runSync, settleCallback } from './internal/fs/utils.js';
+import { Dir, dirOptions, direntSteps } from './internal/fs/dir.js';
 import { ReadStream, WriteStream } from './internal/fs/streams.js';
 import { watch, watchFile, unwatchFile } from './internal/fs/watchers.js';
 import { createInterface } from './readline.js';
 import { Blob } from './internal/blob.js';
 import { GLOBSTAR, parseGlob, matchGlob, matchSegment } from './internal/glob.js';
 
-export { constants, Dirent, Stats, ReadStream, WriteStream, watch, watchFile, unwatchFile };
+export { constants, Dir, Dirent, Stats, ReadStream, WriteStream, watch, watchFile, unwatchFile };
 
-const { S_IFMT, S_IFDIR, S_IFLNK } = constants;
+const { O_SYMLINK, O_WRONLY, S_IFMT } = constants;
 
 const callback = cb => {
   validateFunction(cb, 'cb');
@@ -163,27 +164,20 @@ Object.defineProperty(write, customArgs, { value: [ 'bytesWritten', 'buffer' ] }
 
 export const writeSync = (fd, data, a, b, c) => binding.write(fd, data, ...writeArgs(data, a, b, c));
 
+const vectorPosition = position => typeof position === 'number' ? position : null;
+
 export function writev(fd, buffers, position, cb) {
   if (typeof position === 'function') {
     cb = position;
     position = null;
   }
   cb = callback(cb);
-  binding.write(fd, Buffer.concat(buffers), undefined, undefined, position, (err, written) => cb(err, written ?? 0, buffers));
+  if (Array.isArray(buffers) && buffers.length === 0) return nextTick(cb, null, 0, buffers);
+  binding.writev(fd, buffers, vectorPosition(position), (err, written) => cb(err, written ?? 0, buffers));
 }
 Object.defineProperty(writev, customArgs, { value: [ 'bytesWritten', 'buffer' ] });
 
-export const writevSync = (fd, buffers, position = null) => binding.write(fd, Buffer.concat(buffers), undefined, undefined, position);
-
-const readBuffers = async (fd, buffers, position) => {
-  let bytesRead = 0;
-  for (const buffer of buffers) {
-    const read = await promise(cb => binding.read(fd, buffer, 0, buffer.byteLength, position === null ? null : position + bytesRead, cb));
-    bytesRead += read;
-    if (read < buffer.byteLength) break;
-  }
-  return bytesRead;
-};
+export const writevSync = (fd, buffers, position) => buffers.length === 0 ? 0 : binding.writev(fd, buffers, vectorPosition(position));
 
 export function readv(fd, buffers, position, cb) {
   if (typeof position === 'function') {
@@ -191,19 +185,11 @@ export function readv(fd, buffers, position, cb) {
     position = null;
   }
   cb = callback(cb);
-  readBuffers(fd, buffers, typeof position === 'number' ? position : null).then(bytesRead => cb(null, bytesRead, buffers), cb);
+  binding.readv(fd, buffers, vectorPosition(position), (err, bytesRead) => cb(err, bytesRead ?? 0, buffers));
 }
 Object.defineProperty(readv, customArgs, { value: [ 'bytesRead', 'buffers' ] });
 
-export const readvSync = (fd, buffers, position = null) => {
-  let bytesRead = 0;
-  for (const buffer of buffers) {
-    const read = binding.read(fd, buffer, 0, buffer.byteLength, position === null ? null : position + bytesRead);
-    bytesRead += read;
-    if (read < buffer.byteLength) break;
-  }
-  return bytesRead;
-};
+export const readvSync = (fd, buffers, position) => binding.readv(fd, buffers, vectorPosition(position));
 
 export function rename(oldPath, newPath, cb) {
   binding.rename(oldPath, newPath, callback(cb));
@@ -233,8 +219,11 @@ export function fsync(fd, cb) {
 
 export const fsyncSync = fd => binding.fsync(fd);
 
-// fsync also flushes metadata, so it covers fdatasync
-export const fdatasync = fsync, fdatasyncSync = fsyncSync;
+export function fdatasync(fd, cb) {
+  binding.fdatasync(fd, callback(cb));
+}
+
+export const fdatasyncSync = fd => binding.fdatasync(fd);
 
 // a mode, or options with mode and recursive
 const mkdirArgs = options => options !== null && typeof options === 'object' ? [ options.mode, !!options.recursive ] : [ options, false ];
@@ -249,30 +238,19 @@ export function mkdir(path, options, cb) {
 
 export const mkdirSync = (path, options) => binding.mkdir(path, ...mkdirArgs(options));
 
-const dirents = (path, [ names, types ]) => names.map((name, i) => new Dirent(name, types[i], path));
-
 // recursive listings go breadth first, into symlinks to directories too
-const addEntries = (dir, prefix, [ names, types ], withFileTypes, out, queue) => {
-  for (let i = 0; i < names.length; i++) {
-    const name = names[i], type = types[i];
-    out.push(withFileTypes ? new Dirent(name, type, dir) : prefix + name);
-    if (type === S_IFDIR || (type === S_IFLNK && binding.tryStat(join(dir, name))?.isDirectory())) queue.push([ join(dir, name), prefix + name + sep ]);
-  }
-};
-
-const readdirRecursive = (path, options, cb) => {
+const readdirSteps = function* (path, { encoding, recursive, withFileTypes }) {
+  if (!recursive) return yield* direntSteps(path, yield cb => binding.readdir(path, encoding, cb));
   const out = [], queue = [ [ path, '' ] ];
-  let i = 0;
-  const readNext = () => {
-    const [ dir, prefix ] = queue[i++];
-    binding.readdir(dir, options.encoding, (err, entries) => {
-      if (err) return cb(err);
-      addEntries(dir, prefix, entries, options.withFileTypes, out, queue);
-      if (i < queue.length) readNext();
-        else cb(null, out);
-    });
-  };
-  readNext();
+  for (let i = 0; i < queue.length; i++) {
+    const [ dir, prefix ] = queue[i];
+    for (const dirent of yield* direntSteps(dir, yield cb => binding.readdir(dir, encoding, cb))) {
+      const { name } = dirent;
+      out.push(withFileTypes ? dirent : prefix + name);
+      if (dirent.isDirectory() || (dirent.isSymbolicLink() && (yield cb => binding.tryStat(join(dir, name), false, cb))?.isDirectory())) queue.push([ join(dir, name), prefix + name + sep ]);
+    }
+  }
+  return out;
 };
 
 export function readdir(path, options, cb) {
@@ -283,23 +261,14 @@ export function readdir(path, options, cb) {
   cb = callback(cb);
   options = getOptions(options);
   path = getValidatedPath(path);
-  if (options.recursive) return readdirRecursive(path, options, cb);
-  binding.readdir(path, options.encoding, (err, entries) => err ? cb(err) : cb(null, options.withFileTypes ? dirents(path, entries) : entries[0]));
+  if (options.recursive || options.withFileTypes) return settleCallback(runAsync(readdirSteps(path, options)), cb);
+  binding.readdir(path, options.encoding, (err, entries) => err ? cb(err) : cb(null, entries[0]));
 }
 
 export const readdirSync = (path, options) => {
   options = getOptions(options);
   path = getValidatedPath(path);
-  if (!options.recursive) {
-    const entries = binding.readdir(path, options.encoding);
-    return options.withFileTypes ? dirents(path, entries) : entries[0];
-  }
-  const out = [], queue = [ [ path, '' ] ];
-  for (let i = 0; i < queue.length; i++) {
-    const [ dir, prefix ] = queue[i];
-    addEntries(dir, prefix, binding.readdir(dir, options.encoding), options.withFileTypes, out, queue);
-  }
-  return out;
+  return options.recursive || options.withFileTypes ? runSync(readdirSteps(path, options)) : binding.readdir(path, options.encoding)[0];
 };
 
 export function stat(path, options, cb) {
@@ -376,11 +345,27 @@ export function chmod(path, mode, cb) {
 
 export const chmodSync = (path, mode) => binding.chmod(path, mode);
 
+// only macos can open a symlink itself
+const lchmodSteps = function* (path, mode) {
+  const fd = yield cb => binding.open(path, O_WRONLY | O_SYMLINK, undefined, cb);
+  try {
+    yield cb => binding.fchmod(fd, mode, cb);
+  } finally {
+    yield cb => binding.close(fd, cb);
+  }
+};
+
+const lchmodArgs = (path, mode) => {
+  if (O_SYMLINK === undefined) throw errMethodNotImplemented('lchmod()');
+  return [ getValidatedPath(path), parseFileMode(mode, 'mode') ];
+};
+
 export function lchmod(path, mode, cb) {
-  binding.lchmod(path, mode, callback(cb));
+  callback(cb);
+  settleCallback(runAsync(lchmodSteps(...lchmodArgs(path, mode))), cb);
 }
 
-export const lchmodSync = (path, mode) => binding.lchmod(path, mode);
+export const lchmodSync = (path, mode) => runSync(lchmodSteps(...lchmodArgs(path, mode)));
 
 export function chown(path, uid, gid, cb) {
   binding.chown(path, uid, gid, callback(cb));
@@ -493,25 +478,28 @@ const encodePath = (path, encoding) => encoding === 'buffer' ? Buffer.from(path)
   : encoding == null || encoding === 'utf8' || encoding === 'utf-8' ? path : Buffer.from(path).toString(encoding);
 
 // resolves symlinks a component at a time, keeping the case of the rest unlike realpath(3)
-export function realpathSync(path, options) {
-  path = getValidatedPath(path);
+const realpathSteps = function* (path, encoding) {
   let parts = resolve(typeof path === 'string' ? path : Buffer.from(path).toString()).split('/'), real = '', links = 0;
   const known = new Set();
   for (let i = 1; i < parts.length; i++) {
     const next = `${real}/${parts[i]}`;
-    const target = known.has(next) ? undefined : binding.linkTarget(next);
+    const target = known.has(next) ? undefined : yield cb => binding.linkTarget(next, cb);
     if (target === undefined) {
       known.add(next);
       real = next;
       continue;
     }
     // past 40 links it is likely a cycle, which stat reports as ELOOP
-    if (++links > 40) binding.stat(next);
+    if (++links > 40) yield cb => binding.stat(next, undefined, cb);
     parts = resolve(real || '/', target, ...parts.slice(i + 1)).split('/');
     real = '';
     i = 0;
   }
-  return encodePath(real || '/', getOptions(options).encoding);
+  return encodePath(real || '/', encoding);
+};
+
+export function realpathSync(path, options) {
+  return runSync(realpathSteps(getValidatedPath(path), getOptions(options).encoding));
 }
 
 realpathSync.native = (path, options) => binding.realpath(path, getOptions(options).encoding);
@@ -521,14 +509,8 @@ export function realpath(path, options, cb) {
     cb = options;
     options = undefined;
   }
-  cb = callback(cb);
-  let result;
-  try {
-    result = realpathSync(path, options);
-  } catch (err) {
-    return nextTick(cb, err);
-  }
-  nextTick(cb, null, result);
+  callback(cb);
+  settleCallback(runAsync(realpathSteps(getValidatedPath(path), getOptions(options).encoding)), cb);
 }
 
 realpath.native = (path, options, cb) => {
@@ -538,15 +520,17 @@ realpath.native = (path, options, cb) => {
 const EEXIST = 17, ENOTDIR = 20, EISDIR = 21, EINVAL = 22;
 const cpError = (code, prefix, errno, message, path) => systemError(code, prefix, { code: errno === EEXIST ? 'EEXIST' : errno === ENOTDIR ? 'ENOTDIR' : errno === EISDIR ? 'EISDIR' : 'EINVAL', message, path, syscall: 'cp', errno });
 
-// cpSync's walk, which fs/promises.cp runs too
-const copy = (src, dest, options, top) => {
+const copySteps = function* (src, dest, options, top) {
   if (options.filter) {
-    const keep = options.filter(src, dest);
-    if (keep instanceof Promise) throw errInvalidReturnValue('boolean', 'filter', keep);
+    const kept = options.filter(src, dest);
+    const keep = kept instanceof Promise ? yield cb => {
+      if (!cb) throw errInvalidReturnValue('boolean', 'filter', kept);
+      kept.then(value => cb(null, value), cb);
+    } : kept;
     if (!keep) return;
   }
-  const statFn = options.dereference ? statSync : lstatSync;
-  const srcStat = statFn(src), destStat = statFn(dest, { throwIfNoEntry: false });
+  const stat = options.dereference ? binding.stat : binding.lstat;
+  const srcStat = yield cb => stat(src, undefined, cb), destStat = yield cb => stat(dest, { throwIfNoEntry: false }, cb);
   const isDir = srcStat.isDirectory();
   if (destStat) {
     if (destStat.ino === srcStat.ino && destStat.dev === srcStat.dev) throw cpError('ERR_FS_CP_EINVAL', 'Invalid src or dest', EINVAL, 'src and dest cannot be the same', dest);
@@ -556,36 +540,39 @@ const copy = (src, dest, options, top) => {
   if (isDir && !options.recursive) throw cpError('ERR_FS_EISDIR', 'Path is a directory', EISDIR, `${src} is a directory (not copied)`, src);
   if (top) {
     if (isDir && `${resolve(dest)}/`.startsWith(`${resolve(src)}/`)) throw cpError('ERR_FS_CP_EINVAL', 'Invalid src or dest', EINVAL, `cannot copy ${src} to a subdirectory of self ${dest}`, dest);
-    if (!destStat) mkdirSync(dirname(dest), { recursive: true });
+    if (!destStat) yield cb => binding.mkdir(dirname(dest), undefined, true, cb);
   }
 
   if (isDir) {
-    if (!destStat) mkdirSync(dest);
+    if (!destStat) yield cb => binding.mkdir(dest, undefined, false, cb);
       else if (options.errorOnExist && !options.force) throw cpError('ERR_FS_CP_EEXIST', 'Target already exists', EEXIST, `${dest} already exists`, dest);
-    for (const name of readdirSync(src)) copy(join(src, name), join(dest, name), options, false);
-    if (!destStat) chmodSync(dest, srcStat.mode & 0o7777);
+    const [ names ] = yield cb => binding.readdir(src, undefined, cb);
+    for (const name of names) yield* copySteps(join(src, name), join(dest, name), options, false);
+    if (!destStat) yield cb => binding.chmod(dest, srcStat.mode & 0o7777, cb);
   } else if (srcStat.isSymbolicLink()) {
-    let target = readlinkSync(src);
-    if (!options.verbatimSymlinks && !isAbsolute(target)) target = resolve(realpathSync(dirname(src)), target);
-    if (destStat) unlinkSync(dest);
-    return symlinkSync(target, dest);
+    let target = yield cb => binding.readlink(src, undefined, cb);
+    if (!options.verbatimSymlinks && !isAbsolute(target)) target = resolve(yield* realpathSteps(dirname(src)), target);
+    if (destStat) yield cb => binding.unlink(dest, cb);
+    return yield cb => binding.symlink(target, dest, cb);
   } else if (srcStat.isFile() || srcStat.isCharacterDevice() || srcStat.isBlockDevice()) {
     if (destStat) {
       if (!options.force) {
         if (options.errorOnExist) throw cpError('ERR_FS_CP_EEXIST', 'Target already exists', EEXIST, `${dest} already exists`, dest);
         return;
       }
-      unlinkSync(dest);
+      yield cb => binding.unlink(dest, cb);
     }
-    copyFileSync(src, dest, options.mode);
-    chmodSync(dest, srcStat.mode & 0o7777);
+    yield cb => binding.copyFile(src, dest, options.mode, cb);
+    yield cb => binding.chmod(dest, srcStat.mode & 0o7777, cb);
   } else {
     throw cpError('ERR_FS_CP_UNKNOWN', 'Cannot copy an unknown file type', EINVAL, `cannot copy an unknown file type: ${dest}`, dest);
   }
-  if (options.preserveTimestamps) utimesSync(dest, srcStat.atime, srcStat.mtime);
+  if (options.preserveTimestamps) yield cb => binding.utimes(dest, srcStat.atime, srcStat.mtime, cb);
 };
 
-export const cpSync = (src, dest, options) => copy(getValidatedPath(src, 'src'), getValidatedPath(dest, 'dest'), { force: true, ...options }, true);
+const cpSteps = (src, dest, options) => copySteps(getValidatedPath(src, 'src'), getValidatedPath(dest, 'dest'), { force: true, ...options }, true);
+
+export const cpSync = (src, dest, options) => runSync(cpSteps(src, dest, options));
 
 export function cp(src, dest, options, cb) {
   if (typeof options === 'function') {
@@ -593,12 +580,7 @@ export function cp(src, dest, options, cb) {
     options = undefined;
   }
   callback(cb);
-  try {
-    cpSync(src, dest, options);
-  } catch (err) {
-    return nextTick(cb, err);
-  }
-  nextTick(cb, null);
+  settleCallback(runAsync(cpSteps(src, dest, options)), cb);
 }
 
 export function opendir(path, options, cb) {
@@ -606,14 +588,16 @@ export function opendir(path, options, cb) {
     cb = options;
     options = undefined;
   }
-  callback(cb);
+  validateFunction(cb, 'callback');
   path = getValidatedPath(path);
-  binding.readdir(path, getOptions(options).encoding, (err, entries) => err ? cb(err) : cb(null, new Dir(path, dirents(path, entries))));
+  const args = dirOptions(options);
+  binding.opendir(path, (err, handle) => err ? cb(err) : cb(null, new Dir(handle, path, ...args)));
 }
 
 export const opendirSync = (path, options) => {
   path = getValidatedPath(path);
-  return new Dir(path, dirents(path, binding.readdir(path, getOptions(options).encoding)));
+  const args = dirOptions(options);
+  return new Dir(binding.opendir(path), path, ...args);
 };
 
 export const openAsBlobSync = (path, options) => new Blob([ readFileSync(path) ], { type: options?.type });
@@ -621,75 +605,79 @@ export const openAsBlobSync = (path, options) => new Blob([ readFileSync(path) ]
 export const openAsBlob = (path, options) => promises.readFile(getValidatedPath(path)).then(data => new Blob([ data ], { type: options?.type }));
 
 // ** skips dot names and symlinks
-const globPattern = (segments, cwd, excluded, found) => {
-  const entries = dir => {
+const globPattern = function* (segments, cwd, excluded, found) {
+  const entries = function* (dir) {
     try {
-      const [ names, types ] = binding.readdir(dir);
-      return names.map((name, i) => [ name, types[i] ]);
+      return yield* direntSteps(dir, yield cb => binding.readdir(dir, undefined, cb));
     } catch {
       return [];
     }
   };
   const child = (rel, name) => rel === '' ? name : rel === '/' ? `/${name}` : `${rel}/${name}`;
 
-  const visit = (dir, rel, j) => {
+  const visit = function* (dir, rel, j) {
     if (j === segments.length) return found.add(rel || '.');
     const segment = segments[j];
     // trailing slash: directories only
     if (segment === '' && j === segments.length - 1) {
-      if (binding.tryStat(dir, true)?.isDirectory()) found.add(rel || '.');
+      if ((yield cb => binding.tryStat(dir, true, cb))?.isDirectory()) found.add(rel || '.');
     } else if (segment === '.') {
-      visit(dir, rel, j + 1);
+      yield* visit(dir, rel, j + 1);
     } else if (segment === '..') {
-      visit(dirname(dir), rel === '' || rel.endsWith('..') ? child(rel, '..') : dirname(rel) === '.' ? '' : dirname(rel), j + 1);
+      yield* visit(dirname(dir), rel === '' || rel.endsWith('..') ? child(rel, '..') : dirname(rel) === '.' ? '' : dirname(rel), j + 1);
     } else if (segment === GLOBSTAR) {
-      visit(dir, rel, j + 1);
-      for (const [ name, type ] of entries(dir)) {
-        if (name[0] === '.' || excluded(child(rel, name), join(dir, name))) continue;
-        if (type === S_IFDIR) visit(join(dir, name), child(rel, name), j);
+      yield* visit(dir, rel, j + 1);
+      for (const dirent of yield* entries(dir)) {
+        const { name } = dirent;
+        if (name[0] === '.' || (yield* excluded(child(rel, name), join(dir, name)))) continue;
+        if (dirent.isDirectory()) yield* visit(join(dir, name), child(rel, name), j);
           else if (j === segments.length - 1) found.add(child(rel, name));
       }
     } else if (typeof segment === 'string') {
       const path = join(dir, segment);
-      if (binding.tryStat(path, true) && !excluded(child(rel, segment), path)) visit(path, child(rel, segment), j + 1);
+      if ((yield cb => binding.tryStat(path, true, cb)) && !(yield* excluded(child(rel, segment), path))) yield* visit(path, child(rel, segment), j + 1);
     } else {
-      for (const [ name ] of entries(dir)) {
-        if (matchSegment(segment, name) && !excluded(child(rel, name), join(dir, name))) visit(join(dir, name), child(rel, name), j + 1);
+      for (const { name } of yield* entries(dir)) {
+        if (matchSegment(segment, name) && !(yield* excluded(child(rel, name), join(dir, name)))) yield* visit(join(dir, name), child(rel, name), j + 1);
       }
     }
   };
-  if (segments[0] === '') visit('/', '/', 1);
-    else visit(cwd, '', 0);
+  if (segments[0] === '') yield* visit('/', '/', 1);
+    else yield* visit(cwd, '', 0);
 };
 
-const globDirent = (path, cwd) => {
-  const name = basename(path), parentPath = dirname(path);
-  return new Dirent(name, binding.tryStat(isAbsolute(path) ? path : join(cwd, path), true).mode & S_IFMT, parentPath);
+const globDirent = function* (path, cwd) {
+  const { mode } = yield cb => binding.lstat(isAbsolute(path) ? path : join(cwd, path), undefined, cb);
+  return new Dirent(basename(path), mode & S_IFMT, dirname(path));
 };
 
-export const globSync = (pattern, options) => {
+const globSteps = (pattern, options) => {
   const patterns = [ pattern ].flat();
   for (const x of patterns) if (typeof x !== 'string') throw errInvalidArgType('pattern', [ 'string', 'string[]' ], pattern);
   const cwd = resolve(`${getValidatedPath(options?.cwd ?? '.', 'options.cwd')}`), exclude = options?.exclude, withFileTypes = !!options?.withFileTypes;
-  const excluded = (rel, path) => typeof exclude === 'function' ? exclude(withFileTypes ? globDirent(path, cwd) : rel) : !!exclude?.some(x => matchGlob(rel, x));
-  const found = new Set();
-  for (const x of patterns) for (const segments of parseGlob(x)) globPattern(segments, cwd, excluded, found);
-  return withFileTypes ? [ ...found ].map(path => globDirent(path, cwd)) : [ ...found ];
+  const excluded = function* (rel, path) {
+    if (typeof exclude === 'function') return exclude(withFileTypes ? yield* globDirent(path, cwd) : rel);
+    return !!exclude?.some(x => matchGlob(rel, x));
+  };
+  return (function* () {
+    const found = new Set();
+    for (const x of patterns) for (const segments of parseGlob(x)) yield* globPattern(segments, cwd, excluded, found);
+    if (!withFileTypes) return [ ...found ];
+    const out = [];
+    for (const path of found) out.push(yield* globDirent(path, cwd));
+    return out;
+  })();
 };
+
+export const globSync = (pattern, options) => runSync(globSteps(pattern, options));
 
 export function glob(pattern, options, cb) {
   if (typeof options === 'function') {
     cb = options;
     options = undefined;
   }
-  cb = callback(cb);
-  let result;
-  try {
-    result = globSync(pattern, options);
-  } catch (err) {
-    return nextTick(cb, err);
-  }
-  nextTick(cb, null, result);
+  callback(cb);
+  settleCallback(runAsync(globSteps(pattern, options)), cb);
 }
 
 export function createReadStream(path, options) {
@@ -700,7 +688,6 @@ export function createWriteStream(path, options) {
   return new WriteStream(path, options);
 }
 
-const promise = run => new Promise((resolve, reject) => run((err, value) => err ? reject(err) : resolve(value)));
 const promisify = fn => (...args) => promise(cb => fn(...args, cb));
 
 // a stream over a handle closes it with autoClose, else leaves its descriptor open
@@ -746,7 +733,7 @@ class FileHandle {
   }
 
   datasync() {
-    return this.sync();
+    return promise(cb => binding.fdatasync(this.fd, cb));
   }
 
   chmod(mode) {
@@ -765,13 +752,12 @@ class FileHandle {
     return promise(cb => binding.futimes(this.fd, atime, mtime, cb));
   }
 
-  async readv(buffers, position = null) {
-    return { bytesRead: await readBuffers(this.fd, buffers, position), buffers };
+  async readv(buffers, position) {
+    return { bytesRead: await promise(cb => binding.readv(this.fd, buffers, vectorPosition(position), cb)), buffers };
   }
 
-  async writev(buffers, position = null) {
-    const { bytesWritten } = await this.write(Buffer.concat(buffers), undefined, undefined, position);
-    return { bytesWritten, buffers };
+  async writev(buffers, position) {
+    return { bytesWritten: buffers.length === 0 ? 0 : await promise(cb => binding.writev(this.fd, buffers, vectorPosition(position), cb)), buffers };
   }
 
   createReadStream(options) {
@@ -803,39 +789,6 @@ class FileHandle {
   }
 }
 
-// a whole directory read up front
-export class Dir {
-  #entries;
-  #index = 0;
-
-  constructor(path, entries) {
-    this.path = path;
-    this.#entries = entries;
-  }
-
-  readSync() {
-    return this.#index < this.#entries.length ? this.#entries[this.#index++] : null;
-  }
-
-  async read() {
-    return this.readSync();
-  }
-
-  closeSync() {
-    this.#entries = [];
-  }
-
-  async close() {
-    this.closeSync();
-  }
-
-  async *entries() {
-    let entry;
-    while ((entry = this.readSync()) !== null) yield entry;
-  }
-}
-Dir.prototype[Symbol.asyncIterator] = Dir.prototype.entries;
-
 const fdOf = path => path instanceof FileHandle ? path.fd : path;
 
 // iterables are written once collected
@@ -855,9 +808,9 @@ export const promises = {
   chown: promisify(chown),
   constants,
   copyFile: promisify(copyFile),
-  cp: async (src, dest, options) => cpSync(src, dest, options),
+  cp: promisify(cp),
   glob: async function* (pattern, options) {
-    yield* globSync(pattern, options);
+    yield* await runAsync(globSteps(pattern, options));
   },
   lchmod: promisify(lchmod),
   lstat: promisify(lstat),

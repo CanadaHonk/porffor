@@ -94,6 +94,9 @@ export const errMissingArgs = (...names) => {
   return make(TypeError, 'ERR_MISSING_ARGS', `The ${list} must be specified`);
 };
 export const errMethodNotImplemented = method => make(Error, 'ERR_METHOD_NOT_IMPLEMENTED', `The ${method} method is not implemented`);
+export const errInvalidThis = type => make(TypeError, 'ERR_INVALID_THIS', `Value of "this" must be of type ${type}`);
+export const errDirClosed = () => make(Error, 'ERR_DIR_CLOSED', 'Directory handle was closed');
+export const errDirConcurrentOperation = () => make(Error, 'ERR_DIR_CONCURRENT_OPERATION', 'Cannot do synchronous work on directory handle with concurrent asynchronous operations');
 export const errMultipleCallback = () => make(Error, 'ERR_MULTIPLE_CALLBACK', 'Callback called multiple times');
 export const errStreamPushAfterEof = () => make(Error, 'ERR_STREAM_PUSH_AFTER_EOF', 'stream.push() after EOF');
 export const errStreamUnshiftAfterEnd = () => make(Error, 'ERR_STREAM_UNSHIFT_AFTER_END_EVENT', 'stream.unshift() after end event');

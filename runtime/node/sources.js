@@ -33,6 +33,7 @@ import internalEventTarget from './internal/event_target.js' with { type: 'text'
 import internalFetch from './internal/fetch.js' with { type: 'text' };
 import internalFetchClient from './internal/fetch-client.js' with { type: 'text' };
 import internalFsBinding from './internal/fs/binding.js' with { type: 'text' };
+import internalFsDir from './internal/fs/dir.js' with { type: 'text' };
 import internalFsStreams from './internal/fs/streams.js' with { type: 'text' };
 import internalFsUtils from './internal/fs/utils.js' with { type: 'text' };
 import internalFsWatchers from './internal/fs/watchers.js' with { type: 'text' };
@@ -138,6 +139,7 @@ export default {
   [root + 'internal/fetch.js']: internalFetch,
   [root + 'internal/fetch-client.js']: internalFetchClient,
   [root + 'internal/fs/binding.js']: internalFsBinding,
+  [root + 'internal/fs/dir.js']: internalFsDir,
   [root + 'internal/fs/streams.js']: internalFsStreams,
   [root + 'internal/fs/utils.js']: internalFsUtils,
   [root + 'internal/fs/watchers.js']: internalFsWatchers,

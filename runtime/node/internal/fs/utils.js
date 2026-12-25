@@ -1,5 +1,6 @@
 // fs constants, Stats, Dirent and argument handling
 import '../../c-helpers.js';
+import { nextTick } from '../loop.js';
 import { fileURLObjectToPath, isURL } from '../file-url.js';
 import { errInvalidArgType, errInvalidArgValue } from '../errors.js';
 import { validateInt32 } from '../validators.js';
@@ -128,6 +129,10 @@ export class Dirent {
   isFile() { return this[kType] === S_IFREG; }
   isDirectory() { return this[kType] === S_IFDIR; }
   isSymbolicLink() { return this[kType] === S_IFLNK; }
+  isFIFO() { return this[kType] === constants.S_IFIFO; }
+  isSocket() { return this[kType] === constants.S_IFSOCK; }
+  isCharacterDevice() { return this[kType] === constants.S_IFCHR; }
+  isBlockDevice() { return this[kType] === constants.S_IFBLK; }
 }
 
 export const stringToFlags = flags => {
@@ -181,4 +186,42 @@ export const getOptions = (options, defaults = {}) => {
   if (typeof options === 'string') return { ...defaults, encoding: options };
   if (typeof options !== 'object') throw errInvalidArgType('options', [ 'string', 'Object' ], options);
   return options;
+};
+
+export const promise = run => new Promise((resolve, reject) => run((err, value) => err ? reject(err) : resolve(value)));
+
+// generators yielding cb => binding.call(..., cb), for sync and async callers
+export const runSync = steps => {
+  let step = steps.next();
+  while (!step.done) {
+    let value;
+    try {
+      value = step.value();
+    } catch (err) {
+      step = steps.throw(err);
+      continue;
+    }
+    step = steps.next(value);
+  }
+  return step.value;
+};
+
+export const runAsync = async steps => {
+  let step = steps.next();
+  while (!step.done) {
+    let value;
+    try {
+      value = await promise(step.value);
+    } catch (err) {
+      step = steps.throw(err);
+      continue;
+    }
+    step = steps.next(value);
+  }
+  return step.value;
+};
+
+// on its own tick, so a throwing cb is not a rejection
+export const settleCallback = (promise, cb) => {
+  promise.then(value => nextTick(cb, null, value), err => nextTick(cb, err));
 };
