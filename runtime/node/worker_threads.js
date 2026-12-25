@@ -37,6 +37,7 @@ class MessagePort extends EventEmitter {
     // once moved to another process, where messages go instead
     this._forward = null;
     this._queue = [];
+    this._queueHead = 0;
     this._started = false;
     this._closed = false;
     this._ref = true;
@@ -73,7 +74,15 @@ class MessagePort extends EventEmitter {
     if (!this._started || this._scheduled || this._queue.length === 0) return;
     this._scheduled = true;
     setImmediate(() => {
-      while (this._started && this._queue.length > 0) this.emit('message', this._queue.shift());
+      while (this._started && this._queueHead < this._queue.length) {
+        const value = this._queue[this._queueHead];
+        this._queue[this._queueHead++] = undefined;
+        this.emit('message', value);
+      }
+      if (this._queueHead === this._queue.length) {
+        this._queue = [];
+        this._queueHead = 0;
+      }
       this._scheduled = false;
     });
   }
