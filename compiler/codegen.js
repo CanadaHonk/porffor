@@ -5216,13 +5216,14 @@ const generateObject = (scope, decl) => {
   // values first: stores right after the allocation take no barrier
   let obj;
   const vals = [], keys = new Set();
-  let slot = 0;
+  // a shape per key is not worth it for big literals
+  let slot = decl.properties.length > 1024 ? -1 : 0;
   const put = (i, val) => {
     stmt(scope, Store('f64', JvPtr(obj), 16 + 8 + i * 8 + ((i >> 3) << 3), JvNum(val)));
     stmt(scope, Store('u8', JvPtr(obj), 16 + i + ((i >> 3) << 6), JvType(val)));
   };
   const alloc = () => {
-    obj = reuse(scope, builtinCall(scope, '__Porffor_object_new', [ Const(T.i32, Math.max(decl.properties.length, 2)) ]));
+    obj = reuse(scope, builtinCall(scope, '__Porffor_object_new', [ Const(T.i32, slot < 0 ? 2 : Math.max(decl.properties.length, 2)) ]));
     for (let i = 0; i < vals.length; i++) put(i, vals[i]);
     if (vals.length > 0) stmt(scope, Store('u16', JvPtr(obj), 0, Const(T.i32, vals.length)));
   };

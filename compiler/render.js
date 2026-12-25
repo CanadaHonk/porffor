@@ -3358,36 +3358,49 @@ static inline i32 porf_gc_value_body(f64 value, i32 type) {
   return (i32)value;
 }
 
+static int porf_gc_dictionary_valid(i32 body) {
+  const i32 entries = *(u32*)(MEM + body + 12);
+  if (!porf_gc_is_block_start(entries)) return 0;
+  const u32 block_size = porf_gc_block_size(entries);
+  if (block_size < 80u) return 0;
+  const u32 tag = *(u8*)(MEM + entries + 19);
+  if ((tag & 0xe0u) != 0xa0u) return 0;
+  const u64 capacity = 1ull << (tag & 31u);
+  return *(u32*)(MEM + body) <= capacity && capacity * 20ull <= (u64)block_size;
+}
+
 static int porf_gc_object_shape_valid(i32 body) {
   if (!porf_gc_is_block_start(body)) return 0;
   const u32 block_size = porf_gc_block_size(body);
   if (block_size < 16u) return 0;
+  if (*(u16*)(MEM + body + 6) == 0) return porf_gc_dictionary_valid(body);
   const u32 size = *(u16*)(MEM + body);
   const u32 capacity = *(u16*)(MEM + body + 2);
   if (size > capacity) return 0;
   const i32 entries = *(u32*)(MEM + body + 12);
   if (entries == 0) return size == 0;
-  // shaped objects keep values (see __Porffor_object_valuesBytes), dictionaries entries
-  const u64 entry_bytes = *(u16*)(MEM + body + 6) == 0 ? (u64)capacity * 20ull : capacity <= 8u ? 8ull + (u64)capacity * 8ull : (u64)capacity * 9ull;
-  if (entries == body + 16) return 16ull + entry_bytes <= (u64)block_size;
-  if (porf_gc_in_static(entries)) return porf_gc_static_range(entries, entry_bytes);
+  // see __Porffor_object_valuesBytes
+  const u64 bytes = capacity <= 8u ? 8ull + (u64)capacity * 8ull : (u64)capacity * 9ull;
+  if (entries == body + 16) return 16ull + bytes <= (u64)block_size;
+  if (porf_gc_in_static(entries)) return porf_gc_static_range(entries, bytes);
   if (!porf_gc_is_block_start(entries)) return 0;
-  return entry_bytes <= (u64)porf_gc_block_size(entries);
+  return bytes <= (u64)porf_gc_block_size(entries);
 }
 
 static int porf_gc_static_object_shape_valid(i32 body) {
   if (!porf_gc_static_range(body, 16ull)) return 0;
+  if (*(u16*)(MEM + body + 6) == 0) return porf_gc_dictionary_valid(body);
   const u32 size = *(u16*)(MEM + body);
   const u32 capacity = *(u16*)(MEM + body + 2);
   if (size > capacity) return 0;
   const i32 entries = *(u32*)(MEM + body + 12);
   if (entries == 0) return size == 0;
-  // shaped objects keep values (see __Porffor_object_valuesBytes), dictionaries entries
-  const u64 entry_bytes = *(u16*)(MEM + body + 6) == 0 ? (u64)capacity * 20ull : capacity <= 8u ? 8ull + (u64)capacity * 8ull : (u64)capacity * 9ull;
-  if (entries == body + 16) return porf_gc_static_range(body, 16ull + entry_bytes);
-  if (porf_gc_in_static(entries)) return porf_gc_static_range(entries, entry_bytes);
+  // see __Porffor_object_valuesBytes
+  const u64 bytes = capacity <= 8u ? 8ull + (u64)capacity * 8ull : (u64)capacity * 9ull;
+  if (entries == body + 16) return porf_gc_static_range(body, 16ull + bytes);
+  if (porf_gc_in_static(entries)) return porf_gc_static_range(entries, bytes);
   if (!porf_gc_is_block_start(entries)) return 0;
-  return entry_bytes <= (u64)porf_gc_block_size(entries);
+  return bytes <= (u64)porf_gc_block_size(entries);
 }
 
 static int porf_gc_array_like_shape_valid(i32 body) {
@@ -3767,9 +3780,9 @@ static void porf_gc_scan_body(i32 body, i32 type) {
       const i32 proto = *(u32*)(MEM + body + 8);
       const i32 proto_type = *(u8*)(MEM + body + 5);
       if (proto != 0 || proto_type != ${TYPES.undefined}) porf_gc_mark_js((f64)proto, proto_type);
-      u32 size = *(u16*)(MEM + body);
-      const i32 entries = *(u32*)(MEM + body + 12);
       const int shaped = *(u16*)(MEM + body + 6) != 0;
+      u32 size = shaped ? *(u16*)(MEM + body) : *(u32*)(MEM + body);
+      const i32 entries = *(u32*)(MEM + body + 12);
       if (entries != 0 && entries != body + 16) {
         porf_gc_mark_body(entries);
         porf_gc_set_kind(entries, shaped ? PORF_GC_KIND_OBJECT_VALUES : PORF_GC_KIND_OBJECT_ENTRIES);

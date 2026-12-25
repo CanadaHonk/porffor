@@ -59,7 +59,7 @@ export const __Porffor_object_ownKeys = (_obj: any, kind: i32): any[] => {
 
   const obj: any = __Porffor_object_underlying(_obj);
   if (Porffor.type(obj) == Porffor.TYPES.object) {
-    const size: i32 = Porffor.IR.loadU16(obj, 0);
+    const size: i32 = __Porffor_object_size(obj);
 
     if (wantIndices) {
       for (let n: i32 = 0; n < size; n++) {
@@ -342,7 +342,7 @@ export const __Object_assign = (target: any, ...sources: any[]): any => {
 
     src = __Porffor_object_underlying(src);
     if (Porffor.type(src) == Porffor.TYPES.object) {
-      const size: i32 = Porffor.IR.loadU16(src, 0);
+      const size: i32 = __Porffor_object_size(src);
       for (let n: i32 = 0; n < size; n++) {
         if ((__Porffor_object_slotFlags(src, n) & 0b0100) == 0) continue; // not enumerable
 
@@ -783,7 +783,7 @@ export const __Porffor_object_hasInheritedEnumerable = (obj: any): i32 => {
   let proto: any = Porffor.object.getPrototypeWithHidden(obj, Porffor.type(obj));
   while (proto != null) {
     if (Porffor.type(proto) != Porffor.TYPES.object) return 1;
-    const size: i32 = Porffor.IR.loadU16(proto, 0);
+    const size: i32 = __Porffor_object_size(proto);
     for (let n: i32 = 0; n < size; n++) {
       if (__Porffor_object_slotFlags(proto, n) & 0b0100) if (Porffor.type(__Porffor_object_slotKey(proto, n)) != Porffor.TYPES.symbol) return 1;
     }
@@ -1033,7 +1033,7 @@ export const __Porffor_object_spread = (dst: object, src: any): object => {
 
   src = __Porffor_object_underlying(src);
   if (Porffor.type(src) == Porffor.TYPES.object) {
-    const size: i32 = Porffor.IR.loadU16(src, 0);
+    const size: i32 = __Porffor_object_size(src);
     for (let n: i32 = 0; n < size; n++) {
       if ((__Porffor_object_slotFlags(src, n) & 0b0100) == 0) continue; // not enumerable
 
@@ -1071,7 +1071,7 @@ export const __Porffor_object_rest = (dst: object, src: any, ...blocklist: any[]
   // todo: use ToPropertyKey on blocklist?
   src = __Porffor_object_underlying(src);
   if (Porffor.type(src) == Porffor.TYPES.object) {
-    const size: i32 = Porffor.IR.loadU16(src, 0);
+    const size: i32 = __Porffor_object_size(src);
     const blocklistLen: i32 = blocklist.length;
 
     for (let n: i32 = 0; n < size; n++) {
