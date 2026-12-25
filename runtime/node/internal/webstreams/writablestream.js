@@ -7,7 +7,7 @@ const kClosed = Symbol('kClosed');
 export class WritableStream {
   constructor(sink = {}, strategy = {}) {
     const s = this[kState] = {
-      state: 'writable', error: undefined, writer: null, queue: [], queueSize: 0, started: false, inFlight: false,
+      state: 'writable', error: undefined, writer: null, queue: [], head: 0, queueSize: 0, started: false, inFlight: false,
       closeRequest: null, pendingAbort: null, backpressure: false,
       hwm: highWaterMarkOf(strategy, 1), size: strategy?.size ?? (() => 1),
       sink, controller: null
@@ -128,6 +128,14 @@ const updateBackpressure = s => {
     else s.writer[kReady].resolve();
 };
 
+// drop finished writes once they are half the queue
+const dequeue = s => {
+  s.queue[s.head++] = null;
+  if (s.head * 2 < s.queue.length) return;
+  s.queue.splice(0, s.head);
+  s.head = 0;
+};
+
 // runs the next queued write or the close, one sink call at a time
 const advance = s => {
   if (!s.started || s.inFlight) return;
@@ -151,11 +159,11 @@ const advance = s => {
     return;
   }
 
-  const write = s.queue[0];
+  const write = s.queue[s.head];
   s.inFlight = true;
   new Promise(resolve => resolve(s.sink.write?.(write.chunk, s.controller))).then(() => {
     s.inFlight = false;
-    s.queue.shift();
+    dequeue(s);
     s.queueSize -= write.size;
     write.resolve();
     updateBackpressure(s);
@@ -163,7 +171,7 @@ const advance = s => {
   }, e => {
     s.inFlight = false;
     write.reject(e);
-    s.queue.shift();
+    dequeue(s);
     fail(s, e);
   });
 };
@@ -185,8 +193,9 @@ const startErroring = (s, reason) => {
 const finishErroring = s => {
   if (s.state !== 'erroring') return;
   s.state = 'errored';
-  for (const write of s.queue) write.reject(s.error);
+  for (const write of s.queue.slice(s.head)) write.reject(s.error);
   s.queue = [];
+  s.head = 0;
   s.queueSize = 0;
   s.closeRequest?.reject(s.error);
   s.writer?.[kClosed].reject(s.error);
