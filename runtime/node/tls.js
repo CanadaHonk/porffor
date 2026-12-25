@@ -982,18 +982,22 @@ const caCertificates = (useSystem, useExtra) => {
   return list.split(/\n(?=-----BEGIN)/).filter(Boolean).map(pem => pem.trimEnd());
 };
 
-// no bundled store
-export const rootCertificates = Object.freeze(caCertificates(1, 0));
+// reading the system store takes milliseconds
+let roots;
+const loadRoots = () => roots ??= Object.freeze(caCertificates(1, 0));
+
+export const rootCertificates = /* @__PURE__ */ loadRoots();
 
 export const getCACertificates = (type = 'default') => {
   validateOneOf(type, 'type', [ 'default', 'system', 'bundled', 'extra' ]);
-  if (type === 'bundled') return rootCertificates;
+  if (type === 'bundled') return loadRoots();
   return caCertificates(type !== 'extra' ? 1 : 0, type !== 'system' ? 1 : 0);
 };
 
 export const DEFAULT_ECDH_CURVE = 'auto', DEFAULT_MIN_VERSION = 'TLSv1.2', DEFAULT_MAX_VERSION = 'TLSv1.3', DEFAULT_CIPHERS = constants.defaultCipherList;
 
 export default {
-  TLSSocket, Server, connect, createServer, createSecureContext, checkServerIdentity, getCiphers, getCACertificates, rootCertificates, DEFAULT_ECDH_CURVE, DEFAULT_MIN_VERSION,
-  DEFAULT_MAX_VERSION, DEFAULT_CIPHERS
+  TLSSocket, Server, connect, createServer, createSecureContext, checkServerIdentity, getCiphers, getCACertificates, DEFAULT_ECDH_CURVE, DEFAULT_MIN_VERSION,
+  DEFAULT_MAX_VERSION, DEFAULT_CIPHERS,
+  get rootCertificates() { return loadRoots(); }
 };
