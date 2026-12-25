@@ -312,6 +312,20 @@ export const repeatBytes = (view, start, end, pattern, patternLength) => {
 }`;
 };
 
+export const swapBytes = (view, length, size) => {
+  Porffor.c`{
+  char *p = porf_node_u8(${view}), *end = p + (size_t)porf_jv_val(${length});
+  const i32 size = (i32)porf_jv_val(${size});
+  for (; p < end; p += size) {
+    for (i32 i = 0, k = size - 1; i < k; i++, k--) {
+      const char byte = p[i];
+      p[i] = p[k];
+      p[k] = byte;
+    }
+  }
+}`;
+};
+
 // 1 to 6 byte integers
 export const readIntAt = (view, at, size, little, signed) => {
   let out = 0;

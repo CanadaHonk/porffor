@@ -1,4 +1,4 @@
-import { base64ByteLength, decodeBase64, encodeUtf8, writeUtf8, encodeLatin1, encodeUtf16le, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes, repeatBytes, compareAt, readIntAt, writeIntAt, readFloatAt, writeFloatAt } from './internal/bytes.js';
+import { base64ByteLength, decodeBase64, encodeUtf8, writeUtf8, encodeLatin1, encodeUtf16le, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes, repeatBytes, swapBytes, compareAt, readIntAt, writeIntAt, readFloatAt, writeFloatAt } from './internal/bytes.js';
 import { codedError, errBufferOutOfBounds, errInvalidArgType, errInvalidBufferSize, errInvalidArgValue, errOutOfRange, errStringTooLong, errUnknownEncoding } from './internal/errors.js';
 import { validateInteger, validateNumber, validateString } from './internal/validators.js';
 import { Blob, File } from './internal/blob.js';
@@ -426,13 +426,7 @@ proto.toJSON = function toJSON() {
 
 const swap = (buf, size) => {
   if (buf.length % size !== 0) throw errInvalidBufferSize(size * 8);
-  for (let i = 0; i < buf.length; i += size) {
-    for (let a = i, b = i + size - 1; a < b; a++, b--) {
-      const byte = buf[a];
-      buf[a] = buf[b];
-      buf[b] = byte;
-    }
-  }
+  swapBytes(buf, buf.length, size);
   return buf;
 };
 
