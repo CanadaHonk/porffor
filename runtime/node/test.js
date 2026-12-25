@@ -3,6 +3,8 @@ import assert from './assert.js';
 import { inspect } from './util.js';
 import { setTimeout, clearTimeout, setImmediate } from './timers.js';
 import { AbortController } from './internal/event_target.js';
+import { errInvalidArgType } from './internal/errors.js';
+import { validateUint32 } from './internal/validators.js';
 
 const counts = { tests: 0, suites: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
 const failures = [];
@@ -210,6 +212,14 @@ const normalize = (name, options, fn) => {
   return [ String(name ?? fn?.name ?? '<anonymous>'), options ?? {}, fn ?? (() => {}) ];
 };
 
+const concurrencyOf = (option, parent) => {
+  if (option == null) return parent ? parent.concurrency : 1;
+  if (typeof option === 'boolean') return option ? Infinity : 1;
+  if (typeof option !== 'number') throw errInvalidArgType('options.concurrency', [ 'boolean', 'number' ], option);
+  validateUint32(option, 'options.concurrency', true);
+  return option;
+};
+
 class Test {
   constructor(name, options, fn, parent, suite) {
     this.name = name;
@@ -220,6 +230,8 @@ class Test {
     this.depth = parent ? parent.depth + 1 : -1;
     this.children = [];
     this.pending = [];
+    this.active = 0;
+    this.concurrency = concurrencyOf(options.concurrency, parent);
     this.hooks = { before: [], after: [], beforeEach: [], afterEach: [] };
     this.beforeRuns = [];
     this.diagnostics = [];
@@ -246,12 +258,25 @@ class Test {
     this.children.push(test);
     if (this.suite && options.only) onlyMode = true;
     if (suite) test.collect();
-    // tests in a suite wait their turn, a test's subtests start right away
-    if (this.suite) {
-      this.pending.push(test);
-      if (this === root) scheduleRoot();
-    } else test.run();
+    this.pending.push(test);
+    // a suite starts its tests once it runs
+    if (this === root) scheduleRoot();
+      else if (!this.suite) this.startPending();
     return test.completion;
+  }
+
+  startPending() {
+    while (this.active < this.concurrency && this.pending.length > 0) {
+      this.active++;
+      this.pending.shift().run().then(() => {
+        this.active--;
+        this.startPending();
+      });
+    }
+  }
+
+  childrenDone() {
+    return Promise.all(this.children.map(child => child.completion));
   }
 
   // a describe() body runs right away to register its tests
@@ -288,13 +313,15 @@ class Test {
     if (skip) {
       this.result = 'skip';
       this.pending.length = 0;
-    } else if (this.result !== 'cancelled') {
+    } else {
       try {
+        if (this.result === 'cancelled') throw this.error;
         if (this.suite) {
           if (this.collecting) await this.settle(this.collecting);
           if (this.error) throw this.error;
           await this.runHooks('before');
-          while (this.pending.length > 0) await this.pending.shift().run();
+          this.startPending();
+          await this.childrenDone();
           await this.runHooks('after');
         } else {
           await this.settle(Promise.all(this.parent.beforeRuns));
@@ -304,7 +331,7 @@ class Test {
             await this.withTimeout(this.call(context));
             await this.settle(Promise.all(this.beforeRuns));
             // subtests left running are waited for
-            await Promise.all(this.children.map(child => child.completion));
+            await this.childrenDone();
           } finally {
             await this.runHooks('after');
             context.mock.restoreAll();
@@ -325,11 +352,10 @@ class Test {
           this.error = err;
         }
         this.cancelChildren();
-        await Promise.all(this.children.filter(child => child.started).map(child => child.completion));
       }
+      this.startPending();
+      await this.childrenDone();
     }
-    // cancelled before their turn
-    while (this.pending.length > 0) await this.pending.shift().run();
     this.finished = true;
     this.controller.abort();
     this.duration = Math.round((performance.now() - this.started) * 1000) / 1000;
