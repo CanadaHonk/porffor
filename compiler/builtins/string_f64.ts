@@ -36,10 +36,13 @@ export const String = function (_argc: i32, value: any): string|bytestring|any {
 
   // 4. Return StringCreate(s, ? GetPrototypeFromConstructor(NewTarget, "%String.prototype%")).
 
-  // force bytestrings to strings
-  if (Porffor.type(s) == Porffor.TYPES.bytestring) s = Porffor.bytestringToString(s);
+  // always a new string, objects compare by address
+  if (Porffor.type(s) == Porffor.TYPES.bytestring) return Porffor.bytestringToString(s) as StringObject;
 
-  return s as StringObject;
+  const bytes: i32 = 4 + s.length * 2;
+  const out: string = Porffor.malloc(bytes);
+  Porffor.IR.copy(Porffor.IR.ptr(out), Porffor.IR.ptr(s), bytes);
+  return out as StringObject;
 };
 
 export const __String_fromCharCode = (...codes: any[]): bytestring|string => {
