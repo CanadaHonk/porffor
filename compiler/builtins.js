@@ -806,7 +806,7 @@ u32 hi = (u32)(ax >> 32);
 u32 lo = (u32)ax;
 if (hi < 0x80000u) return porf_box((f64)${x64}, ${TYPES.bigint});
 u32 ptr = porf_alloc(16, ${TYPES.bigint});
-*(u8*)(MEM + ptr) = ${x64} != (i64)ax;
+*(u8*)(MEM + ptr) = ${x64} < 0;
 *(u16*)(MEM + ptr + 2) = 2;
 *(u32*)(MEM + ptr + 4) = hi;
 *(u32*)(MEM + ptr + 8) = lo;
