@@ -942,15 +942,17 @@ export default (entrySource, entryFile, opts = {}) => {
   let anyTs = false;
 
   const load = (file, source = null, kind = null, entry = false) => {
-    let mod = modules.get(file);
+    // a file imported as text too is two modules
+    const key = kind === 'text' ? 'text:' + file : file;
+    let mod = modules.get(key);
     if (mod) return mod;
 
     source ??= file.startsWith('data:') ? dataSource(file) : (runtime && file in runtime) ? runtime[file] : fs.readFileSync(file, 'utf8');
     const rel = file.startsWith(entryDir + '/') ? file.slice(entryDir.length + 1) : file;
-    mod = { file, rel, src: source, id: hashId(rel), entry, esm: true, exports: new Map(), stars: [], imports: [], deps: [], body: null, nsUsed: false };
+    mod = { file, rel, src: source, id: hashId(kind === 'text' ? key : rel), entry, esm: true, exports: new Map(), stars: [], imports: [], deps: [], body: null, nsUsed: false };
 
     if (kind === 'json' || kind === 'text') {
-      modules.set(file, mod);
+      modules.set(key, mod);
       mod.json = kind === 'json';
       // a big json literal is one function too large for the c compiler
       if (mod.json) JSON.parse(source);
@@ -1799,13 +1801,14 @@ export default (entrySource, entryFile, opts = {}) => {
     return mod.async = hasTopLevelAwait(mod.body) || mod.deps.some(d => d.lazy && lazyAsync(d, seen));
   };
 
+  const isTextTwin = mod => modules.has(mod.file) && modules.get(mod.file) !== mod;
   // runtime require() of compiled modules by filename and of linked builtins by node: id
   let bundleFn = null;
   if (moduleMod) {
     const cases = [];
     for (const mod of order) {
       const builtin = mod.file.startsWith(RUNTIME_ROOT) && mod.file.slice(RUNTIME_ROOT.length + 6, -3);
-      if (mod.json || (builtin && builtinKey(builtin, '', true) == null)) continue;
+      if (mod.json || isTextTwin(mod) || (builtin && builtinKey(builtin, '', true) == null)) continue;
       const stmts = mod.lazy ? [ { type: 'ExpressionStatement', expression: call(`#eval#m${mod.id}`) } ] : [];
       let value;
       if (!mod.esm) value = exportsOf(mod);
@@ -1834,7 +1837,7 @@ export default (entrySource, entryFile, opts = {}) => {
     const cases = [];
     for (const mod of order) {
       const builtin = mod.file.startsWith(RUNTIME_ROOT) && mod.file.slice(RUNTIME_ROOT.length + 6, -3);
-      if (builtin && builtinKey(builtin, '', true) == null) continue;
+      if (isTextTwin(mod) || (builtin && builtinKey(builtin, '', true) == null)) continue;
       if (builtin) cases.push({ type: 'SwitchCase', test: literal(builtin), consequent: [] });
       cases.push({ type: 'SwitchCase', test: literal(builtin ? 'node:' + builtin : mod.file), consequent: [ { type: 'ReturnStatement', argument: call(`#import#m${mod.id}`) } ] });
     }
