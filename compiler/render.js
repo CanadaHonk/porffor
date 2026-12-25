@@ -3817,8 +3817,7 @@ static void porf_gc_scan_body(i32 body, i32 type) {
       break;
     }
     case ${TYPES.map}:
-    case ${TYPES.set}:
-    case ${TYPES.weakset}: {
+    case ${TYPES.set}: {
       const i32 keys = *(u32*)(MEM + body);
       const i32 vals = *(u32*)(MEM + body + 4);
       const i32 buckets = *(u32*)(MEM + body + 8);
@@ -3827,7 +3826,8 @@ static void porf_gc_scan_body(i32 body, i32 type) {
       if (buckets != 0) porf_gc_mark_body(buckets);
       break;
     }
-    case ${TYPES.weakmap}: {
+    case ${TYPES.weakmap}:
+    case ${TYPES.weakset}: {
       for (i32 i = 0; i < porf_gc_weakmaps_len; i++) if (porf_gc_weakmaps[i] == (u32)body) goto weakmap_seen;
       if (porf_gc_weakmaps_len == porf_gc_weakmaps_cap) {
         const i32 new_cap = porf_gc_weakmaps_cap == 0 ? 64 : porf_gc_weakmaps_cap * 2;
@@ -4284,7 +4284,7 @@ static inline u32 porf_gc_weakmap_from(i32 body, u32 len) {
   return from < len ? from : len;
 }
 
-// a weakmap's key and value arrays are only traced by the weakmap, so card scans skip them
+// only weakmaps and weaksets trace their arrays, card scans skip them
 static void porf_gc_mark_weak_array(i32 arr) {
   if (arr == 0) return;
   porf_gc_mark_body(arr);
@@ -4338,7 +4338,8 @@ static void porf_gc_sweep_weakmaps(void) {
     u32 keys_len = 0, vals_len = 0;
     const i32 keys_entries = porf_gc_array_entries_shallow(keys, &keys_len);
     const i32 vals_entries = porf_gc_array_entries_shallow(vals, &vals_len);
-    const u32 len = keys_len < vals_len ? keys_len : vals_len;
+    // weaksets have no values
+    const u32 len = vals == 0 || keys_len < vals_len ? keys_len : vals_len;
     // a minor gc only tombstones dead young keys: keys never move, and lookups skip a bucket whose key is a tombstone
     const int rebuild = !porf_gc_minor_mode && buckets != 0 && capacity != 0;
     if (rebuild) memset(MEM + buckets, 0, (size_t)capacity * 4u);
@@ -4352,7 +4353,7 @@ static void porf_gc_sweep_weakmaps(void) {
         continue;
       }
       *(jsbits*)(MEM + key_ptr) = 0xffffffffffffffffull;
-      *(jsbits*)(MEM + vals_entries + ((u64)i << 3)) = JV_UNDEFINED_BITS;
+      if (vals != 0) *(jsbits*)(MEM + vals_entries + ((u64)i << 3)) = JV_UNDEFINED_BITS;
       *(u32*)(MEM + body + 16) += 1u;
     }
     // young keys and values are only seen through the weakmap, so the next minor gc revisits it from the first
@@ -4360,7 +4361,7 @@ static void porf_gc_sweep_weakmaps(void) {
     if (porf_gc_minor_mode) for (u32 i = porf_gc_weakmap_from(body, len); i < len; i++) {
       const jsbits key_bits = *(jsbits*)(MEM + keys_entries + ((u64)i << 3));
       if (key_bits == 0xffffffffffffffffull) continue;
-      if (porf_gc_young_value(porf_unpack(key_bits)) || porf_gc_young_value(porf_unpack(*(jsbits*)(MEM + vals_entries + ((u64)i << 3))))) {
+      if (porf_gc_young_value(porf_unpack(key_bits)) || (vals != 0 && porf_gc_young_value(porf_unpack(*(jsbits*)(MEM + vals_entries + ((u64)i << 3)))))) {
         first_young = i;
         porf_gc_cards[(u32)body >> 9] = 1;
         break;
