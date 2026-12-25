@@ -56,6 +56,7 @@ struct Slot {
   bool close = false;
   // a known-length body tryEnd could not write yet
   std::string pending;
+  size_t pending_sent = 0;
   uintmax_t total = 0;
   std::string body;
 };
@@ -138,6 +139,7 @@ void maybe_free(int slot) {
   if (!s.released || (!s.aborted && !s.pending.empty())) return;
   s.res = nullptr;
   s.pending.clear();
+  s.pending_sent = 0;
   s.body.clear();
   free_slots.push_back(slot);
 }
@@ -180,13 +182,18 @@ bool try_end(int slot, auto *res, std::string_view data) {
   res->onWritable([slot, res](uintmax_t) {
     Slot &s = slots[slot];
     const uintmax_t before = res->getWriteOffset();
-    const auto [ok, responded] = res->tryEnd(s.pending, s.total);
+    const auto [ok, responded] = res->tryEnd(std::string_view(s.pending).substr(s.pending_sent), s.total);
     if (responded) s.done = true;
     if (!ok) {
-      s.pending.erase(0, (size_t)(res->getWriteOffset() - before));
+      s.pending_sent += (size_t)(res->getWriteOffset() - before);
+      if (s.pending_sent > s.pending.size() / 2) {
+        s.pending.erase(0, s.pending_sent);
+        s.pending_sent = 0;
+      }
       return false;
     }
     s.pending.clear();
+    s.pending_sent = 0;
     if (s.close) close_after(slot);
     if (s.released) maybe_free(slot);
       else porf_uws_on_event(WRITABLE, slot, nullptr, 0, 0);
