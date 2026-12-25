@@ -1955,17 +1955,13 @@ const generateSequence = (scope, decl) => {
 };
 
 const generateChain = (scope, decl) => {
-  const expression = decl.expression.type === 'CallExpression' && decl.expression.callee?.optional ?
-    { ...decl.expression, optional: true } :
-    decl.expression;
-
   const label = fresh(scope);
   const res = tmp(scope, T.jsval);
   const prevLabel = scope.chainLabel, prevRes = scope.chainRes;
   scope.chainLabel = label;
   scope.chainRes = res;
 
-  const body = collect(scope, () => assign(scope, res, generate(scope, expression)));
+  const body = collect(scope, () => assign(scope, res, generate(scope, decl.expression)));
 
   scope.chainLabel = prevLabel;
   scope.chainRes = prevRes;
@@ -2368,13 +2364,28 @@ const generateCall = (scope, decl) => {
     if (!globalThis.precompile && mayBeIterator(targetKnownType)) iteratorDemands.add(protoName);
     if (!decl._protoInternalCall && builtinProtoCands.length > 0) {
       const targetVal = generate(scope, target);
-      const targetTmp = reuseNamed(scope, targetVal);
+      const runs = decl.arguments.some(runsCode), spreads = decl.arguments.some(x => x.type === 'SpreadElement');
+      const targetTmp = reuseNamed(scope, runs && !unwrittenIn(target, decl.arguments[0].start, decl.arguments.at(-1).end) ? snapshot(scope, targetVal) : targetVal);
       const targetIdent = { type: 'Identifier', name: targetTmp[N_A] };
 
-      // don't duplicate function literals in typeSwitch
-      const args = decl.arguments.map(x => isFuncType(x?.type)
-        ? { type: 'Identifier', name: reuseNamed(scope, generate(scope, x))[N_A] }
-        : x);
+      let calleeMember = (decl.callee.expression ?? decl.callee).type === 'MemberExpression' ? (decl.callee.expression ?? decl.callee) : null;
+      if (calleeMember?.optional) {
+        emitIf(scope, nullish(scope, targetTmp, targetKnownType), () => {
+          assign(scope, scope.chainRes, valUndefined());
+          stmt(scope, Break(scope.chainLabel));
+        });
+        calleeMember = { ...calleeMember, optional: false };
+      }
+
+      // look the method up before running the arguments
+      if (decl.optional && targetKnownType == null && calleeMember) return generate(scope, { ...decl, callee: { ...calleeMember, object: targetIdent }, _protoInternalCall: true });
+
+      // don't duplicate arguments in typeSwitch
+      const once = targetKnownType == null && runs && !spreads;
+      if (once && calleeMember) emitIf(scope, nullish(scope, targetTmp), () => internalThrow(scope, 'TypeError', propertyErrorMessage('read', 'null or undefined', calleeMember)));
+      const argIdent = (value, type) => ({ type: 'Identifier', name: reuseNamed(scope, value)[N_A], _type: type });
+      const args = once ? generateArgs(scope, decl.arguments).map((x, i) => argIdent(nType(x) === T.f64 ? x : coerceValue(x, T.jsval), getNodeType(scope, decl.arguments[i])))
+        : decl.arguments.map(x => isFuncType(x.type) ? argIdent(generate(scope, x), TYPES.function) : x);
 
       // charCodeAt of a byte string at a number index in range reads the byte inline
       const byteAt = protoName === 'charCodeAt' && args.length === 1 && args[0].type !== 'SpreadElement' && !decl.optional && !decl._sharedDispatch &&
@@ -2383,7 +2394,6 @@ const generateCall = (scope, decl) => {
       if (byteAt) args[0] = { type: 'Identifier', name: byteAt[N_A] };
 
       // the target is already evaluated (targetTmp), so the generic call must not evaluate it again
-      const calleeMember = (decl.callee.expression ?? decl.callee).type === 'MemberExpression' ? (decl.callee.expression ?? decl.callee) : null;
       const fallbackCall = !calleeMember ? { ...decl, _protoInternalCall: true }
         : decl.callee.type === 'MemberExpression' ? { ...decl, callee: { ...calleeMember, object: targetIdent }, arguments: args, _protoInternalCall: true }
         : { ...decl, callee: { ...decl.callee, expression: { ...calleeMember, object: targetIdent } }, arguments: args, _protoInternalCall: true };
@@ -2408,7 +2418,8 @@ const generateCall = (scope, decl) => {
           callee: { type: 'Identifier', name: x },
           arguments: args,
           _thisArg: targetIdent,
-          _protoInternalCall: true
+          _protoInternalCall: true,
+          _sharedDispatch: decl._sharedDispatch
         };
         // receivers with own state (regexps, typed arrays, maps/sets, functions, generators, wrappers) can shadow their methods
         const shadowable = calleeMember && !globalThis.precompile && definedKeys.has(protoName);
@@ -2440,8 +2451,11 @@ const generateCall = (scope, decl) => {
 
       const dispatch = () => {
         // dispatch on an unknown receiver is shared per method and argument count
-        if (targetKnownType == null && calleeMember && !calleeMember.computed && !decl.optional && !inOptionalChain(calleeMember) && !decl._sharedDispatch && !globalThis.precompile &&
-          Object.keys(protoBC).length > 1 && !decl.arguments.some(x => x?.type === 'SpreadElement')) {
+        if (targetKnownType == null && calleeMember && !calleeMember.computed && !decl._sharedDispatch && !globalThis.precompile && (spreads || Object.keys(protoBC).length > 1)) {
+          if (spreads) {
+            const func = sharedFunc(`((r, a) => r.${protoName}(...a))`);
+            return Call(func.index, [ targetTmp, generate(scope, { type: 'ArrayExpression', elements: args, _doNotMarkTypeUsed: true }) ], func.retType);
+          }
           const params = decl.arguments.map((_, i) => 'a' + i);
           const func = sharedFunc(`((${[ 'r', ...params ].join(', ')}) => r.${protoName}(${params.join(', ')}))`);
           return Call(func.index, [ targetTmp, ...generateArgs(scope, args).map(x => coerceValue(x, T.jsval)) ], func.retType);
@@ -2469,8 +2483,9 @@ const generateCall = (scope, decl) => {
   }
 
   const hasSpread = decl.arguments.some(x => x?.type === 'SpreadElement');
-  // spread args go in one array, built once the callee is evaluated
-  const spreadArgs = () => hasSpread ? generate(scope, { type: 'ArrayExpression', elements: decl.arguments, _doNotMarkTypeUsed: true }) : null;
+  // spread args go in one array, built after the callee
+  const spreadArgs = () => !hasSpread ? null : decl._sharedDispatch ? generate(scope, decl.arguments[0].argument)
+    : generate(scope, { type: 'ArrayExpression', elements: decl.arguments, _doNotMarkTypeUsed: true });
   const userArgs = hasSpread ? [] : decl.arguments;
 
   // super(): construct with the parent, field initializers follow the marker
@@ -2720,12 +2735,6 @@ const typeUsed = (scope, x) => {
 
   scope.usedTypes ??= new Set();
   scope.usedTypes.add(x);
-};
-
-// a?.b.c() short-circuits as a whole
-const inOptionalChain = node => {
-  for (; node && (node.type === 'MemberExpression' || node.type === 'CallExpression'); node = node.object ?? node.callee) if (node.optional) return true;
-  return false;
 };
 
 // one function for a dispatch many sites would otherwise inline, whose own body takes the inline path
