@@ -1,10 +1,10 @@
 import './c-helpers.js';
 import { EventEmitter } from './events.js';
 import { Buffer } from './buffer.js';
-import { onBeforeExit, onExit, nextTick, setUncaughtHandler, run, activeResources } from './internal/loop.js';
+import { onBeforeExit, onExit, nextTick, setUncaughtHandler, setConsoleErrorHandler, run, activeResources } from './internal/loop.js';
 import { errInvalidArgType, errInvalidArgValue, errUncaughtExceptionCaptureAlreadySet, errUnhandledRejection } from './internal/errors.js';
 import { parseFileMode, validateFunction, validateObject } from './internal/validators.js';
-import { writeFd, adoptBytes, errnoError, signalNumber, cStrings } from './internal/bytes.js';
+import { writeFd, writeError, adoptBytes, errnoError, signalNumber, cStrings } from './internal/bytes.js';
 import { getcwd, setCwd, platform } from './internal/host.js';
 import { readEnvFile } from './internal/dotenv.js';
 import { openStdio } from './internal/stdio.js';
@@ -587,6 +587,8 @@ setUncaughtHandler(err => {
   triggerUncaught(err, 'uncaughtException');
   return true;
 });
+
+setConsoleErrorHandler(errno => triggerUncaught(writeError(errno), 'uncaughtException'));
 
 // a throw nothing caught outside any callback (top-level code): that code is abandoned, the loop runs on
 __Porffor_setFatalHook(err => {

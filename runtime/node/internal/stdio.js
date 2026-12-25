@@ -2,14 +2,15 @@
 import process, { isTTY, windowSize } from '../process.js';
 import { Buffer } from '../buffer.js';
 import { Writable } from './streams/writable.js';
-import { nextTick } from './loop.js';
-import { normalizeEncoding, writeFd, errnoError } from './bytes.js';
+import { nextTick, setConsoleErrorHandler } from './loop.js';
+import { normalizeEncoding, writeFd, writeError } from './bytes.js';
 import { terminal } from './terminal.js';
 
 function Stdio(fd) {
   Writable.call(this, { decodeStrings: false, emitClose: false });
   this.fd = fd;
   this._isStdio = true;
+  if (fd === 1) setConsoleErrorHandler(errno => this.destroy(writeError(errno)));
 }
 Object.setPrototypeOf(Stdio.prototype, Writable.prototype);
 Object.setPrototypeOf(Stdio, Writable);
@@ -17,10 +18,7 @@ Object.setPrototypeOf(Stdio, Writable);
 Stdio.prototype._write = function (chunk, encoding, callback) {
   if (typeof chunk === 'string' && normalizeEncoding(encoding) !== 'utf8') chunk = Buffer.from(chunk, encoding);
   const errno = writeFd(this.fd, chunk);
-  if (!errno) return callback();
-  const err = errnoError(errno, 'write');
-  err.message = `write ${err.code}`;
-  callback(err);
+  callback(errno ? writeError(errno) : null);
 };
 
 // still writable after an error or end()

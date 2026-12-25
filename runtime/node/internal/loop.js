@@ -1,6 +1,15 @@
 // the node event loop: timers, immediates and nextTick in js, i/o through a backend (libuv) when one is linked
 import { errInvalidArgType } from './errors.js';
 
+Porffor.c`
+#include <errno.h>
+#include <poll.h>
+#ifndef __APPLE__
+#include <stdio_ext.h>
+#define fpurge __fpurge
+#endif
+`;
+
 const getContext = () => __Porffor_promise_getContext();
 const setContext = context => __Porffor_promise_setContext(context);
 
@@ -20,6 +29,26 @@ export const setUncaughtHandler = handler => {
 
 export const reportUncaught = err => {
   if (!uncaughtHandler || !uncaughtHandler(err)) throw err;
+};
+
+// console.log's failed writes
+let consoleErrorHandler = (errno, message) => reportUncaught(new Error(`write: ${message}`));
+export const setConsoleErrorHandler = handler => {
+  consoleErrorHandler = handler;
+};
+
+const checkConsole = () => {
+  let failed = 0, message;
+  Porffor.c`if (ferror(stdout)) {
+  // flushing again gives the errno
+  int err;
+  while ((err = fflush(stdout) ? errno : 0) == EAGAIN) poll(&(struct pollfd){ 1, POLLOUT, 0 }, 1, -1);
+  if (err) fpurge(stdout);
+  clearerr(stdout);
+  ${failed} = err;
+  ${message} = porf_bstr_of(strerror(err), strlen(strerror(err)));
+}`;
+  if (failed) consoleErrorHandler(failed, message);
 };
 
 // callbacks run so far: an await idling on the loop made progress if this moved
@@ -332,6 +361,7 @@ const step = () => {
   drain();
 
   runImmediates();
+  checkConsole();
   return true;
 };
 
