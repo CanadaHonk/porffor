@@ -1689,7 +1689,8 @@ const getInferred = (scope, name, global = false) => {
   } else if (scope.inferTree) {
     for (let i = scope.inferTree.length - 1; i >= 0; i--) {
       const x = scope.inferTree[i];
-      if (name in x) return x[name];
+      // todo/opt: do not just wipe the infer tree for loops
+      if (name in x) return isConst || i >= (scope.inferLoopStart ?? 0) ? x[name] : null;
     }
   }
 
@@ -4299,22 +4300,17 @@ const inferBranchElse = scope => {
 const inferLoopPrev = [];
 const inferLoopAssigned = [];
 const inferLoopStart = scope => {
-  // todo/opt: do not just wipe the infer tree for loops
-  const prev = scope.inferTree ?? [ Object.create(null) ];
-  inferLoopPrev.push(prev);
+  scope.inferTree ??= [ Object.create(null) ];
+  inferLoopPrev.push(scope.inferLoopStart);
   inferLoopAssigned.push(new Set());
-  // but consts
-  const kept = Object.create(null);
-  for (const x of prev) for (const name in x) {
-    if (x[name] != null && getVarMetadata(scope, name, false)?.kind === 'const') kept[name] = x[name];
-      else delete kept[name];
-  }
-  scope.inferTree = [ kept ];
+  scope.inferLoopStart = scope.inferTree.length;
+  scope.inferTree.push(Object.create(null));
 };
 
 const inferLoopEnd = scope => {
   const assigned = inferLoopAssigned.pop();
-  scope.inferTree = inferLoopPrev.pop();
+  scope.inferLoopStart = inferLoopPrev.pop();
+  scope.inferTree.pop();
 
   for (const name of assigned) {
     for (const tree of scope.inferTree) {
