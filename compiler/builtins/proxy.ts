@@ -192,11 +192,13 @@ export const __Porffor_proxy_ownKeys = (proxy: any): any[] => {
   let len: number = ecma262.ToIntegerOrInfinity(result.length);
   if (len < 0) len = 0;
   const keys: any[] = Porffor.array.new(4);
+  const seen: Set = new Set();
   for (let i: number = 0; i < len; i++) {
     const key: any = result[i];
     const t: i32 = Porffor.type(key);
     if (Porffor.fastAnd(t != Porffor.TYPES.string, t != Porffor.TYPES.bytestring, t != Porffor.TYPES.symbol)) throw new TypeError('Proxy ownKeys trap result must contain only strings and symbols');
-    if (keys.includes(key)) throw new TypeError('Proxy ownKeys trap result contains duplicate entries');
+    if (seen.has(key)) throw new TypeError('Proxy ownKeys trap result contains duplicate entries');
+    seen.add(key);
     Porffor.array.fastPush(keys, key);
   }
 
@@ -206,7 +208,7 @@ export const __Porffor_proxy_ownKeys = (proxy: any): any[] => {
   for (let i: i32 = 0; i < targetKeys.length; i++) {
     const key: any = targetKeys[i];
     const desc: any = __Object_getOwnPropertyDescriptor(target, key);
-    const present: boolean = keys.includes(key);
+    const present: boolean = seen.has(key);
     if (Porffor.fastAnd(desc !== undefined, desc.configurable === false)) {
       if (!present) throw new TypeError('Proxy ownKeys trap result must include all non-configurable target keys');
       uncheckedCount--;
