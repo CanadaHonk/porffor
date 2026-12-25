@@ -897,7 +897,6 @@ if (cluster.isPrimary) {
   const trackErrors = process.argv.includes('--errors');
   const onlyTrackCompilerErrors = process.argv.includes('--compiler-errors-only');
   const logErrors = process.argv.includes('--log-errors');
-  const debugAsserts = process.argv.includes('--debug-asserts');
   const plainResults = process.argv.includes('--plain-results');
   const runIconTable = plainResults ? [ 'pass:', 'todo:', 'native compile error:', 'compile error:', 'fail:', 'timeout:', 'runtime error:' ] : [ '🤠', '📝', '🏗️', '💥', '❌', '⏰', '💀' ];
 
@@ -1128,20 +1127,13 @@ if (cluster.isPrimary) {
       perTestProfile[job.file] = (perTestProfile[job.file] ?? 0) + dt;
     };
 
-    let contents = test.contents;
-    if (debugAsserts) contents = contents
-      .replace('var assert = mustBeTrue => {', 'var assert = (mustBeTrue, msg) => {')
-      .replaceAll('(actual, expected) => {', '(actual, expected, msg) => {')
-      .replace('(actual, unexpected) => {', '(actual, unexpected, msg) => {')
-      .replaceAll('throw new Test262Error', 'if (typeof expected !== \'undefined\') { Porffor.printString(msg ?? \'\'); Porffor.printStatic(\'\\n\'); Porffor.print(expected, false); Porffor.printStatic(\'\\n\'); Porffor.print(actual, false); Porffor.printStatic(\'\\n\'); } throw new Test262Error');
-
     // compile js -> c in-process
     try {
       Prefs.module = !!job.flags.module;
       globalThis.file = join(test262Path, 'test', job.file);
 
       let t = performance.now();
-      const program = parse(contents, {});
+      const program = parse(test.contents, {});
       if (profile) job.addProfile(1, performance.now() - t);
 
       t = performance.now();
@@ -1204,13 +1196,6 @@ if (cluster.isPrimary) {
           error = mkError('RuntimeError', res.signal ? `killed by ${res.signal}` : `exited with code ${res.status}`, res.stderr.trim());
         }
       }
-    }
-
-    if (error?.name === 'Test262Error' && debugAsserts && log) {
-      const [ msg, expected, actual ] = log.split('\n');
-      let spl = error.stack.split('\n');
-      spl[0] += `: ${msg} | expected: ${expected} | actual: ${actual}`;
-      error.stack = spl.join('\n');
     }
 
     if (log.includes('Test262:AsyncTestFailure')) {
