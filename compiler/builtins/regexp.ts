@@ -540,7 +540,7 @@ export const __Porffor_regex_rangesFoldClose = (start: i32, count: i32, which: i
 //   +0 kind u8, aux u8   +4 d1   +8 d2   +12 child   +16 sib   +20 capFirst u16 | capCount u16
 // kinds: 0 empty, 1 char (d1 cp), 2 class (d1 ranges start, d2 count), 3 any,
 //        4 assert (aux: 0 ^, 1 $, 2 \b, 3 \B), 5 backref (d1 idx, or -nameId-1),
-//        6 group (aux 0 capture (d1 idx), 1 ncg), 7 look (aux: bit0 neg, bit1 behind),
+//        6 capture group (d1 idx), 7 look (aux: bit0 neg, bit1 behind),
 //        8 alt, 9 concat, 10 quant (d1 min, d2 max -1=inf, aux bit0 greedy)
 
 let __Porffor_regex_nodesTop: i32 = 0;
@@ -1859,12 +1859,14 @@ export const __Porffor_regex_parseTerm = (): i32 => {
 
       const outerFlags: i32 = __Porffor_regex_pFlags;
       __Porffor_regex_pFlags = (outerFlags | add) & ~remove;
-      const g: i32 = __Porffor_regex_node(6, 1);
-      __Porffor_regex_appendChild(g, __Porffor_regex_parseDisjunction());
+      let body: i32 = __Porffor_regex_parseDisjunction();
       __Porffor_regex_pFlags = outerFlags;
+      // a lone char or class can be repeated as a run
+      const only: i32 = __Porffor_regex_nChild(body);
+      if (__Porffor_regex_nKind(body) == 9 && only != -1) if (__Porffor_regex_nSib(only) == -1) body = only;
       if (__Porffor_regex_pAt(__Porffor_regex_pPos) != 41) __Porffor_regex_err('Regex parse: unmatched (');
       __Porffor_regex_pPos += 1;
-      return __Porffor_regex_parseQuantifier(g);
+      return __Porffor_regex_parseQuantifier(body);
     }
     // capturing group
     __Porffor_regex_pPos += 1;
@@ -1931,6 +1933,32 @@ export const __Porffor_regex_parseAlternative = (): i32 => {
   return concat;
 };
 
+// a|[bc] as [abc], -1 unless every alternative is one char or class
+export const __Porffor_regex_mergeAlternatives = (alt: i32): i32 => {
+  let c: i32 = __Porffor_regex_nChild(alt);
+  while (c != -1) {
+    const only: i32 = __Porffor_regex_nChild(c);
+    if (only == -1) return -1;
+    if (__Porffor_regex_nSib(only) != -1 || Porffor.fastAnd(__Porffor_regex_nKind(only) != 1, __Porffor_regex_nKind(only) != 2)) return -1;
+    c = __Porffor_regex_nSib(c);
+  }
+
+  const start: i32 = __Porffor_regex_rangesTop;
+  c = __Porffor_regex_nChild(alt);
+  while (c != -1) {
+    const only: i32 = __Porffor_regex_nChild(c);
+    const d1: i32 = __Porffor_regex_nD1(only);
+    if (__Porffor_regex_nKind(only) == 1) __Porffor_regex_rangePush(d1, d1);
+      else for (let i: i32 = 0; i < __Porffor_regex_nD2(only); i++) __Porffor_regex_rangePush(__Porffor_regex_rangeLo(d1 + i), __Porffor_regex_rangeHi(d1 + i));
+    c = __Porffor_regex_nSib(c);
+  }
+
+  const node: i32 = __Porffor_regex_node(2, 0);
+  Porffor.IR.storeI32(__Porffor_regex_nPtr(node), 8, __Porffor_regex_rangesNormalize(start, __Porffor_regex_rangesTop - start));
+  Porffor.IR.storeI32(__Porffor_regex_nPtr(node), 4, start);
+  return node;
+};
+
 export const __Porffor_regex_parseDisjunction = (): i32 => {
   const disjId: i32 = __Porffor_regex_pDisj;
   __Porffor_regex_pDisj += 1;
@@ -1954,7 +1982,9 @@ export const __Porffor_regex_parseDisjunction = (): i32 => {
     __Porffor_regex_appendChild(alt, __Porffor_regex_parseAlternative());
   }
   path.length = path.length - 2;
-  return alt;
+
+  const merged: i32 = __Porffor_regex_mergeAlternatives(alt);
+  return merged == -1 ? alt : merged;
 };
 
 // entry point, returns the root node
@@ -2008,7 +2038,7 @@ export const __Porffor_regex_capRangePass = (node: i32): void => {
   const kind: i32 = __Porffor_regex_nKind(node);
   let first: i32 = 0xFFFF;
   let count: i32 = 0;
-  if (kind == 6 && __Porffor_regex_nAux(node) == 0) {
+  if (kind == 6) {
     first = __Porffor_regex_nD1(node);
     count = 1;
   }
@@ -2329,12 +2359,10 @@ export const __Porffor_regex_emitNode = (node: i32, bwd: i32): void => {
   }
 
   if (kind == 6) { // group
-    if (__Porffor_regex_nAux(node) == 0) {
-      const idx: i32 = __Porffor_regex_nD1(node);
-      __Porffor_regex_e8(0x12); __Porffor_regex_e16(idx); __Porffor_regex_e8(bwd);
-      if (__Porffor_regex_nChild(node) != -1) __Porffor_regex_emitNode(__Porffor_regex_nChild(node), bwd);
-      __Porffor_regex_e8(0x12); __Porffor_regex_e16(idx); __Porffor_regex_e8(1 - bwd);
-    } else if (__Porffor_regex_nChild(node) != -1) __Porffor_regex_emitNode(__Porffor_regex_nChild(node), bwd);
+    const idx: i32 = __Porffor_regex_nD1(node);
+    __Porffor_regex_e8(0x12); __Porffor_regex_e16(idx); __Porffor_regex_e8(bwd);
+    if (__Porffor_regex_nChild(node) != -1) __Porffor_regex_emitNode(__Porffor_regex_nChild(node), bwd);
+    __Porffor_regex_e8(0x12); __Porffor_regex_e16(idx); __Porffor_regex_e8(1 - bwd);
     return;
   }
 
