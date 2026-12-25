@@ -388,7 +388,11 @@ export default (code, module = Prefs.module, opts = {}) => {
         }
 
         // link in file order, not compile order
-        const objects = [ ...first, ...all ].filter(x => !x.name.endsWith('.h')).map(x => `${buildDir}/${x.name}`.replace(/\.c(pp)?$/, '.o'));
+        const units = [ ...first, ...all ].filter(x => !x.name.endsWith('.h')).map(x => x.name.replace(/\.c(pp)?$/, ''));
+        const objects = units.map(x => `${buildDir}/${x}.o`);
+        // units of modules no longer linked
+        const linked = new Set(units);
+        for (const x of fs.readdirSync(buildDir)) if (/\.(c|cpp|o)$/.test(x) && !linked.has(x.replace(/\.\w+$/, ''))) fs.rmSync(`${buildDir}/${x}`);
         if (logProgress) progressStart(`compiling ${changed.length}/${objects.length} units (using ${cc.split(' ')[0]})...`);
         const t5 = performance.now();
         if (queue) queue.finish();
