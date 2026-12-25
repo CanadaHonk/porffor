@@ -2646,7 +2646,19 @@ const I$dayPeriodName = (h, m, width) => {
   if (h >= 18 && h < 21) return 'in the evening';
   return 'at night';
 };
+// north american zones have names in american english: abbreviation, name, standard offset
+const I$NAMED_ZONES = I$table('America/New_York=E,America/Detroit=E,America/Indiana/Indianapolis=E,America/Kentucky/Louisville=E,America/Toronto=E,America/Chicago=C,America/Menominee=C,America/Winnipeg=C,' +
+  'America/Denver=M,America/Boise=M,America/Phoenix=M,America/Edmonton=M,America/Los_Angeles=P,America/Vancouver=P,America/Anchorage=AK,America/Juneau=AK,Pacific/Honolulu=H', ',', '=');
+const I$ZONE_NAMES = { E: [ 'Eastern', -300 ], C: [ 'Central', -360 ], M: [ 'Mountain', -420 ], P: [ 'Pacific', -480 ], AK: [ 'Alaska', -540 ], H: [ 'Hawaii-Aleutian', -600 ] };
 const I$tzName = (o, style, off) => {
+  const code = I$NAMED_ZONES[o.timeZone], ahead = code === undefined ? -1 : off - I$ZONE_NAMES[code][1];
+  if ((ahead === 0 || ahead === 60) && style.slice(-6) !== 'Offset' && (o.dataLocale === 'en' || o.dataLocale === 'en-US' || o.dataLocale === 'en-CA')) {
+    // arizona and hawaii have no daylight time
+    const name = I$ZONE_NAMES[code], fixed = o.timeZone === 'America/Phoenix' || code === 'H';
+    const kind = style.slice(-7) === 'Generic' && !fixed ? '' : ahead === 0 ? 'S' : 'D';
+    if (style === 'short' || style === 'shortGeneric') return code + kind + 'T';
+    return name[0] + (kind === '' ? '' : kind === 'S' ? ' Standard' : ' Daylight') + ' Time';
+  }
   if (o.timeZone === 'UTC' || o.timeZone === 'Etc/UTC' || o.timeZone === 'Etc/GMT' || o.timeZone === 'GMT') {
     if (style === 'short') return 'UTC';
     if (style === 'long') return 'Coordinated Universal Time';
