@@ -516,6 +516,7 @@ export function Server(options, listener) {
   this._unref = false;
   this.maxConnections = undefined;
   this.allowHalfOpen = options.allowHalfOpen || false;
+  this.pauseOnConnect = !!options.pauseOnConnect;
   this.noDelay = !!options.noDelay;
   this.keepAlive = !!options.keepAlive;
   this.keepAliveInitialDelay = options.keepAliveInitialDelay > 0 ? ~~(options.keepAliveInitialDelay / 1000) : 0;
@@ -553,7 +554,8 @@ V._onuv = function (kind, status) {
   this._connections++;
   socket.server = this;
   socket._server = this;
-  socket._attach(handle, this._pipe);
+  if (this.pauseOnConnect) socket.readableFlowing = false;
+    else socket._attach(handle, this._pipe);
   this.emit('connection', socket);
 };
 
