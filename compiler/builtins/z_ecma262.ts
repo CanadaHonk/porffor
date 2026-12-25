@@ -21,7 +21,7 @@ export const __ecma262_ToPrimitive = (input: any, hint: bytestring): any => {
     return result;
   }
 
-  // primitive wrappers cannot be passed as a dynamic receiver losslessly, call their methods directly
+  // direct calls need no materialized prototype
   if (Porffor.fastOr(
     Porffor.type(input) == Porffor.TYPES.numberobject,
     Porffor.type(input) == Porffor.TYPES.booleanobject,

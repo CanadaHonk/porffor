@@ -1,6 +1,6 @@
 // 21.1.1.1 Number (value)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-number-constructor-number-value
-export const Number = function (value: any): number|any {
+export const Number = function (value: any): number|NumberObject|any {
   // 1. If value is present, then
   // 2. Else, let n be +0𝔽: codegen passes 0 for a missing value
   // a. Let prim be ? ToNumeric(value).
@@ -19,7 +19,9 @@ export const Number = function (value: any): number|any {
   // 4. Let O be ? OrdinaryCreateFromConstructor(NewTarget, "%Number.prototype%", « [[NumberData]] »).
   // 5. Set O.[[NumberData]] to n.
   // 6. Return O.
-  return n as NumberObject;
+  const out: NumberObject = Porffor.malloc(8);
+  Porffor.IR.storeJv(out, 0, n);
+  return out;
 };
 
 export const isNaN = (value: any): boolean => {

@@ -2798,10 +2798,6 @@ static struct porf_gc_mark_item* porf_gc_mark_queue = NULL;
 static i32 porf_gc_mark_queue_len = 0;
 static i32 porf_gc_mark_queue_cap = 0;
 
-struct porf_gc_boxed_mark { f64 value; i32 type; };
-static struct porf_gc_boxed_mark* porf_gc_boxed_marks = NULL;
-static i32 porf_gc_boxed_marks_len = 0;
-static i32 porf_gc_boxed_marks_cap = 0;
 
 static u64* porf_gc_static_marks = NULL;
 static i32 porf_gc_static_marks_len = 0;
@@ -3361,8 +3357,6 @@ ${sti}int porf_gc_type_can_reference(i32 type) {
     case ${TYPES.undefined}:
     case ${TYPES.number}:
     case ${TYPES.boolean}:
-    case ${TYPES.numberobject}:
-    case ${TYPES.booleanobject}:
       return 0;
   }
   return 1;
@@ -3481,24 +3475,6 @@ static void porf_gc_mark_raw(i32 body) {
   porf_gc_bit_set(PORF_GC_B_MARK, g);
 }
 
-static void porf_gc_mark_boxed_primitive(f64 value, i32 type) {
-  for (i32 i = 0; i < porf_gc_boxed_marks_len; i++)
-    if (porf_gc_boxed_marks[i].type == type && porf_gc_boxed_marks[i].value == value) return;
-  if (porf_gc_boxed_marks_len == porf_gc_boxed_marks_cap) {
-    const i32 new_cap = porf_gc_boxed_marks_cap == 0 ? 64 : porf_gc_boxed_marks_cap * 2;
-    struct porf_gc_boxed_mark* grown = realloc(porf_gc_boxed_marks, (size_t)new_cap * sizeof(*grown));
-    if (!grown) abort();
-    porf_gc_boxed_marks = grown;
-    porf_gc_boxed_marks_cap = new_cap;
-  }
-  porf_gc_boxed_marks[porf_gc_boxed_marks_len++] = (struct porf_gc_boxed_mark){ value, type };
-}
-static int porf_gc_is_marked_boxed_primitive(f64 value, i32 type) {
-  for (i32 i = 0; i < porf_gc_boxed_marks_len; i++)
-    if (porf_gc_boxed_marks[i].type == type && porf_gc_boxed_marks[i].value == value) return 1;
-  return 0;
-}
-
 static inline u64 porf_gc_static_mark_key(i32 body, i32 type) {
   return ((u64)(u32)body << 8) | (u64)(u32)(type & 0xff) | (1ull << 63);
 }
@@ -3557,9 +3533,6 @@ static int porf_gc_is_marked_js(f64 value, i32 type) {
     case ${TYPES.number}:
     case ${TYPES.boolean}:
       return 1;
-    case ${TYPES.numberobject}:
-    case ${TYPES.booleanobject}:
-      return porf_gc_is_marked_boxed_primitive(value, type);
   }
   const i32 body = porf_gc_value_body(value, type);
   if (body == 0) return 1;
@@ -3647,7 +3620,6 @@ static void porf_gc_mark_array_entries(i32 entries, u32 len) {
     }
     if (ptr == 0u) continue;
     if (ptr < heap_base && (t == ${TYPES.bytestring} || t == ${TYPES.string})) continue;
-    if (t == ${TYPES.numberobject} || t == ${TYPES.booleanobject}) continue;
     porf_gc_mark_js((f64)ptr, t);
   }
 }
@@ -3934,10 +3906,6 @@ static void porf_gc_mark_js_now(f64 value, i32 type) {
     case ${TYPES.number}:
     case ${TYPES.boolean}:
       return;
-    case ${TYPES.numberobject}:
-    case ${TYPES.booleanobject}:
-      porf_gc_mark_boxed_primitive(value, type);
-      return;
   }
   const i32 body = porf_gc_value_body(value, type);
   if (body == 0) return;
@@ -3968,7 +3936,8 @@ static void porf_gc_mark_js_now(f64 value, i32 type) {
       porf_gc_set_marked_type(body, type);
       // leaf types hold no references to scan
       if (type == ${TYPES.bytestring} || type == ${TYPES.string} || type == ${TYPES.bigint} ||
-          type == ${TYPES.date} || type == ${TYPES.arraybuffer} || type == ${TYPES.sharedarraybuffer}) return;
+          type == ${TYPES.date} || type == ${TYPES.arraybuffer} || type == ${TYPES.sharedarraybuffer} ||
+          type == ${TYPES.numberobject} || type == ${TYPES.booleanobject}) return;
       porf_gc_enqueue_mark(body, type);
       return;
     }
@@ -4035,7 +4004,7 @@ static void porf_gc_mark_js(f64 value, i32 type) {
     return;
   }
   const i32 body = (i32)value;
-  if (body == 0 && type != ${TYPES.numberobject} && type != ${TYPES.booleanobject} && type != ${TYPES.bigint}) return;
+  if (body == 0 && type != ${TYPES.bigint}) return;
   if ((u32)body < porf_heap_base && (type == ${TYPES.bytestring} || type == ${TYPES.string})) return;
   if (body > 0 && (u32)body >= porf_heap_base && (u32)body < porf_heap_top) {
     const u32 g = porf_gc_gran(body);
@@ -4109,7 +4078,7 @@ static void porf_gc_scan_object_values_range(i32 values, u32 from, u32 to) {
         const u32 set = *(const u32*)(p + 4);
         if (get != 0) porf_gc_mark_js((f64)get, ${TYPES.function});
         if (set != 0) porf_gc_mark_js((f64)set, ${TYPES.function});
-      } else if (type != ${TYPES.numberobject} && type != ${TYPES.booleanobject}) {
+      } else {
         const f64 v = vals[r];
         if ((type == ${TYPES.bytestring} || type == ${TYPES.string}) && (u32)v < heap_base) continue;
         porf_gc_mark_js(v, type);
@@ -4851,7 +4820,6 @@ ${st}void porf_gc_collect(int minor) {
   porf_gc_weakmaps_len = 0;
   porf_gc_weakrefs.len = 0;
   porf_gc_registries.len = 0;
-  porf_gc_boxed_marks_len = 0;
   porf_gc_mark_native_roots();
   porf_gc_mark_weak_kept();
   porf_gc_mark_dead_registries();
@@ -5151,8 +5119,7 @@ static inline i32 porf_truthy_of(jsval v) {
   if (v.type == ${TYPES.number}) return v.val == v.val && v.val != 0.0;
   if (v.type == ${TYPES.string} || v.type == ${TYPES.bytestring}) return *(u32*)(MEM + (u32)v.val) != 0u;
   if (v.type == ${TYPES.bigint}) return v.val != 0.0;
-  // Boolean/Number objects hold their primitive inline but are always truthy
-  return (u32)v.val != 0u || v.type == ${TYPES.booleanobject} || v.type == ${TYPES.numberobject};
+  return (u32)v.val != 0u;
 }
 ${st}PORF_NOINLINE i32 porf_truthy_call(jsval v) { return porf_truthy_of(v); }
 // numbers, booleans and undefined inline
@@ -6641,7 +6608,7 @@ ${sti}jsval porf_ic_set_inline(jsval o, i32 key, jsval v, i32 slot, i32 strict, 
     *(f64*)(MEM + *(u32*)(MEM + ptr + 12u) + (i * 8u + (i >> 3u) * 8u) + 8u) = v.val;
     *(u8*)(MEM + *(u32*)(MEM + ptr + 12u) + (i + (i >> 3u) * 64u)) = (u8)v.type;
     const i32 t = (i32)v.type;
-    if (t != ${TYPES.undefined} && t != ${TYPES.number} && t != ${TYPES.boolean} && t != ${TYPES.numberobject} && t != ${TYPES.booleanobject}) porf_gc_card(ptr);
+    if (t != ${TYPES.undefined} && t != ${TYPES.number} && t != ${TYPES.boolean}) porf_gc_card(ptr);
   } else (void)miss(o, key, v, slot, strict);
   return v;
 }

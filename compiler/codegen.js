@@ -749,7 +749,6 @@ const generate = (scope, decl, name = undefined, valueUnused = false) => {
       if (type.type === TYPES.bigint) return Box(numValue(value), Const(T.i32, TYPES.bigint));
       if (type.type != null && nType(value) !== T.jsval)
         return Box(type.type === TYPES.number ? numValue(value) : value, Const(T.i32, type.type));
-      if (type.type === TYPES.numberobject) return Box(numValue(value), Const(T.i32, type.type));
       if (type.type > 5) return Box(JvPtr(value), Const(T.i32, type.type));
       return value;
     }
@@ -2172,18 +2171,14 @@ const buildDirectArgs = (scope, decl, func, userArgs, newTargetVal, thisVal, env
   return out;
 };
 
-// runtime check: can this jsval hold a GC reference? (not undefined/number/boolean or their objects)
+// runtime check: can this jsval hold a GC reference? (not undefined/number/boolean)
 const canReferenceCheck = (scope, v) => {
   const t = reuse(scope, JvType(v));
   return Bin('&&', T.i32,
     Bin('&&', T.i32,
       Bin('!=', T.i32, t, Const(T.i32, TYPES.undefined)),
       Bin('!=', T.i32, t, Const(T.i32, TYPES.number))),
-    Bin('&&', T.i32,
-      Bin('!=', T.i32, t, Const(T.i32, TYPES.boolean)),
-      Bin('&&', T.i32,
-        Bin('!=', T.i32, t, Const(T.i32, TYPES.numberobject)),
-        Bin('!=', T.i32, t, Const(T.i32, TYPES.booleanobject)))));
+    Bin('!=', T.i32, t, Const(T.i32, TYPES.boolean)));
 };
 
 const generateIRIntrinsic = (scope, op, args) => {
@@ -6775,7 +6770,10 @@ const generateFunc = (scope, decl, forceNoExpr = false) => {
           const guard = () => internalThrow(func, 'TypeError', `${prettyName} expects 'this' to be a ${TYPE_NAMES[t]}`);
           emitIf(func, Bin('!=', T.i32, JvType(thisRef()), Const(T.i32, t)),
             t === TYPES.number || t === TYPES.boolean
-              ? () => emitIf(func, Bin('!=', T.i32, JvType(thisRef()), Const(T.i32, primObjAlias[t])), guard)
+              ? () => {
+                emitIf(func, Bin('!=', T.i32, JvType(thisRef()), Const(T.i32, primObjAlias[t])), guard);
+                assign(func, thisRef(), Load('jsval', JvPtr(thisRef()), 0));
+              }
               : t === TYPES.function
                 ? () => emitIf(func, Bin('!=', T.i32, JvType(thisRef()), Const(T.i32, TYPES.proxy)), guard)
                 : guard);
