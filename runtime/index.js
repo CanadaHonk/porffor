@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { isatty } from 'node:tty';
 import { spawnSync } from 'node:child_process';
 import runtimeImports, { globals as runtimeGlobals } from './node/sources.js';
-import { hashId, isEsmSource } from '../compiler/modules.js';
+import { buildDirOf, hashId, isEsmSource } from '../compiler/modules.js';
 import parseSource from '../compiler/parser/index.js';
 import '../compiler/prefs.js';
 globalThis.version = 'alpha 1 (ba4813d 2026-07-15)';
@@ -204,45 +204,15 @@ if (check) {
 
 // binary cached with the entry's units, eval code keyed by its content
 globalThis.file = evalSource != null ? `${entry}-${hashId(source)}` : entry;
-const buildDir = `${process.env.HOME}/.cache/porffor/build/${hashId(globalThis.file)}`;
-fs.mkdirSync(buildDir, { recursive: true });
-const bin = `${buildDir}/run`;
-Object.assign(Prefs, { target: 'native', o: `${bin}.${process.pid}`, quiet: !isatty(1), run: true });
-
-// concurrent runs of one entry share its build dir
-const lock = `${buildDir}/lock`;
-for (;;) {
-  try {
-    fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
-    break;
-  } catch {}
-  // a lock whose owner died is stale, an empty one is still being written unless it is old
-  try {
-    const pid = +fs.readFileSync(lock, 'utf8');
-    if (pid > 0) process.kill(pid, 0);
-      else if (Date.now() - fs.statSync(lock).mtimeMs > 1000) fs.rmSync(lock, { force: true });
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
-  } catch {
-    fs.rmSync(lock, { force: true });
-  }
-}
+// a binary per set of flags, so other builds don't replace it
+const bin = `${buildDirOf(globalThis.file)}/run-${hashId(JSON.stringify([ execArgv, process.env.NODE_OPTIONS, process.env.CC, process.env.CXX ]))}`;
+Object.assign(Prefs, { target: 'native', o: bin, quiet: !isatty(1), run: true });
 
 try {
-  const started = Date.now();
   await compile(source, module, { file: entry });
-
-  // a split build with no unit rebuilt keeps the last binary: macos vets every new executable on its first run
-  const mtime = x => fs.statSync(`${buildDir}/${x}`).mtimeMs;
-  const relinked = !fs.existsSync(bin) || !fs.existsSync(`${buildDir}/flags`) || mtime('flags') < started || fs.readdirSync(buildDir).some(x => x.endsWith('.o') && mtime(x) >= mtime('run'));
-  if (relinked) fs.renameSync(Prefs.o, bin);
-    else fs.rmSync(Prefs.o);
 } catch (e) {
-  fs.rmSync(Prefs.o, { force: true });
   if (!(e instanceof SyntaxError)) throw e;
-  fs.rmSync(lock, { force: true });
   syntaxError(e);
-} finally {
-  fs.rmSync(lock, { force: true });
 }
 
 // the program replaces this process, its argv node's: options, then the script, then its arguments

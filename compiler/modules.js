@@ -24,6 +24,8 @@ export const hashId = str => {
   return (h >>> 0).toString(36);
 };
 
+export const buildDirOf = entry => `${process.env.HOME}/.cache/porffor/build/${hashId(entry)}`;
+
 // names (or dotted Object.member reads) from `names` referenced in an ast, ignoring keys and member properties
 export const usedNames = (node, names, out = new Set()) => {
   if (node == null || typeof node !== 'object') return out;

@@ -1,7 +1,7 @@
 import parse from './parse.js';
 import codegen from './codegen.js';
 import render, { STREAM_FUNCS } from './render.js';
-import { hashId } from './modules.js';
+import { buildDirOf, hashId } from './modules.js';
 import './prefs.js';
 
 const fs = (typeof process?.version !== 'undefined' ? (await import('node:fs')) : undefined);
@@ -72,6 +72,17 @@ const progressClear = () => {
   process.stdout.write(`\u001b[${progressLines}F\u001b[0J`);
   progressLines = 0;
 };
+
+// builds of one entry share its dir, the lock goes with its last holder
+const lockBuild = dir => {
+  const { O_RDWR, O_CREAT } = fs.constants;
+  const linux = process.platform === 'linux';
+  // O_EXLOCK is missing from node's constants
+  const fd = fs.openSync(`${dir}/.lock`, O_RDWR | O_CREAT | (linux ? 0 : 0x20));
+  if (linux && spawnSync('flock', [ '0' ], { stdio: [ fd, 'ignore', 'inherit' ] }).status !== 0) throw new Error('locking the build directory needs flock (util-linux)');
+  return fd;
+};
+
 export default (code, module = Prefs.module, opts = {}) => {
   Prefs.module = module;
 
@@ -207,6 +218,9 @@ export default (code, module = Prefs.module, opts = {}) => {
 
   if (target === 'native') {
     outFile ??= file.split('/').at(-1).split('.')[0];
+    const buildDir = buildDirOf(globalThis.file[0] === '/' ? globalThis.file : process.cwd() + '/' + globalThis.file);
+    if (split || Prefs.run) fs.mkdirSync(buildDir, { recursive: true });
+    const lock = split || Prefs.run ? lockBuild(buildDir) : null;
     const native = () => {
       // clang where installed unless given: gcc builds are much slower
       const given = Prefs.compiler ?? process.env.CC ?? Prefs.cxx ?? process.env.CXX;
@@ -276,10 +290,7 @@ export default (code, module = Prefs.module, opts = {}) => {
       ];
 
       // content-cached units: only changed ones recompile, all of them when porf.h or flags change
-      const buildDirOf = () => `${process.env.HOME}/.cache/porffor/build/${hashId(globalThis.file[0] === '/' ? globalThis.file : process.cwd() + '/' + globalThis.file)}`;
       const compileUnits = (files, cc, cxx, first = []) => {
-        const buildDir = buildDirOf();
-        fs.mkdirSync(buildDir, { recursive: true });
         // polyfill units (Temporal, its tz data, Intl) are rarely hot: size over speed
         const job = 'case "$0" in *.cpp) exec ' + cxx + ' "$0" -o "${0%.cpp}.o";; */porf_temporal.c|*/porf_temporal.*.c|*/porf_tz.c|*/porf_tz.*.c|*/porf_intl.c|*/porf_intl.*.c) exec ' + cc + ' -Oz "$0" -o "${0%.c}.o";; *) exec ' + cc + ' "$0" -o "${0%.c}.o";; esac';
         const xargs = 'xargs -0 -P ' + (Prefs.j ?? '$(getconf _NPROCESSORS_ONLN)') + ' -n 1 sh -c ';
@@ -321,7 +332,7 @@ export default (code, module = Prefs.module, opts = {}) => {
             const early = fs.openSync(statusPath, O_RDONLY | O_NONBLOCK);
             // queued jobs do nothing once the queue is removed
             spawn('sh', [ '-c', `exec 3> "$1"; ${xargs}'[ -e "$PORF_QUEUE" ] || exit 0; ${job}' < "$0" 3>&-; echo $? >&3`, queuePath, statusPath ],
-              { stdio: [ 'ignore', 'inherit', 'inherit' ], env: { ...process.env, PORF_QUEUE: queuePath } });
+              { stdio: [ 'ignore', 'inherit', 'inherit', 'ignore', lock ], env: { ...process.env, PORF_QUEUE: queuePath } });
             // blocks until sh opens both
             const blocking = fs.openSync(queuePath, 'w'), fd = fs.openSync(queuePath, O_WRONLY | O_NONBLOCK), status = fs.openSync(statusPath, 'r');
             fs.closeSync(early);
@@ -379,7 +390,7 @@ export default (code, module = Prefs.module, opts = {}) => {
           else if (changed.length > 0) {
             // biggest first, so no long unit starts last
             changed.sort((a, b) => b.size - a.size);
-            execSync(`${xargs}'${job}'`, { input: changed.map(x => x.path).join('\0'), stdio: [ 'pipe', 'inherit', 'inherit' ] });
+            execSync(`${xargs}'${job}'`, { input: changed.map(x => x.path).join('\0'), stdio: [ 'pipe', 'inherit', 'inherit', lock ] });
           }
         if (logProgress) progressDone(`compiled ${changed.length}/${objects.length} units (using ${cc.split(' ')[0]})`, t5);
         // thousands of object paths overflow the linker's arguments
@@ -398,11 +409,10 @@ export default (code, module = Prefs.module, opts = {}) => {
       const objects = split ? compileUnits(cOut ? cOut.files : add => renderC(add && big && { onFile: x => {
         add(x);
         // only pgo's second build reads it back
-        const file = `${buildDirOf()}/${x.name}`;
+        const file = `${buildDir}/${x.name}`;
         Object.defineProperty(x, 'c', { get: () => fs.readFileSync(file, 'utf8') });
       } }).files, ccUnits, cxxUnits, uws && !shimCached ? [ uws.unit ] : []) : null;
       if (objects && uws) {
-        const buildDir = objects[0].slice(1, objects[0].lastIndexOf('/'));
         if (!shimCached) {
           const tmp = `${shimObj}.${process.pid}`;
           fs.copyFileSync(`${buildDir}/porf_uws.o`, tmp);
@@ -413,11 +423,18 @@ export default (code, module = Prefs.module, opts = {}) => {
           fs.writeFileSync(`${buildDir}/objects`, list.join('\n'));
         }
       }
+      // keep the last binary if nothing changed, macos vets new ones on first run
+      const mtime = x => fs.statSync(x).mtimeMs;
+      if (Prefs.run && objects && fs.existsSync(outFile) && !fs.readdirSync(buildDir).some(x => (x === 'flags' || x.endsWith('.o')) && mtime(`${buildDir}/${x}`) >= mtime(outFile))) {
+        if (logProgress) progressClear();
+        return;
+      }
+      const linkFile = Prefs.run ? `${outFile}.${process.pid}` : outFile;
       const args = [
         ...linker,
         ...(Prefs.musl ? [ '-static' ] : []),
         ...(objects ?? [ `${tmpDir}/porf.c`, ...compileOnlyArgs ]),
-        '-o', outFile, // set path for output
+        '-o', linkFile, // set path for output
         ...(uws ? [ uws.archive ] : []),
         ...(adaLib ? [ adaLib.archive ] : []),
         '-lm', // link math.h
@@ -439,6 +456,7 @@ export default (code, module = Prefs.module, opts = {}) => {
       });
       if (link.error) throw link.error;
       if (link.status !== 0) throw new Error(`${linker[0]} failed (${link.signal ?? `exit ${link.status}`})`);
+      if (Prefs.run) fs.renameSync(linkFile, outFile);
 
       if (logProgress) progressDone(`${objects ? 'linked' : 'compiled C to'} native (using ${linker[0]})`, t5);
 
@@ -466,6 +484,7 @@ export default (code, module = Prefs.module, opts = {}) => {
       } else native();
     } finally {
       if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
+      if (lock != null) fs.closeSync(lock);
     }
 
     return;
