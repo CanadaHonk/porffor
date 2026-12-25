@@ -1429,6 +1429,7 @@ const parseMaybeConditional = (noIn, refDE) => {
   const expr = parseExprOps(noIn, refDE);
   if (checkExpressionErrors(refDE)) return expr;
   if (eat(T_QUESTION)) {
+    consequentAt = tokStart;
     const consequent = parseMaybeAssign(false);
     expect(T_COLON);
     const alternate = parseMaybeAssign(noIn);
@@ -1581,7 +1582,7 @@ const parseSubscript = (base, startPos, noCalls, maybeAsyncArrow, optionalChaine
 
   if (!noCalls && tokKind === T_LPAREN) {
     if (ts && maybeAsyncArrow && !optional && tsParenLooksLikeArrow()) {
-      const arrow = tsTry(() => tsParseArrowTail(startPos, true, noIn, null));
+      const arrow = tsTryArrow(startPos, true, noIn, false);
       if (arrow) return arrow;
     }
     const oldYieldPos = yieldPos, oldAwaitPos = awaitPos, oldAwaitIdentPos = awaitIdentPos;
@@ -1655,11 +1656,7 @@ const parseExprAtom = (refDE, noIn, forNew) => {
         if (eat(T_ARROW)) return parseArrowExpression(start, [ id ], false, noIn);
 
         if (ts && id.name === 'async' && !containsEsc && tokKind === T_LT && !newlineBefore) {
-          const arrow = tsTry(() => {
-            const typeParameters = tsParseTypeParams();
-            if (tokKind !== T_LPAREN) unexpected();
-            return tsParseArrowTail(start, true, noIn, typeParameters);
-          });
+          const arrow = tsTryArrow(start, true, noIn, true);
           if (arrow) return arrow;
         }
 
@@ -1712,7 +1709,7 @@ const parseExprAtom = (refDE, noIn, forNew) => {
 
     case T_LPAREN: {
       if (ts && canBeArrow && tsParenLooksLikeArrow()) {
-        const arrow = tsTry(() => tsParseArrowTail(start, false, noIn, null));
+        const arrow = tsTryArrow(start, false, noIn, false);
         if (arrow) return arrow;
       }
       const expr = parseParenAndDistinguishExpression(canBeArrow, noIn);
@@ -2223,6 +2220,7 @@ const parseFunctionBody = (node, isArrowFunction, isMethod, noIn = false) => {
   let useStrict = false;
 
   if (isExpression) {
+    if (node.start === consequentAt) consequentAt = tokStart;
     checkParams(node, false);
     node.body = parseMaybeAssign(noIn);
     node.expression = true;
@@ -3566,26 +3564,27 @@ const parseExportSpecifiers = typeOnly => {
   return nodes;
 };
 
+// start of a conditional's consequent, or of an arrow body in it
+let consequentAt = -1, notArrows = null;
+
+const tsMark = () => [ saveState(), scopeStack.length, labels.length, privateStack.at(-1)?.used.length, yieldPos, awaitPos, awaitIdentPos, strict ];
+const tsRewind = mark => {
+  restoreState(mark[0]);
+  scopeStack.length = mark[1];
+  labels.length = mark[2];
+  if (privateStack.length > 0) privateStack.at(-1).used.length = mark[3];
+  yieldPos = mark[4]; awaitPos = mark[5]; awaitIdentPos = mark[6];
+  strict = mark[7];
+};
 // run fn, on SyntaxError restore parser state and return null
 const tsTry = fn => {
-  const st = saveState();
-  const scopeLen = scopeStack.length, labelsLen = labels.length;
-  const privTop = privateStack[privateStack.length - 1];
-  const privLen = privTop ? privTop.used.length : 0;
-  const oy = yieldPos, oa = awaitPos, oai = awaitIdentPos, oldStrict = strict;
+  const mark = tsMark();
   speculativeDepth++;
   try {
     return fn();
   } catch (e) {
     if (e !== SPECULATIVE_ERR && !(e instanceof SyntaxError)) throw e;
-    restoreState(st);
-    scopeStack.length = scopeLen;
-    labels.length = labelsLen;
-    if (privTop) privTop.used.length = privLen;
-    yieldPos = oy;
-    awaitPos = oa;
-    awaitIdentPos = oai;
-    strict = oldStrict;
+    tsRewind(mark);
     return null;
   } finally {
     speculativeDepth--;
@@ -4274,29 +4273,30 @@ const tsParseSubscript = (base, startPos, noCalls, optional, optionalChained) =>
   }
 
   if (tokKind === T_LT || (tokKind === T_BINOP && tokValue === '<<')) {
-    const result = tsTry(() => {
+    // a call or template after type arguments is not relational
+    const typeParameters = tsTry(() => {
       if (tokKind === T_BINOP) {
         // f<<T>> lexed '<<', split into two '<'
         tokStart++;
         finishToken(T_LT, '<', 8);
         tokEnd = tokStart + 1;
       }
-      const typeParameters = tsParseTypeArgs();
-      if (tokKind === T_LPAREN && !noCalls) {
-        next();
-        const exprList = parseExprList(T_RPAREN, true, false);
-        return { type: 'CallExpression', start: startPos, end: prevEnd, callee: base, arguments: exprList, optional, typeParameters };
-      }
-      if (tokKind === T_BACKQUOTE) {
-        if (optional || optionalChained) raise(tokStart, 'Optional chaining cannot appear in the tag of tagged template expressions');
-        const quasi = parseTemplate(true);
-        return { type: 'TaggedTemplateExpression', start: startPos, end: prevEnd, tag: base, quasi, typeParameters };
-      }
-      if (optional) unexpected();
-      if (!tsCanFollowTypeArgs()) unexpected(); // relational after all
-      return { type: 'TSInstantiationExpression', start: startPos, end: prevEnd, expression: base, typeParameters };
+      const args = tsParseTypeArgs();
+      if ((tokKind !== T_LPAREN || noCalls) && tokKind !== T_BACKQUOTE && (optional || !tsCanFollowTypeArgs())) unexpected();
+      return args;
     });
-    if (result) return result;
+    if (!typeParameters) return null;
+    if (tokKind === T_LPAREN && !noCalls) {
+      next();
+      const exprList = parseExprList(T_RPAREN, true, false);
+      return { type: 'CallExpression', start: startPos, end: prevEnd, callee: base, arguments: exprList, optional, typeParameters };
+    }
+    if (tokKind === T_BACKQUOTE) {
+      if (optional || optionalChained) raise(tokStart, 'Optional chaining cannot appear in the tag of tagged template expressions');
+      const quasi = parseTemplate(true);
+      return { type: 'TaggedTemplateExpression', start: startPos, end: prevEnd, tag: base, quasi, typeParameters };
+    }
+    return { type: 'TSInstantiationExpression', start: startPos, end: prevEnd, expression: base, typeParameters };
   }
   return null;
 };
@@ -4328,30 +4328,44 @@ const tsParenLooksLikeArrow = () => {
   return result;
 };
 
-// '(' params ')' retType? '=>' body, current token is '('
-const tsParseArrowTail = (start, isAsync, noIn, typeParameters) => {
+// typeParams? '(' params ')' retType? '=>' body
+const tsTryArrow = (start, isAsync, noIn, generic) => {
+  const mark = tsMark();
   const oldYieldPos = yieldPos, oldAwaitPos = awaitPos, oldAwaitIdentPos = awaitIdentPos;
-  yieldPos = 0;
-  awaitPos = 0;
-  awaitIdentPos = 0;
-  enterScope(functionFlags(isAsync, false) | SCOPE_ARROW);
+  const inConsequent = start === consequentAt;
+  if (inConsequent && notArrows.has(start)) return null;
 
-  next(); // (
-  const params = parseBindingList(T_RPAREN, false, true);
-  const returnType = tokKind === T_COLON ? tsParseReturnType() : null;
-  if (canInsertSemicolon() || tokKind !== T_ARROW) unexpected();
-  next();
-  checkYieldAwaitInDefaultParams();
+  const node = tsTry(() => {
+    const typeParameters = generic ? tsParseTypeParams() : null;
+    if (tokKind !== T_LPAREN) unexpected();
+    yieldPos = 0;
+    awaitPos = 0;
+    awaitIdentPos = 0;
+    enterScope(functionFlags(isAsync, false) | SCOPE_ARROW);
 
-  const node = {
-    type: 'ArrowFunctionExpression', start, end: 0, id: null, expression: false,
-    generator: false, async: isAsync, params, body: null, typeParameters, returnType
-  };
+    next(); // (
+    const params = parseBindingList(T_RPAREN, false, true);
+    const returnType = tokKind === T_COLON ? tsParseReturnType() : null;
+    if (canInsertSemicolon() || tokKind !== T_ARROW) unexpected();
+    next();
+    checkYieldAwaitInDefaultParams();
+    return {
+      type: 'ArrowFunctionExpression', start, end: 0, id: null, expression: false,
+      generator: false, async: isAsync, params, body: null, typeParameters, returnType
+    };
+  });
+  if (!node) return null;
   parseFunctionBody(node, true, false, noIn);
 
   yieldPos = oldYieldPos;
   awaitPos = oldAwaitPos;
   awaitIdentPos = oldAwaitIdentPos;
+  // a ? (b) : c => d has no return type c
+  if (inConsequent && node.returnType && tokKind !== T_COLON) {
+    tsRewind(mark);
+    notArrows.add(start);
+    return null;
+  }
   node.end = prevEnd;
   return node;
 };
@@ -4361,11 +4375,7 @@ const tsParseExprAtom = (refDE, noIn) => {
   if (tokKind !== T_LT) return null;
   const start = tokStart;
 
-  const arrow = tsTry(() => {
-    const typeParameters = tsParseTypeParams();
-    if (tokKind !== T_LPAREN) unexpected();
-    return tsParseArrowTail(start, false, noIn, typeParameters);
-  });
+  const arrow = tsTryArrow(start, false, noIn, true);
   if (arrow) return arrow;
 
   // type assertion <T>expr
@@ -4700,8 +4710,9 @@ export default (src, opts = {}) => {
     scopeStack = [];
     labels = [];
     privateStack = opts.eval?.privateNames ? [ { declared: Object.fromEntries(opts.eval.privateNames.map(x => [ x, true ])), used: [] } ] : [];
-    potentialArrowAt = -1;
+    potentialArrowAt = consequentAt = -1;
     potentialArrowInForAwait = false;
+    notArrows = new Set();
     yieldPos = 0;
     awaitPos = 0;
     awaitIdentPos = 0;
