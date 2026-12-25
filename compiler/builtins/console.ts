@@ -213,13 +213,22 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
       Porffor.printStatic(') ');
     }
 
-    if (arrLen == 0) {
+    // properties besides the elements, like a regexp match's
+    let keys: any[] = Porffor.array.new(0);
+    if (Porffor.type(arg) == Porffor.TYPES.array) if (Porffor.IR.loadI32(arg, 12) != 0) keys = __Porffor_object_ownKeys(__Porffor_object_underlying(arg), 0b111);
+    const keysLen: i32 = keys.length;
+
+    if (arrLen + keysLen == 0) {
       Porffor.printStatic('[]');
     } else if (__Porffor_printEnter(arg)) {
       Porffor.printStatic('[ ');
       for (let i: i32 = 0; i < arrLen; i++) {
+        if (i != 0) Porffor.printStatic(', ');
         __Porffor_print(arg[i], colors, depth);
-        if (i != arrLen - 1) Porffor.printStatic(', ');
+      }
+      for (let i: i32 = 0; i < keysLen; i++) {
+        if (i + arrLen != 0) Porffor.printStatic(', ');
+        __Porffor_printProperty(arg, keys[i], colors, depth);
       }
       Porffor.printStatic(' ]');
       __Porffor_printLeave();
@@ -302,6 +311,9 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
       return;
 
     case Porffor.TYPES.function:
+      const fnKeys: any[] = __Porffor_object_ownKeys(arg, 0b111);
+      if (fnKeys.length != 0) if (!__Porffor_printEnter(arg)) return;
+
       const fnName: bytestring = __Porffor_funcLut_name(arg);
       if (fnName == '') Porffor.printStatic('[Function (anonymous)]');
         else {
@@ -309,6 +321,12 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
           __Porffor_printString(fnName);
           Porffor.printStatic(']');
         }
+
+      if (fnKeys.length != 0) {
+        Porffor.printStatic(' ');
+        __Porffor_printProperties(arg, fnKeys, colors, depth);
+        __Porffor_printLeave();
+      }
       return;
 
     case Porffor.TYPES.regexp:
