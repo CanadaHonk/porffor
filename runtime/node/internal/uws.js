@@ -123,7 +123,7 @@ static void porf_uws_pairs_free(porf_uws_pairs *p) {
 }
 `;
 
-const DATA = 1, ABORTED = 2, WRITABLE = 3, OPEN = 4, CLOSE = 5, CLIENT_ERROR = 6;
+const DATA = 1, ABORTED = 2, WRITABLE = 3, OPEN = 4, CLOSE = 5, CLIENT_ERROR = 6, SNI = 7;
 
 // per app: the server, with _uwsRequest(socket, slot, method, url, headers, flags, body, host) and _uwsConnection(conn)
 const apps = [], contexts = [];
@@ -155,6 +155,7 @@ const onEvent = (kind, id, ptr, length, extra) => {
         conns[id] = undefined;
         socket._uwsClose();
       } else if (kind === CLIENT_ERROR) conns[id]._uwsClientError(extra);
+      else if (kind === SNI) conns[id]._uwsSni();
       else {
         const owner = owners[id];
         if (!owner) return;

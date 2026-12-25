@@ -9,7 +9,7 @@ import { nextTick } from './internal/loop.js';
 import { adoptBytes } from './internal/bytes.js';
 import { isIP } from './internal/ip.js';
 import { codedError, errSocketClosed } from './internal/errors.js';
-import { validateOneOf } from './internal/validators.js';
+import { validateOneOf, validateFunction } from './internal/validators.js';
 
 Porffor.link`static openssl`;
 
@@ -24,6 +24,8 @@ typedef struct {
   // a server's alpn protocols, in wire format
   unsigned char *alpn;
   unsigned int alpn_len;
+  // the handshake waits for a context from SNICallback
+  i32 sni;
 } porf_tls;
 
 static char porf_tls_message[256], porf_tls_reason[128];
@@ -46,8 +48,14 @@ static inline void porf_tls_take_error(void) {
 
 static inline i32 porf_tls_alpn_select(SSL *ssl, const unsigned char **out, unsigned char *outlen, const unsigned char *in, unsigned int inlen, void *arg) {
   porf_tls *t = SSL_get_app_data(ssl);
-  if (!t->alpn) return SSL_TLSEXT_ERR_NOACK;
+  // uWebSockets' connections have none
+  if (!t || !t->alpn) return SSL_TLSEXT_ERR_NOACK;
   return SSL_select_next_proto((unsigned char**)out, outlen, t->alpn, t->alpn_len, in, inlen) == OPENSSL_NPN_NEGOTIATED ? SSL_TLSEXT_ERR_OK : SSL_TLSEXT_ERR_ALERT_FATAL;
+}
+
+static inline i32 porf_tls_cert_wait(SSL *ssl, void *arg) {
+  porf_tls *t = arg;
+  return t->sni && SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name) ? -1 : 1;
 }
 
 // openssl's default paths (SSL_CERT_FILE, SSL_CERT_DIR)
@@ -199,11 +207,19 @@ const contextOf = (options, server) => {
   return ctx;
 };
 
+class SecureContext {
+  constructor(options) {
+    this.context = contextOf(options, false);
+  }
+}
+
+export const createSecureContext = (options = {}) => new SecureContext(options);
+
 // [ length-prefixed ] protocol names, the wire format
 const alpnWire = protocols => Buffer.concat(protocols.map(x => Buffer.concat([ Buffer.from([ Buffer.byteLength(x) ]), Buffer.from(x) ])));
 
 // a connection over a context (which it keeps a reference to); clients send servername and alpn, servers select from their alpn
-const connNew = (ctx, server, requestCert, rejectUnauthorized, servername, alpn) => {
+const connNew = (ctx, server, requestCert, rejectUnauthorized, servername, alpn, sni) => {
   let conn = 0;
   Porffor.c`{
   porf_tls *t = calloc(1, sizeof(porf_tls));
@@ -229,6 +245,10 @@ const connNew = (ctx, server, requestCert, rejectUnauthorized, servername, alpn)
       t->alpn_len = len;
     } else SSL_set_alpn_protos(t->ssl, (const unsigned char*)porf_node_u8(${alpn}), len);
   }
+  if (porf_jv_val(${sni})) {
+    t->sni = 1;
+    SSL_set_cert_cb(t->ssl, porf_tls_cert_wait, t);
+  }
   ${conn} = (f64)(u64)t;
 }`;
   return conn;
@@ -253,7 +273,7 @@ const connFeed = (conn, data) => {
   Porffor.c`BIO_write(((porf_tls*)(u64)porf_jv_val(${conn}))->rbio, porf_node_u8(${data}), (i32)*(u32*)(MEM + porf_jv_ptr(${data})));`;
 };
 
-// 1 done, 0 needs more data, -1 failed
+// 1 done, 0 needs more data, 2 waits for SNICallback, -1 failed
 const connHandshake = conn => {
   let status = 0;
   Porffor.c`{
@@ -263,13 +283,29 @@ const connHandshake = conn => {
   if (r == 1) ${status} = 1;
   else {
     const i32 e = SSL_get_error(ssl, r);
-    if (e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) {
+    if (e == SSL_ERROR_WANT_X509_LOOKUP) ${status} = 2;
+    else if (e != SSL_ERROR_WANT_READ && e != SSL_ERROR_WANT_WRITE) {
       ${status} = -1;
       porf_tls_take_error();
     }
   }
 }`;
   return status;
+};
+
+const connSniDone = conn => {
+  Porffor.c`((porf_tls*)(u64)porf_jv_val(${conn}))->sni = 0;`;
+};
+
+// SNICallback's context, with its cas
+const sslUseContext = (ssl, ctx) => {
+  Porffor.c`{
+  SSL *s = (SSL*)(u64)porf_jv_val(${ssl});
+  SSL_CTX *c = (SSL_CTX*)(u64)porf_jv_val(${ctx});
+  SSL_set_SSL_CTX(s, c);
+  SSL_set1_verify_cert_store(s, SSL_CTX_get_cert_store(c));
+  SSL_set_client_CA_list(s, SSL_dup_CA_list(SSL_CTX_get_client_CA_list(c)));
+}`;
 };
 
 // a record of plaintext, else 0 for more later, 1 when the peer closed, -1 failed
@@ -354,7 +390,7 @@ const verifyError = ssl => {
   return codedError(Error, verifyCodes[code] ?? 'UNSPECIFIED', message);
 };
 
-// 0 alpn, 1 protocol, 2 cipher name, 3 cipher standard name, 4 cipher version; null when none
+// 0 alpn, 1 protocol, 2 cipher name, 3 cipher standard name, 4 cipher version, 5 servername; null when none
 const sslInfo = (ssl, which) => {
   let out = null;
   Porffor.c`{
@@ -372,6 +408,7 @@ const sslInfo = (ssl, which) => {
     case 2: text = c ? SSL_CIPHER_get_name(c) : NULL; break;
     case 3: text = c ? SSL_CIPHER_standard_name(c) : NULL; break;
     case 4: text = c ? SSL_CIPHER_get_version(c) : NULL; break;
+    case 5: text = SSL_get_servername(s, TLSEXT_NAMETYPE_host_name); break;
   }
   if (text) ${out} = porf_bstr_of(text, strlen(text));
 }`;
@@ -439,13 +476,15 @@ export function TLSSocket(socket, options) {
   this.server = options.server ?? null;
   this._tlsOptions = options;
   this._secureEstablished = false;
+  this._selecting = false;
   this._pendingWrite = null;
 
-  const ctx = options.context ?? contextOf(options, server);
+  const given = options.context ?? options.secureContext?.context;
+  const ctx = given ?? contextOf(options, server);
   this._conn = connNew(ctx, server ? 1 : 0, options.requestCert ? 1 : 0, options.rejectUnauthorized ? 1 : 0, server ? undefined : options.servername || undefined,
-    options.ALPNProtocols ? alpnWire(options.ALPNProtocols) : undefined);
+    options.ALPNProtocols ? alpnWire(options.ALPNProtocols) : undefined, options.SNICallback ? 1 : 0);
   this._ssl = connSsl(this._conn);
-  if (!options.context) ctxFree(ctx);
+  if (given === undefined) ctxFree(ctx);
   // node's server sockets always have an error listener, so their errors never go uncaught
   if (server) this.on('error', () => {});
 
@@ -475,6 +514,7 @@ T._cycle = function () {
     // alerts go out before the error
     this._flushCipher();
     if (status < 0) return this._onError(sslError());
+    if (status === 2) return this._selectContext();
     if (status === 0) return;
     this._secureEstablished = true;
     this.secureConnecting = false;
@@ -487,6 +527,17 @@ T._cycle = function () {
     if (pending) this._write(...pending);
   }
   this._readPlain();
+};
+
+T._selectContext = function () {
+  if (this._selecting) return;
+  this._selecting = true;
+  _callSni(this, this._tlsOptions.SNICallback, err => {
+    if (!this._conn) return;
+    if (err) return this._onError(err);
+    connSniDone(this._conn);
+    this._cycle();
+  });
 };
 
 T._onError = function (err) {
@@ -590,6 +641,10 @@ T.getPeerCertificate = function () {
   return der ? peerCertificate(der) : {};
 };
 
+T._getServername = function () {
+  return this._ssl ? sslInfo(this._ssl, 5) : null;
+};
+
 T.getProtocol = function () {
   return this._ssl ? sslInfo(this._ssl, 1) : null;
 };
@@ -629,6 +684,17 @@ function onClientSecure(socket) {
   socket.emit('secureConnect');
 }
 
+// SNICallback's context onto the socket's ssl, then done(err)
+export const _callSni = (socket, callback, done) => {
+  callback.call(socket, socket._getServername(), (err, secureContext) => {
+    if (!err && secureContext) {
+      if (!(secureContext instanceof SecureContext)) err = codedError(TypeError, 'ERR_TLS_INVALID_CONTEXT', 'Invalid SNI context');
+        else if (socket._ssl) sslUseContext(socket._ssl, secureContext.context);
+    }
+    done(err);
+  });
+};
+
 // a server's view of its client's certificate
 export const _authorize = socket => {
   const err = verifyError(socket._ssl);
@@ -638,6 +704,7 @@ export const _authorize = socket => {
 
 function onServerSecure(socket) {
   socket.setTimeout(0, onHandshakeTimeout);
+  socket.servername = socket._getServername() ?? false;
   if (socket._tlsOptions.requestCert) {
     _authorize(socket);
     if (!socket.authorized && socket._tlsOptions.rejectUnauthorized) return socket.destroy();
@@ -666,7 +733,8 @@ export const connect = (...args) => {
 
 function tlsConnectionListener(rawSocket) {
   const socket = new TLSSocket(rawSocket, {
-    isServer: true, server: this, context: this._context, requestCert: this.requestCert, rejectUnauthorized: this.rejectUnauthorized, ALPNProtocols: this.ALPNProtocols
+    isServer: true, server: this, context: this._context, requestCert: this.requestCert, rejectUnauthorized: this.rejectUnauthorized, ALPNProtocols: this.ALPNProtocols,
+    SNICallback: this._options.SNICallback
   });
   socket.setTimeout(this._handshakeTimeout, onHandshakeTimeout);
 }
@@ -678,6 +746,7 @@ export function Server(options, listener) {
     options = {};
   }
   options ??= {};
+  if (options.SNICallback) validateFunction(options.SNICallback, 'options.SNICallback');
   net.Server.call(this, options, tlsConnectionListener);
   this._options = options;
   this._context = contextOf(options, true);
@@ -759,6 +828,6 @@ export const getCACertificates = (type = 'default') => {
 export const DEFAULT_ECDH_CURVE = 'auto', DEFAULT_MIN_VERSION = 'TLSv1.2', DEFAULT_MAX_VERSION = 'TLSv1.3', DEFAULT_CIPHERS = constants.defaultCipherList;
 
 export default {
-  TLSSocket, Server, connect, createServer, checkServerIdentity, getCiphers, getCACertificates, rootCertificates, DEFAULT_ECDH_CURVE, DEFAULT_MIN_VERSION,
+  TLSSocket, Server, connect, createServer, createSecureContext, checkServerIdentity, getCiphers, getCACertificates, rootCertificates, DEFAULT_ECDH_CURVE, DEFAULT_MIN_VERSION,
   DEFAULT_MAX_VERSION, DEFAULT_CIPHERS
 };

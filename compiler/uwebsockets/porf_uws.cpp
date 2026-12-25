@@ -1,5 +1,8 @@
 // uWebSockets on the program's libuv loop, connections and requests are small int ids (conns, slots) for the js side
 #include "App.h"
+#ifdef PORF_UWS_SSL
+#include <openssl/ssl.h>
+#endif
 #include <uv.h>
 #include <arpa/inet.h>
 #include <unistd.h>
@@ -15,11 +18,18 @@ void porf_uws_on_request(int app, int conn, int slot, const char *method, size_t
   const char **headers, const size_t *header_lens, int header_count, int flags, const char *body, size_t body_len);
 void porf_uws_on_event(int kind, int id, const char *data, size_t len, int extra);
 void porf_uws_conn_close(int conn, int end);
+
+#ifdef PORF_UWS_SSL
+// uSockets' crypto/openssl.c
+extern void (*us_ssl_on_cert_wait)(us_socket_t *s);
+struct us_internal_ssl_socket_t *ssl_on_data(struct us_internal_ssl_socket_t *s, void *data, int length);
+#endif
 }
 
 namespace {
 
-enum { DATA = 1, ABORTED = 2, WRITABLE = 3, OPEN = 4, CLOSE = 5, CLIENT_ERROR = 6 };
+enum { DATA = 1, ABORTED = 2, WRITABLE = 3, OPEN = 4, CLOSE = 5, CLIENT_ERROR = 6, SNI = 7 };
+enum { SNI_SELECTED = 1, SNI_WAITING = 2 };
 enum { HAS_BODY = 1, UPGRADE = 2, CLOSE_REQUESTED = 4, HTTP_1_0 = 8, NO_HOST = 16 };
 
 // a connection's own writes, past the http layer
@@ -56,6 +66,8 @@ struct Conn {
   int slot = -1;
   // when its next request started arriving (uv_now), 0 once it is in
   uint64_t started = 0;
+  // whether its handshake has a context from SNICallback
+  int sni = 0;
 };
 
 struct App {
@@ -63,6 +75,7 @@ struct App {
   bool ssl = false;
   us_listen_socket_t *listen = nullptr;
   bool buffer_bodies = false;
+  bool sni = false;
 };
 
 // uSockets' libuv poll (internal/eventing/libuv.h)
@@ -268,6 +281,27 @@ void on_request(int app, uWS::HttpResponse<SSL> *res, uWS::HttpRequest *req) {
   dispatch(app, conn, slot, req, flags, {});
 }
 
+#ifdef PORF_UWS_SSL
+int cert_wait(SSL *ssl, void *arg) {
+  Conn &c = conns[(intptr_t)arg];
+  if (c.sni == SNI_SELECTED || !SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name)) return 1;
+  return -1;
+}
+
+void ssl_resume(us_socket_t *s) {
+  ssl_on_data((us_internal_ssl_socket_t *)s, nullptr, 0);
+}
+
+// the handshake stopped at cert_wait
+void on_cert_wait(us_socket_t *s) {
+  const int conn = conn_ids[s];
+  if (conns[conn].sni == SNI_WAITING) return;
+  conns[conn].sni = SNI_WAITING;
+  porf_uws_on_event(SNI, conn, nullptr, 0, 0);
+  if (conns[conn].s == s && conns[conn].sni == SNI_SELECTED) ssl_resume(s);
+}
+#endif
+
 template <bool SSL>
 void on_connection(int app, uWS::HttpResponse<SSL> *res, int opened) {
   us_socket_t *s = (us_socket_t *)res;
@@ -285,6 +319,10 @@ void on_connection(int app, uWS::HttpResponse<SSL> *res, int opened) {
     conns[conn].slot = -1;
     conns[conn].started = uv_now(loop);
     conn_ids[s] = conn;
+#ifdef PORF_UWS_SSL
+    conns[conn].sni = 0;
+    if (apps[app].sni) SSL_set_cert_cb((::SSL *)us_socket_get_native_handle(1, s), cert_wait, (void *)(intptr_t)conn);
+#endif
     porf_uws_on_event(OPEN, conn, nullptr, (size_t)app, 0);
     return;
   }
@@ -403,6 +441,20 @@ int porf_uws_app_new(void *uv_loop, int buffer_bodies, int ssl) {
 #ifdef PORF_UWS_SSL
 void *porf_uws_ssl_ctx(int app) {
   return ((uWS::SSLApp *)apps[app].app)->getNativeHandle();
+}
+
+// connections with a servername wait for porf_uws_ssl_selected
+void porf_uws_ssl_sni(int app) {
+  us_ssl_on_cert_wait = on_cert_wait;
+  apps[app].sni = true;
+}
+
+void porf_uws_ssl_selected(int conn) {
+  conns[conn].sni = SNI_SELECTED;
+}
+
+void porf_uws_ssl_resume(int conn) {
+  ssl_resume(conns[conn].s);
 }
 
 void *porf_uws_ssl(int conn) {

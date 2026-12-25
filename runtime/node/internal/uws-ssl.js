@@ -8,6 +8,9 @@ Porffor.link`static openssl`;
 Porffor.c`
 void *porf_uws_ssl_ctx(int app);
 void *porf_uws_ssl(int conn);
+void porf_uws_ssl_sni(int app);
+void porf_uws_ssl_selected(int conn);
+void porf_uws_ssl_resume(int conn);
 `;
 
 // without rejectUnauthorized errors go to authorizationError
@@ -26,7 +29,17 @@ export const createApp = (server, options) => {
   Porffor.c`${ctx} = (f64)(u64)porf_uws_ssl_ctx((int)porf_jv_val(${app}));`;
   _configureContext(ctx, options, true);
   verifyClients(ctx, options.requestCert === true, options.rejectUnauthorized !== false);
+  if (options.SNICallback) Porffor.c`porf_uws_ssl_sni((int)porf_jv_val(${app}));`;
   return app;
+};
+
+// resumes the handshake after SNICallback
+export const sniSelected = conn => {
+  Porffor.c`porf_uws_ssl_selected((int)porf_jv_val(${conn}));`;
+};
+
+export const resume = conn => {
+  Porffor.c`porf_uws_ssl_resume((int)porf_jv_val(${conn}));`;
 };
 
 export const sslOf = conn => {

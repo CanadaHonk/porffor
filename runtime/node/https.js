@@ -2,6 +2,8 @@ import { EventEmitter } from './events.js';
 import * as http from './http.js';
 import * as tls from './tls.js';
 import { URL } from './url.js';
+import { setImmediate } from './timers.js';
+import { validateFunction } from './internal/validators.js';
 import * as uwsSsl from './internal/uws-ssl.js';
 
 export function Agent(options) {
@@ -60,6 +62,8 @@ class SecureServerSocket extends http._ServerSocket {
     this.encrypted = true;
     this.authorized = false;
     this.authorizationError = null;
+    this.alpnProtocol = false;
+    this.servername = null;
     this._secureEstablished = false;
     this._ssl = 0;
   }
@@ -68,8 +72,26 @@ class SecureServerSocket extends http._ServerSocket {
     super._forget();
     this._ssl = 0;
   }
+
+  _uwsSni() {
+    this._ssl = uwsSsl.sslOf(this._conn);
+    let sync = true;
+    tls._callSni(this, this.server._SNICallback, err => {
+      if (this.destroyed) return;
+      if (err) {
+        this.server.emit('tlsClientError', err, this);
+        return this.destroy();
+      }
+      uwsSsl.sniSelected(this._conn);
+      // not inside another connection's read
+      if (!sync) setImmediate(() => {
+        if (!this.destroyed) uwsSsl.resume(this._conn);
+      });
+    });
+    sync = false;
+  }
 }
-for (const name of [ 'getPeerCertificate', 'getProtocol', 'getCipher' ]) SecureServerSocket.prototype[name] = tls.TLSSocket.prototype[name];
+for (const name of [ 'getPeerCertificate', 'getProtocol', 'getCipher', '_getServername' ]) SecureServerSocket.prototype[name] = tls.TLSSocket.prototype[name];
 
 // http's server over tls: node makes it a tls.Server with http.Server's methods
 export function Server(options, requestListener) {
@@ -79,10 +101,12 @@ export function Server(options, requestListener) {
     options = {};
   }
   options ??= {};
+  if (options.SNICallback) validateFunction(options.SNICallback, 'options.SNICallback');
   EventEmitter.call(this);
   http._storeHttpOptions(this, options, requestListener);
   this.requestCert = options.requestCert === true;
   this.rejectUnauthorized = options.rejectUnauthorized !== false;
+  this._SNICallback = options.SNICallback;
   this._Socket = SecureServerSocket;
   this._app = uwsSsl.createApp(this, options);
 }
@@ -98,6 +122,7 @@ Server.prototype._uwsRequest = function (socket, ...args) {
   if (!socket._secureEstablished) {
     socket._ssl = uwsSsl.sslOf(socket._conn);
     socket._secureEstablished = true;
+    socket.servername = socket._getServername() ?? false;
     if (this.requestCert) tls._authorize(socket);
   }
   http.Server.prototype._uwsRequest.call(this, socket, ...args);
