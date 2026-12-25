@@ -700,6 +700,147 @@ export const __console_dir = (obj: any, options: any): void => {
 
 export const __console_dirxml = (obj: any): void => __console_dir(obj);
 
+// one line, objects inside others are only named
+export const __Porffor_tableCell = (value: any, nested: boolean): any => {
+  if (Porffor.fastOr(Porffor.type(value) == Porffor.TYPES.bytestring, Porffor.type(value) == Porffor.TYPES.string)) return "'" + value + "'";
+  if (Porffor.type(value) == Porffor.TYPES.bigint) return __Porffor_bigint_toString(value, 10) + 'n';
+  if (Porffor.type(value) == Porffor.TYPES.symbol) return Porffor.callThis(__Symbol_prototype_toString, value);
+  if (Porffor.type(value) == Porffor.TYPES.function) return '[Function: ' + (__Porffor_funcLut_name(value) || '(anonymous)') + ']';
+  if (Porffor.type(value) == Porffor.TYPES.number) if (Object.is(value, -0)) return '-0';
+
+  if (Porffor.type(value) == Porffor.TYPES.array) {
+    const len: i32 = value.length;
+    if (len == 0) return '[]';
+    if (nested) return '[Array]';
+    let out: any = '[ ';
+    for (let i: i32 = 0; i < len && i < 3; i++) {
+      if (i != 0) out += ', ';
+      out += __Porffor_tableCell(value[i], true);
+    }
+    if (len > 3) out += ', ... ' + (len - 3) + (len == 4 ? ' more item' : ' more items');
+    return out + ' ]';
+  }
+
+  if (Porffor.type(value) == Porffor.TYPES.object && value !== null) {
+    const name: any = __Porffor_className(value) ?? 'Object: null prototype';
+    const prefix: any = name == 'Object' ? '' : name + ' ';
+    const keys: any[] = __Object_keys(value);
+    if (keys.length == 0) return prefix + '{}';
+    if (nested || keys.length > 2) return '[' + name + ']';
+    let out: any = prefix + '{ ';
+    for (let i: i32 = 0; i < keys.length; i++) {
+      if (i != 0) out += ', ';
+      out += keys[i] + ': ' + __Porffor_tableCell(value[keys[i]], true);
+    }
+    return out + ' }';
+  }
+
+  return ecma262.ToString(value);
+};
+
+export const __Porffor_printTable = (head: any[], columns: any[], rows: i32): void => {
+  let top: any = '\u250c', middle: any = '\u251c', bottom: any = '\u2514';
+  const widths: any[] = Porffor.array.new(head.length);
+  for (let i: i32 = 0; i < head.length; i++) {
+    const column: any[] = columns[i];
+    let width: number = head[i].length;
+    for (let j: i32 = 0; j < rows; j++) {
+      const cell: any = column[j] ??= '';
+      if (cell.length > width) width = cell.length;
+    }
+    widths.push(width);
+
+    const line: any = '\u2500'.repeat(width + 2);
+    const last: boolean = i == head.length - 1;
+    top += line + (last ? '\u2510' : '\u252c');
+    middle += line + (last ? '\u2524' : '\u253c');
+    bottom += line + (last ? '\u2518' : '\u2534');
+  }
+
+  let out: any = top + '\n';
+  for (let j: i32 = -1; j < rows; j++) {
+    out += '\u2502';
+    for (let i: i32 = 0; i < head.length; i++) {
+      const column: any[] = columns[i];
+      const cell: any = j == -1 ? head[i] : column[j];
+      out += ' ' + cell + ' '.repeat(widths[i] - cell.length) + ' \u2502';
+    }
+    out += '\n';
+    if (j == -1) out += middle + '\n';
+  }
+  __Porffor_consolePrintArgs([ out + bottom ]);
+};
+
+export const __console_table = (data: any, properties: any): void => {
+  if (!Porffor.object.isObject(data)) {
+    __Porffor_consolePrintArgs([ data ]);
+    return;
+  }
+
+  // literals here would be shared between calls
+  const index: any[] = Porffor.array.new(4);
+  const values: any[] = Porffor.array.new(4);
+  const head: any[] = Porffor.array.new(4);
+  const columns: any[] = Porffor.array.new(4);
+  columns.push(index);
+
+  const map: boolean = Porffor.type(data) == Porffor.TYPES.map;
+  if (map || Porffor.type(data) == Porffor.TYPES.set) {
+    const names: any[] = Porffor.array.new(4);
+    const keys: any[] = Porffor.IR.loadI32(data, 0);
+    const keysEntries: i32 = Porffor.IR.loadI32(keys, 4);
+    const vals: any[] = Porffor.IR.loadI32(data, 4);
+    for (let i: i32 = 0; i < keys.length; i++) {
+      // deleted
+      if (Porffor.IR.loadU64(keysEntries + i * 8, 0) == -1) continue;
+      index.push(ecma262.ToString(index.length));
+      names.push(__Porffor_tableCell(keys[i], false));
+      if (map) values.push(__Porffor_tableCell(vals[i], false));
+    }
+
+    head.push('(iteration index)');
+    if (map) {
+      head.push('Key');
+      columns.push(names);
+    }
+    head.push('Values');
+    columns.push(map ? values : names);
+    __Porffor_printTable(head, columns, index.length);
+    return;
+  }
+
+  head.push('(index)');
+  let primitives: boolean = false;
+  for (const row of __Object_keys(data)) {
+    const item: any = data[row];
+    const i: i32 = index.length;
+    index.push(row);
+
+    const primitive: boolean = !Porffor.object.isObject(item);
+    if (primitive && properties === undefined) {
+      primitives = true;
+      values[i] = __Porffor_tableCell(item, false);
+      continue;
+    }
+
+    for (const key of (properties ?? __Object_keys(item))) {
+      let at: i32 = head.indexOf(key, 1);
+      if (at == -1) {
+        at = head.length;
+        head.push(key);
+        columns.push(Porffor.array.new(4));
+      }
+      const column: any[] = columns[at];
+      column[i] = primitive || !__Object_hasOwn(item, key) ? '' : __Porffor_tableCell(item[key], false);
+    }
+  }
+  if (primitives) {
+    head.push('Values');
+    columns.push(values);
+  }
+  __Porffor_printTable(head, columns, index.length);
+};
+
 const countMap = new Map();
 export const __console_count = (label: any): void => {
   label = label === undefined ? 'default' : ecma262.ToString(label);
