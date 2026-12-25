@@ -905,6 +905,7 @@ export class _ServerSocket extends EventEmitter {
     this._conn = conn;
     this._httpMessage = null;
     this._remote = null;
+    this._local = null;
     this._timer = null;
     this._requests = 0;
     this._requestAt = 0;
@@ -913,20 +914,27 @@ export class _ServerSocket extends EventEmitter {
     this.readable = true;
     this.writable = true;
     this.timeout = 0;
-    this.bytesRead = 0;
+    this._bytesRead = 0;
     this.bytesWritten = 0;
     uws.ownConn(conn, this);
   }
 
+  // a closed connection's id may be another's
   _remoteInfo() {
-    return this._remote ??= uws.remote(this._conn);
+    return this._remote ?? (this.destroyed ? {} : this._remote = uws.address(this._conn, true));
+  }
+
+  _localInfo() {
+    return this._local ?? (this.destroyed ? {} : this._local = uws.address(this._conn, false));
   }
 
   get remoteAddress() { return this._remoteInfo().address; }
   get remotePort() { return this._remoteInfo().port; }
-  get remoteFamily() { return isIP(this._remoteInfo().address) === 6 ? 'IPv6' : 'IPv4'; }
-  get localAddress() { return this.server._listen?.host || '::'; }
-  get localPort() { return this.server._listen?.port; }
+  get remoteFamily() { return this._remoteInfo().family; }
+  get localAddress() { return this._localInfo().address; }
+  get localPort() { return this._localInfo().port; }
+  get localFamily() { return this._localInfo().family; }
+  get bytesRead() { return this.destroyed ? this._bytesRead : uws.bytesRead(this._conn); }
   get connecting() { return false; }
   get pending() { return false; }
   get readyState() { return this.destroyed ? 'closed' : 'open'; }
@@ -934,7 +942,7 @@ export class _ServerSocket extends EventEmitter {
   get writableHighWaterMark() { return 16384; }
 
   address() {
-    return { address: this.localAddress, family: isIP(this.localAddress) === 4 ? 'IPv4' : 'IPv6', port: this.localPort };
+    return this._localInfo();
   }
 
   pause() {
@@ -1000,6 +1008,7 @@ export class _ServerSocket extends EventEmitter {
   }
 
   _forget() {
+    this._bytesRead = uws.bytesRead(this._conn);
     this.destroyed = true;
     this.readable = this.writable = false;
     clearTimeout(this._timer);

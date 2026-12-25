@@ -22,7 +22,8 @@ void porf_uws_conn_write(int conn, const char *data, size_t len);
 void porf_uws_conn_close(int conn, int end);
 int porf_uws_detach(int slot, const char **head, size_t *head_len);
 double porf_uws_receiving(int conn);
-size_t porf_uws_remote(int conn, char *buf, size_t cap, int *port);
+size_t porf_uws_address(int conn, int remote, char *buf, size_t cap, int *port);
+double porf_uws_bytes_read(int conn);
 
 jsval porf_uws_request_fn;
 jsval porf_uws_event_fn;
@@ -351,14 +352,21 @@ export const receiving = conn => {
   return ms;
 };
 
-export const remote = conn => {
+// { address, port, family } of a connection's either end, empty for unix sockets
+export const address = (conn, remote) => {
   let address, port = 0;
   Porffor.c`{
   char buf[64];
   int p = 0;
-  const size_t n = porf_uws_remote((int)porf_jv_val(${conn}), buf, sizeof(buf), &p);
+  const size_t n = porf_uws_address((int)porf_jv_val(${conn}), (int)porf_jv_val(${remote}), buf, sizeof(buf), &p);
   ${address} = porf_bstr_of(buf, (u32)n);
   ${port} = p;
 }`;
-  return { address, port };
+  return address === '' ? {} : { address, family: address.includes(':') ? 'IPv6' : 'IPv4', port };
+};
+
+export const bytesRead = conn => {
+  let n = 0;
+  Porffor.c`${n} = porf_uws_bytes_read((int)porf_jv_val(${conn}));`;
+  return n;
 };

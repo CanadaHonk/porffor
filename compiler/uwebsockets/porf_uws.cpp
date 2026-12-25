@@ -5,6 +5,8 @@
 #endif
 #include <uv.h>
 #include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <unistd.h>
 #include <cerrno>
 #include <cstring>
@@ -68,6 +70,7 @@ struct Conn {
   int slot = -1;
   // when its next request started arriving (uv_now), 0 once it is in
   uint64_t started = 0;
+  uint64_t bytes_read = 0;
   // whether its handshake has a context from SNICallback
   int sni = 0;
 };
@@ -328,6 +331,7 @@ void on_connection(int app, uWS::HttpResponse<SSL> *res, int opened) {
     conns[conn].ssl = SSL;
     conns[conn].slot = -1;
     conns[conn].started = uv_now(loop);
+    conns[conn].bytes_read = 0;
     conn_ids[s] = conn;
 #ifdef PORF_UWS_SSL
     conns[conn].sni = 0;
@@ -351,10 +355,11 @@ void on_connection(int app, uWS::HttpResponse<SSL> *res, int opened) {
 }
 
 // before a read is parsed: reads between requests start the next one (headersTimeout)
-void on_data(int, void *s) {
+void on_data(int, void *s, int length) {
   const auto it = conn_ids.find((us_socket_t *)s);
   if (it == conn_ids.end()) return;
   Conn &c = conns[it->second];
+  c.bytes_read += length;
   uWS::MAX_FALLBACK_SIZE = apps[c.app].max_header_size;
   if (c.started == 0 && (c.slot < 0 || slots[c.slot].conn != it->second || slots[c.slot].released)) c.started = uv_now(loop);
 }
@@ -643,16 +648,23 @@ int porf_uws_detach(int slot, const char **head, size_t *head_len) {
   return fd;
 }
 
-// remote address text (as node writes it) into buf, returns its length; port out
-size_t porf_uws_remote(int conn, char *buf, size_t cap, int *port) {
-  const Conn &c = conns[conn];
-  if (!c.s) return 0;
-  char ip[16];
-  int len = sizeof(ip);
-  us_socket_remote_address(c.ssl, c.s, ip, &len);
-  if (!inet_ntop(len == 4 ? AF_INET : AF_INET6, ip, buf, (socklen_t)cap)) return 0;
-  *port = us_socket_remote_port(c.ssl, c.s);
+// node style address into buf, returns its length (0 for unix sockets)
+size_t porf_uws_address(int conn, int remote, char *buf, size_t cap, int *port) {
+  sockaddr_storage addr;
+  socklen_t len = sizeof(addr);
+  const int fd = us_poll_fd((us_poll_t *)conns[conn].s);
+  if (remote ? getpeername(fd, (sockaddr *)&addr, &len) : getsockname(fd, (sockaddr *)&addr, &len)) return 0;
+  const sockaddr_in *in = (sockaddr_in *)&addr;
+  const sockaddr_in6 *in6 = (sockaddr_in6 *)&addr;
+  const bool v6 = addr.ss_family == AF_INET6;
+  if (!v6 && addr.ss_family != AF_INET) return 0;
+  inet_ntop(addr.ss_family, v6 ? (const void *)&in6->sin6_addr : &in->sin_addr, buf, (socklen_t)cap);
+  *port = ntohs(v6 ? in6->sin6_port : in->sin_port);
   return strlen(buf);
+}
+
+double porf_uws_bytes_read(int conn) {
+  return (double)conns[conn].bytes_read;
 }
 
 }

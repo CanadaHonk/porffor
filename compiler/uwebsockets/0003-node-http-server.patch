@@ -7,7 +7,7 @@ index e70f4b0..d9196d7 100644
  template<bool> struct HttpResponse;
  
 +/* Called with every read before it is parsed */
-+inline void (*httpDataHandler)(int ssl, void *s) = nullptr;
++inline void (*httpDataHandler)(int ssl, void *s, int length) = nullptr;
 +
 +/* Called on parser errors before the socket closes, true when it closed it (answered) itself */
 +inline bool (*httpErrorHandler)(int ssl, void *s, unsigned int err) = nullptr;
@@ -31,7 +31,7 @@ index e70f4b0..d9196d7 100644
              HttpResponseData<SSL> *httpResponseData = (HttpResponseData<SSL> *) us_socket_ext(SSL, s);
  
 +            if (httpDataHandler) {
-+                httpDataHandler(SSL, s);
++                httpDataHandler(SSL, s, length);
 +            }
 +
              /* Cork this socket */
