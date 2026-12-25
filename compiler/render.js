@@ -2627,6 +2627,7 @@ ${sti}void porf_gc_barrier_slot(u32 owner, u32 block, u32 slot) { (void)owner; (
 ${sti}void porf_gc_entries_moved(u32 from, u32 to) { (void)from; (void)to; }
 ${sti}int porf_gc_type_can_reference(i32 type) { (void)type; return 0; }
 ${st}i64 porf_gc_idle_due(void) { return -1; }
+${st}void porf_gc_usage(f64* used, f64* total) { *used = *total = porf_heap_cur - porf_heap_base; }
 ${st}void porf_gc_idle(void) {}
 static inline u32 porf_gc_barrier_ptr_u32(u32 p) { return p; }
 static inline u32 porf_gc_barrier_ptr_i32(i32 p) { return (u32)p; }
@@ -4680,6 +4681,23 @@ static void porf_gc_cycle(i64 allocated) {
   porf_gc_collect(!full);
   porf_gc_survival = (i64)porf_gc_young_survived * 100 / (allocated > 0 ? allocated : 1);
   if (!full && porf_gc_full_due(0)) porf_gc_collect(0);
+}
+
+// bytes in blocks (dead ones too) and in the pages holding them
+${st}void porf_gc_usage(f64* used, f64* total) {
+  for (i32 ci = 0; ci < PORF_GC_NCLASSES; ci++) porf_gc_publish_window(ci);
+  *used = *total = 0;
+  const u32 top = porf_heap_top >> PORF_GC_SPAGE_SHIFT;
+  for (u32 pg = porf_heap_base >> PORF_GC_SPAGE_SHIFT; pg < top; pg++) {
+    if (porf_gc_page_kind[pg] == 0) continue;
+    *total += PORF_GC_SPAGE;
+    if (porf_gc_page_kind[pg] != PORF_GC_PK_SMALL) {
+      *used += PORF_GC_SPAGE;
+      continue;
+    }
+    const u64* blk = porf_gc_meta + ((size_t)pg << 5);
+    for (u32 w = 0; w < 8u; w++) *used += (f64)__builtin_popcountll(blk[(w << 2) + PORF_GC_B_ALLOC]) * porf_gc_pages[pg].cls;
+  }
 }
 
 // ms until a second without collections makes an idle one due, -1 when there is nothing to collect

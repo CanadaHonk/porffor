@@ -148,7 +148,30 @@ const rusage = thread => {
   return out;
 };
 
-const maxRss = () => rusage(0)[2] * 1024;
+const residentSize = () => {
+  let out = 0;
+  Porffor.c`{
+#ifdef __APPLE__
+  mach_task_basic_info_data_t info;
+  mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+  if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) == KERN_SUCCESS) ${out} = (f64)info.resident_size;
+#else
+  FILE *f = fopen("/proc/self/statm", "r");
+  unsigned long long pages;
+  if (f && fscanf(f, "%*u %llu", &pages) == 1) ${out} = (f64)pages * sysconf(_SC_PAGESIZE);
+  if (f) fclose(f);
+#endif
+}`;
+  return out;
+};
+
+// [ used, total, limit ] of the gc heap
+export const heapUsage = () => {
+  let used = 0, total = 0, limit = 0;
+  Porffor.c`porf_gc_usage(&${used}, &${total});
+${limit} = PORF_HEAP_LIMIT;`;
+  return [ used, total, limit ];
+};
 
 const validCpuTime = (prev, name) => {
   const value = prev[name];
@@ -396,8 +419,12 @@ hrtime.bigint = () => {
   return BigInt(s) * 1000000000n + BigInt(ns);
 };
 
-const memoryUsage = () => ({ rss: maxRss(), heapTotal: 0, heapUsed: 0, external: 0, arrayBuffers: 0 });
-memoryUsage.rss = maxRss;
+// array buffers live in the heap, so nothing is external
+const memoryUsage = () => {
+  const [ heapUsed, heapTotal ] = heapUsage();
+  return { rss: residentSize(), heapTotal, heapUsed, external: 0, arrayBuffers: 0 };
+};
+memoryUsage.rss = residentSize;
 
 const emitExit = () => {
   if (process._exiting) return;
