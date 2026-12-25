@@ -1,78 +1,22 @@
-// digits is an array of u32s as digits in base 2^32
-export const __Porffor_bigint_fromDigits = (negative: boolean, digits: i32[]): bigint => {
-  const len: i32 = digits.length;
-  if (len > 16383) throw new RangeError('Maximum BigInt size exceeded'); // (65536 - 4) / 4
-
-  const ptr: i32 = Porffor.malloc(4 + len * 4);
-
-  Porffor.IR.storeU8(ptr, 0, negative ? 1 : 0); // sign
-  Porffor.IR.storeU16(ptr, 2, len); // digit count
-
-  let allZero: boolean = true;
-  for (let i: i32 = 0; i < len; i++) {
-    // digits can be >= 2^31: wrap into i32 instead of saturating
-    const d: number = digits[i];
-    if (d != 0) allZero = false;
-
-    Porffor.IR.storeI32(ptr + i * 4, 4, d | 0);
-  }
-
-  if (allZero) {
-    return 0 as bigint;
-  }
-
-  return (ptr + 0x8000000000000) as bigint;
+// 2^30 bits like node, plus a limb for a carry
+export const __Porffor_bigint_new = (count: number): number => {
+  if (count > 0x2000001) throw new RangeError('Maximum BigInt size exceeded');
+  return __Porffor_bigint_alloc(count);
 };
 
 export const __Porffor_bigint_fromNumber = (n: number): bigint => {
-  if (!Number.isInteger(n) || !Number.isFinite(n)) throw new RangeError('Cannot use non-integer as BigInt');
+  if (!Number.isInteger(n)) throw new RangeError('Cannot use non-integer as BigInt');
   if (Math.abs(n) < 0x8000000000000) return n as bigint;
 
-  const negative: boolean = n < 0;
-  n = Math.abs(n);
-
-  const digits: i32[] = Porffor.array.new(4);
-  while (n > 0) {
-    digits.unshift(n % 0x100000000);
-    n = Math.trunc(n / 0x100000000);
+  let shift: number = 0;
+  while (Math.abs(n) >= 0x20000000000000) {
+    n /= 2;
+    shift++;
   }
 
-  return __Porffor_bigint_fromDigits(negative, digits);
-};
-
-// round half to even, digits are base 2^32 most significant first
-export const __Porffor_bigint_toNumber = (x: f64): f64 => {
-  if (Math.abs(x) < 0x8000000000000) return x as number;
-  const ptr: i32 = x - 0x8000000000000;
-
-  const negative: boolean = Porffor.IR.loadU8(ptr, 0) != 0;
-  const len: i32 = Porffor.IR.loadU16(ptr, 2);
-  let first: i32 = 0;
-  while (first < len && Porffor.IR.loadI32(ptr + first * 4, 4) == 0) first++;
-  if (first == len) return 0;
-
-  const top: number = Porffor.IR.loadI32(ptr + first * 4, 4) >>> 0;
-  const bits: i32 = (len - first - 1) * 32 + 32 - Math.clz32(top);
-  const take: i32 = bits < 53 ? bits : 53;
-  let m: number = 0;
-  for (let i: i32 = bits - 1; i >= bits - take; i--)
-    m = m * 2 + ((Porffor.IR.loadI32(ptr + (len - 1 - (i >> 5)) * 4, 4) >>> (i & 31)) & 1);
-
-  if (bits > 53) {
-    const r: i32 = (Porffor.IR.loadI32(ptr + (len - 1 - ((bits - 54) >> 5)) * 4, 4) >>> ((bits - 54) & 31)) & 1;
-    let sticky: boolean = false;
-    for (let i: i32 = bits - 55; i >= 0; i--) {
-      if (((Porffor.IR.loadI32(ptr + (len - 1 - (i >> 5)) * 4, 4) >>> (i & 31)) & 1) != 0) {
-        sticky = true;
-        break;
-      }
-    }
-    if (r == 1 && (sticky || m % 2 == 1)) m += 1;
-    m *= 2 ** (bits - 53);
-  }
-
-  if (negative) m = -m;
-  return m;
+  const high: number = Math.trunc(n / 0x100000000);
+  const low: number = n - high * 0x100000000;
+  return __Porffor_bigint_arith(0, __Porffor_bigint_arith(9, high, shift + 32), __Porffor_bigint_arith(9, low, shift));
 };
 
 export const __Porffor_bigint_fromString = (n: string|bytestring): bigint => {
@@ -87,36 +31,38 @@ export const __Porffor_bigint_fromString = (n: string|bytestring): bigint => {
     offset = 1;
   }
 
-  let radix: i32 = 10;
+  let radix: number = 10;
+  let digitBits: number = 3.33;
   if (len - offset >= 2 && n[offset] == '0') {
     const prefix: i32 = n.charCodeAt(offset + 1) | 0x20;
     if (prefix == 120) { // x
       radix = 16;
+      digitBits = 4;
       offset += 2;
     } else if (prefix == 111) { // o
       radix = 8;
+      digitBits = 3;
       offset += 2;
     } else if (prefix == 98) { // b
       radix = 2;
+      digitBits = 1;
       offset += 2;
     }
   }
   if (Porffor.fastAnd(offset > 0, offset == len)) throw new SyntaxError('Invalid character in BigInt string');
 
-  // n -> base 2^32 digits (most to least significant)
-  // 4294967295 -> [ 4294967295 ]
-  // 4294967296 -> [ 1, 0 ]
-  // 4294967297 -> [ 1, 1 ]
+  // 12 digits always fit inline
+  const inline: boolean = len - offset <= 12;
+  let ptr: number = 0;
+  if (!inline) {
+    ptr = __Porffor_bigint_new(Math.ceil((len - offset) * digitBits / 32) + 1);
+    Porffor.IR.storeI32(ptr, 4, 0);
+  }
 
-  const BASE: number = 0x100000000; // 2^32
-  const digitLen: i32 = len - offset;
-  const digits: i32[] = Porffor.array.new(digitLen);
-  digits.length = digitLen;
-
-  let i: i32 = 0;
   let acc: number = 0;
-  while (i < digitLen) {
-    const char: i32 = n.charCodeAt(offset + i);
+  let scale: number = 1;
+  while (offset < len) {
+    const char: i32 = n.charCodeAt(offset++);
     let digit: i32 = char - 48;
     if (digit > 9) {
       digit = (char | 0x20) - 87;
@@ -124,77 +70,71 @@ export const __Porffor_bigint_fromString = (n: string|bytestring): bigint => {
     }
     if (Porffor.fastOr(digit < 0, digit >= radix)) throw new SyntaxError('Invalid character in BigInt string');
 
-    digits[i++] = digit;
     acc = acc * radix + digit;
+    scale *= radix;
+    if (!inline && scale * radix > 0xffffffff) {
+      __Porffor_bigint_mulSmall(ptr, scale, acc);
+      acc = 0;
+      scale = 1;
+    }
   }
 
-  if (acc < 0x8000000000000) {
-    // inline if small enough
+  if (inline) {
     if (negative) acc = -acc;
     return acc as bigint;
   }
 
-  const result: i32[] = Porffor.array.new(digitLen);
-  while (digits.length > 0) {
-    let carry: number = 0;
-    for (let j: i32 = 0; j < digits.length; j++) {
-      let value: number = carry * radix + digits[j];
-      let quotient: i32 = Math.floor(value / BASE);
-      carry = value % BASE;
-
-      digits[j] = quotient;
-    }
-
-    while (digits.length > 0 && digits[0] == 0) digits.shift();
-    if (carry != 0 || digits.length > 0) result.unshift(carry);
-  }
-
-  return __Porffor_bigint_fromDigits(negative, result);
+  __Porffor_bigint_mulSmall(ptr, scale, acc);
+  return __Porffor_bigint_fromPointer(ptr, negative);
 };
 
 export const __Porffor_bigint_toString = (x: f64, radix: any): string|bytestring => {
   if (Math.abs(x) < 0x8000000000000) return Porffor.callThis(__Number_prototype_toString, x, radix);
 
-  let r: i32 = 10;
+  let r: number = 10;
   if (radix !== undefined) {
-    const rn: number = Math.trunc(ecma262.ToNumber(radix));
-    if (Porffor.fastOr(rn < 2, rn > 36)) throw new RangeError('toString() radix argument must be between 2 and 36');
-    r = rn;
+    r = Math.trunc(ecma262.ToNumber(radix));
+    if (!(r >= 2 && r <= 36)) throw new RangeError('toString() radix argument must be between 2 and 36');
   }
 
-  const ptr: i32 = x - 0x8000000000000;
-  const negative: boolean = Porffor.IR.loadU8(ptr, 0) != 0;
-  const len: i32 = Porffor.IR.loadU16(ptr, 2);
-  const digits: number[] = Porffor.array.new(len);
-  for (let i: i32 = 0; i < len; i++) digits[i] = Porffor.IR.loadI32(ptr + i * 4, 4) >>> 0;
+  // a limb's worth of digits at a time
+  let chunk: i32 = 1;
+  let scale: number = r;
+  while (scale * r <= 0xffffffff) {
+    scale *= r;
+    chunk++;
+  }
 
-  // base 2^32 needs at most 32 output digits per input digit
-  const rev: bytestring = Porffor.malloc(len * 32 + 8);
-  let l: i32 = 0;
-  let start: i32 = 0;
-  while (start < len) {
-    let carry: number = 0;
-    for (let j: i32 = start; j < len; j++) {
-      const v: number = carry * 0x100000000 + digits[j];
-      const q: number = Math.floor(v / r);
-      carry = v - q * r;
-      digits[j] = q;
+  let from: number = __Porffor_bigint_pointer(x);
+  const len: i32 = Porffor.IR.loadI32(from, 4);
+  const rest: number = __Porffor_bigint_new(len);
+
+  // digits are written from the end
+  const size: i32 = (Math.floor(len * 32 / 26) + 1) * chunk + 1;
+  const digits: i32 = Porffor.malloc(size);
+  let start: i32 = size;
+  while (true) {
+    let part: number = __Porffor_bigint_divSmall(rest, from, scale);
+    from = rest;
+    const last: boolean = Porffor.IR.loadI32(rest, 4) == 0;
+    for (let i: i32 = 0; i < chunk; i++) {
+      if (last && part == 0) break;
+      const next: number = Math.floor(part / r);
+      const digit: i32 = part - next * r;
+      start--;
+      Porffor.IR.storeU8(digits + start, 0, digit < 10 ? digit + 48 : digit + 87);
+      part = next;
     }
-
-    let c: i32 = carry;
-    if (c < 10) c += 48;
-      else c += 87;
-    Porffor.IR.storeU8(Porffor.IR.ptr(rev) + l, 4, c);
-    l++;
-
-    while (start < len && digits[start] == 0) start++;
+    if (last) break;
+  }
+  if (__Porffor_bigint_isNegative(x)) {
+    start--;
+    Porffor.IR.storeU8(digits + start, 0, 45); // -
   }
 
-  const out: bytestring = Porffor.malloc(l + 8);
-  let outPtr: i32 = Porffor.IR.ptr(out);
-  if (negative) Porffor.IR.storeU8(outPtr++, 4, 45);
-  for (let i: i32 = l - 1; i >= 0; i--) Porffor.IR.storeU8(outPtr++, 4, Porffor.IR.loadU8(Porffor.IR.ptr(rev) + i, 4));
-  out.length = outPtr - Porffor.IR.ptr(out);
+  const out: bytestring = Porffor.malloc(size - start + 4);
+  out.length = size - start;
+  Porffor.IR.copy(Porffor.IR.ptr(out) + 4, digits + start, size - start);
   return out;
 };
 
@@ -262,23 +202,17 @@ export const BigInt = (value: any): bigint => {
 };
 
 // low bits of x in two's complement
-export const __Porffor_bigint_truncate = (bits: number, x: bigint, signed: boolean): bigint => {
-  const negative: boolean = __Porffor_bigint_isNegative(x);
-  const mag: number[] = __Porffor_bigint_mag(x);
+export const __Porffor_bigint_truncate = (bits: number, x: f64, signed: boolean): bigint => {
   // already in range
-  if (bits > mag.length * 16 && (signed || !negative)) return x;
+  if (bits > Porffor.IR.loadI32(__Porffor_bigint_pointer(x), 4) * 32 && (signed || !__Porffor_bigint_isNegative(x))) return x as bigint;
 
-  const len: number = Math.ceil(bits / 16);
-  if (len > 32766) throw new RangeError('Maximum BigInt size exceeded');
-  const t: number[] = __Porffor_bigint_twos(mag, negative, len);
-  const top: number = 2 ** (bits - (len - 1) * 16);
-  t[len - 1] = t[len - 1] % top;
-
-  if (signed && t[len - 1] >= top / 2) {
-    t[len - 1] += 65536 - top;
-    return __Porffor_bigint_fromTwos(t, true);
+  const range: f64 = __Porffor_bigint_shift(1, bits);
+  const out: f64 = __Porffor_bigint_arith(6, x, __Porffor_bigint_arith(1, range, 1));
+  if (signed) {
+    const top: f64 = __Porffor_bigint_arith(10, out, bits - 1);
+    if (top != 0) return __Porffor_bigint_arith(1, out, range);
   }
-  return __Porffor_bigint_fromTwos(t, false);
+  return out as bigint;
 };
 
 export const __BigInt_asIntN = (bits: any, bigint: any): bigint => {
@@ -309,293 +243,120 @@ export const __BigInt_prototype_valueOf = function (this: bigint) {
   return this;
 };
 
-// arithmetic on magnitudes as little-endian base 2^16 limbs (products stay exact in f64)
-export const __Porffor_bigint_mag = (x: f64): number[] => {
-  const out: number[] = Porffor.array.new(8);
-  if (Math.abs(x) < 0x8000000000000) {
-    let v: number = Math.abs(x);
-    while (v > 0) {
-      const q: number = Math.floor(v / 65536);
-      out.push(v - q * 65536);
-      v = q;
-    }
-    return out;
-  }
-
-  const ptr: i32 = x - 0x8000000000000;
-  const len: i32 = Porffor.IR.loadU16(ptr, 2);
-  for (let i: i32 = len - 1; i >= 0; i--) {
-    const d: number = Porffor.IR.loadI32(ptr + i * 4, 4) >>> 0;
-    const hi: number = Math.floor(d / 65536);
-    out.push(d - hi * 65536);
-    out.push(hi);
-  }
-  while (out.length > 0 && out[out.length - 1] == 0) out.length = out.length - 1;
-  return out;
-};
-
 export const __Porffor_bigint_isNegative = (x: f64): boolean => {
   if (Math.abs(x) < 0x8000000000000) return x < 0;
-  return Porffor.IR.loadU8(x - 0x8000000000000, 0) != 0;
+  return Porffor.IR.loadI32(__Porffor_bigint_pointer(x), 0) != 0;
 };
 
-export const __Porffor_bigint_fromMag = (negative: boolean, mag: number[]): bigint => {
-  const n: i32 = mag.length;
-  if (n == 0) return 0 as bigint;
+export const __Porffor_bigint_pow = (base: f64, y: f64): bigint => {
+  let e: number = __Porffor_bigint_toNumber(y);
+  if (e < 0) throw new RangeError('Exponent must be positive');
+  if (e == 0 || base == 1) return 1 as bigint;
+  if (base == 0) return 0 as bigint;
+  if (base == -1) return (Porffor.IR.loadU32(__Porffor_bigint_pointer(y), 8) % 2 == 0 ? 1 : -1) as bigint;
+  if (e >= 0x40000000) throw new RangeError('Maximum BigInt size exceeded');
+  if (base == 2) return __Porffor_bigint_arith(9, 1, e);
 
-  if (n <= 3) {
-    // below 2^48: inline
-    let v: number = 0;
-    for (let i: i32 = n - 1; i >= 0; i--) v = v * 65536 + mag[i];
-    if (negative) v = -v;
-    return v as bigint;
+  let result: f64 = 1;
+  while (true) {
+    if (e % 2 == 1) result = __Porffor_bigint_arith(2, result, base);
+    e = Math.floor(e / 2);
+    if (e == 0) return result as bigint;
+    base = __Porffor_bigint_arith(2, base, base);
   }
-
-  const nd: i32 = (n + 1) >> 1;
-  const digits: number[] = Porffor.array.new(nd);
-  digits.length = nd;
-  for (let i: i32 = 0; i < nd; i++) {
-    const lo: number = mag[i * 2];
-    const hi: number = i * 2 + 1 < n ? mag[i * 2 + 1] : 0;
-    digits[nd - 1 - i] = hi * 65536 + lo;
-  }
-  return __Porffor_bigint_fromDigits(negative, digits);
 };
 
-export const __Porffor_bigint_cmpMag = (a: number[], b: number[]): i32 => {
-  if (a.length != b.length) return a.length < b.length ? -1 : 1;
-  for (let i: i32 = a.length - 1; i >= 0; i--) {
-    if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
+export const __Porffor_bigint_shift = (x: f64, n: number): bigint => {
+  if (x == 0) return 0 as bigint;
+
+  const negative: boolean = __Porffor_bigint_isNegative(x);
+  const ptr: number = __Porffor_bigint_pointer(x);
+  const len: number = Porffor.IR.loadI32(ptr, 4);
+  if (n >= 0) {
+    if (n >= 0x40000000) throw new RangeError('Maximum BigInt size exceeded');
+    const out: number = __Porffor_bigint_new(len + Math.floor(n / 32) + 1);
+    __Porffor_bigint_shlLimbs(out, ptr, n);
+    return __Porffor_bigint_fromPointer(out, negative);
   }
-  return 0;
+
+  n = -n;
+  if (n >= len * 32) return (negative ? -1 : 0) as bigint;
+  const out: number = __Porffor_bigint_new(len - Math.floor(n / 32) + 1);
+  const inexact: number = __Porffor_bigint_shrLimbs(out, ptr, n);
+  // rounds down
+  if (negative && inexact != 0) __Porffor_bigint_mulSmall(out, 1, 1);
+  return __Porffor_bigint_fromPointer(out, negative);
 };
 
-export const __Porffor_bigint_addMag = (a: number[], b: number[]): number[] => {
-  const n: i32 = a.length > b.length ? a.length : b.length;
-  const out: number[] = Porffor.array.new(n + 1);
-  let carry: number = 0;
-  for (let i: i32 = 0; i < n; i++) {
-    let s: number = carry;
-    if (i < a.length) s += a[i];
-    if (i < b.length) s += b[i];
-    carry = s >= 65536 ? 1 : 0;
-    out.push(s - carry * 65536);
-  }
-  if (carry != 0) out.push(carry);
-  return out;
-};
+export const __Porffor_bigint_divide = (x: f64, y: f64, remainder: boolean): bigint => {
+  const a: number = __Porffor_bigint_pointer(x);
+  const b: number = __Porffor_bigint_pointer(y);
+  if (__Porffor_bigint_compareLimbs(a, b) < 0) return (remainder ? x : 0) as bigint;
 
-// a >= b
-export const __Porffor_bigint_subMag = (a: number[], b: number[]): number[] => {
-  const out: number[] = Porffor.array.new(a.length);
-  let borrow: number = 0;
-  for (let i: i32 = 0; i < a.length; i++) {
-    let s: number = a[i] - borrow;
-    if (i < b.length) s -= b[i];
-    borrow = s < 0 ? 1 : 0;
-    out.push(s + borrow * 65536);
-  }
-  while (out.length > 0 && out[out.length - 1] == 0) out.length = out.length - 1;
-  return out;
-};
-
-export const __Porffor_bigint_mulMag = (a: number[], b: number[]): number[] => {
-  const n: i32 = a.length + b.length;
-  const out: number[] = Porffor.array.new(n);
-  out.length = n;
-  for (let i: i32 = 0; i < n; i++) out[i] = 0;
-  for (let i: i32 = 0; i < a.length; i++) {
-    let carry: number = 0;
-    const ai: number = a[i];
-    for (let j: i32 = 0; j < b.length; j++) {
-      const t: number = out[i + j] + ai * b[j] + carry;
-      carry = Math.floor(t / 65536);
-      out[i + j] = t - carry * 65536;
-    }
-    let k: i32 = i + b.length;
-    while (carry != 0) {
-      const t: number = out[k] + carry;
-      carry = Math.floor(t / 65536);
-      out[k] = t - carry * 65536;
-      k++;
-    }
-  }
-  while (out.length > 0 && out[out.length - 1] == 0) out.length = out.length - 1;
-  return out;
-};
-
-export const __Porffor_bigint_divModMag = (a: number[], b: number[]): any[] => {
-  const q: number[] = Porffor.array.new(a.length);
-  q.length = a.length;
-  for (let i: i32 = 0; i < a.length; i++) q[i] = 0;
-
-  if (b.length == 1) {
-    const d: number = b[0];
-    let rem: number = 0;
-    for (let i: i32 = a.length - 1; i >= 0; i--) {
-      const cur: number = rem * 65536 + a[i];
-      const qd: number = Math.floor(cur / d);
-      q[i] = qd;
-      rem = cur - qd * d;
-    }
-    const rm: number[] = Porffor.array.new(1);
-    if (rem != 0) rm.push(rem);
-    while (q.length > 0 && q[q.length - 1] == 0) q.length = q.length - 1;
-    return [ q, rm ];
+  // truncates, the remainder takes the dividend's sign
+  const negative: boolean = __Porffor_bigint_isNegative(x);
+  const quotientNegative: boolean = negative != __Porffor_bigint_isNegative(y);
+  const an: number = Porffor.IR.loadI32(a, 4);
+  const bn: number = Porffor.IR.loadI32(b, 4);
+  const quotient: number = __Porffor_bigint_new(an - bn + 1);
+  if (bn == 1) {
+    const rest: number = __Porffor_bigint_divSmall(quotient, a, Porffor.IR.loadU32(b, 8));
+    if (remainder) return (negative ? -rest : rest) as bigint;
+    return __Porffor_bigint_fromPointer(quotient, quotientNegative);
   }
 
-  let r: number[] = Porffor.array.new(b.length + 1);
-  for (let i: i32 = a.length * 16 - 1; i >= 0; i--) {
-    let carry: number = Math.floor(a[i >> 4] / (1 << (i & 15))) % 2;
-    for (let j: i32 = 0; j < r.length; j++) {
-      const t: number = r[j] * 2 + carry;
-      carry = t >= 65536 ? 1 : 0;
-      r[j] = t - carry * 65536;
-    }
-    if (carry != 0) r.push(carry);
-    if (__Porffor_bigint_cmpMag(r, b) >= 0) {
-      r = __Porffor_bigint_subMag(r, b);
-      q[i >> 4] += 1 << (i & 15);
-    }
-  }
-  while (q.length > 0 && q[q.length - 1] == 0) q.length = q.length - 1;
-  return [ q, r ];
-};
-
-export const __Porffor_bigint_twos = (mag: number[], negative: boolean, len: i32): number[] => {
-  const out: number[] = Porffor.array.new(len);
-  out.length = len;
-  // negative: ~(mag - 1)
-  let borrow: number = negative ? 1 : 0;
-  for (let i: i32 = 0; i < len; i++) {
-    let d: number = i < mag.length ? mag[i] : 0;
-    if (negative) {
-      d -= borrow;
-      borrow = 0;
-      if (d < 0) {
-        d += 65536;
-        borrow = 1;
-      }
-      d = 65535 - d;
-    }
-    out[i] = d;
-  }
-  return out;
-};
-
-export const __Porffor_bigint_fromTwos = (t: number[], negative: boolean): bigint => {
-  if (negative) {
-    // magnitude: ~t + 1
-    let carry: number = 1;
-    for (let i: i32 = 0; i < t.length; i++) {
-      let d: number = 65535 - t[i] + carry;
-      carry = 0;
-      if (d == 65536) {
-        d = 0;
-        carry = 1;
-      }
-      t[i] = d;
-    }
-  }
-  while (t.length > 0 && t[t.length - 1] == 0) t.length = t.length - 1;
-  return __Porffor_bigint_fromMag(negative, t);
-};
-
-export const __Porffor_bigint_shlMag = (m: number[], n: number): number[] => {
-  const limbs: number = Math.floor(n / 16);
-  if (limbs + m.length > 4096) throw new RangeError('Maximum BigInt size exceeded');
-  const scale: number = 2 ** (n % 16);
-  const out: number[] = Porffor.array.new(m.length + limbs + 1);
-  for (let i: i32 = 0; i < limbs; i++) out.push(0);
-  let carry: number = 0;
-  for (let i: i32 = 0; i < m.length; i++) {
-    const v: number = m[i] * scale + carry;
-    carry = Math.floor(v / 65536);
-    out.push(v - carry * 65536);
-  }
-  if (carry > 0) out.push(carry);
-  return out;
-};
-
-export const __Porffor_bigint_shrMag = (m: number[], n: number): number[] => {
-  const limbs: number = Math.floor(n / 16);
-  const scale: number = 2 ** (n % 16);
-  const out: number[] = Porffor.array.new(8);
-  for (let i: number = limbs; i < m.length; i++) {
-    const high: number = i + 1 < m.length ? m[i + 1] % scale : 0;
-    out.push(Math.floor(m[i] / scale) + high * (65536 / scale));
-  }
-  while (out.length > 0 && out[out.length - 1] == 0) out.length = out.length - 1;
-  return out;
+  const rest: number = __Porffor_bigint_new(an + 1);
+  __Porffor_bigint_divLimbs(quotient, rest, __Porffor_bigint_new(bn), a, b);
+  if (remainder) return __Porffor_bigint_fromPointer(rest, negative);
+  return __Porffor_bigint_fromPointer(quotient, quotientNegative);
 };
 
 // op: 0 + 1 - 2 * 3 / 4 % 5 ** 6 & 7 | 8 ^ 9 << 10 >> 11 >>>
-export const __Porffor_bigint_arith = (op: i32, a: f64, b: f64): bigint => {
-  const an: boolean = __Porffor_bigint_isNegative(a);
-  const bn: boolean = __Porffor_bigint_isNegative(b);
-  const am: number[] = __Porffor_bigint_mag(a);
-  const bm: number[] = __Porffor_bigint_mag(b);
+export const __Porffor_bigint_arith = (op: i32, x: f64, y: f64): bigint => {
+  if (y == 0 && (op == 3 || op == 4)) throw new RangeError('Division by zero');
+  const small: any = __Porffor_bigint_arith64(op, x, y);
+  if (Porffor.type(small) != Porffor.TYPES.undefined) return small;
 
-  if (op >= 6 && op <= 8) {
-    const len: i32 = (am.length > bm.length ? am.length : bm.length) + 1;
-    const at: number[] = __Porffor_bigint_twos(am, an, len);
-    const bt: number[] = __Porffor_bigint_twos(bm, bn, len);
-    for (let i: i32 = 0; i < len; i++) at[i] = op == 6 ? at[i] & bt[i] : op == 7 ? at[i] | bt[i] : at[i] ^ bt[i];
-    return __Porffor_bigint_fromTwos(at, op == 6 ? an && bn : op == 7 ? an || bn : an != bn);
-  }
-
+  if (op == 3 || op == 4) return __Porffor_bigint_divide(x, y, op == 4);
+  if (op == 5) return __Porffor_bigint_pow(x, y);
+  if (op == 9) return __Porffor_bigint_shift(x, __Porffor_bigint_toNumber(y));
+  if (op == 10) return __Porffor_bigint_shift(x, -__Porffor_bigint_toNumber(y));
   if (op == 11) throw new TypeError('BigInts have no unsigned right shift, use >> instead');
-  if (op == 9 || op == 10) {
-    let n: number = __Porffor_bigint_toNumber(b);
-    let left: boolean = op == 9;
-    if (n < 0) {
-      n = -n;
-      left = !left;
-    }
-    if (left) return __Porffor_bigint_fromMag(an, __Porffor_bigint_shlMag(am, n));
-    if (!an) return __Porffor_bigint_fromMag(false, __Porffor_bigint_shrMag(am, n));
 
-    // floor for negatives: -(((|a| - 1) >> n) + 1)
-    const one: number[] = Porffor.array.new(1);
-    one.push(1);
-    return __Porffor_bigint_fromMag(true, __Porffor_bigint_addMag(__Porffor_bigint_shrMag(__Porffor_bigint_subMag(am, one), n), one));
+  let a: number = __Porffor_bigint_pointer(x);
+  let b: number = __Porffor_bigint_pointer(y);
+  let negative: boolean = __Porffor_bigint_isNegative(x);
+  let bNegative: boolean = __Porffor_bigint_isNegative(y);
+  if (op == 2) {
+    const out: number = __Porffor_bigint_new(Porffor.IR.loadI32(a, 4) + Porffor.IR.loadI32(b, 4));
+    __Porffor_bigint_mulLimbs(out, a, b);
+    return __Porffor_bigint_fromPointer(out, negative != bNegative);
   }
 
-  if (op == 0 || op == 1) {
-    const bneg: boolean = op == 1 ? !bn : bn;
-    if (an == bneg) return __Porffor_bigint_fromMag(an, __Porffor_bigint_addMag(am, bm));
-    const c: i32 = __Porffor_bigint_cmpMag(am, bm);
-    if (c == 0) return 0 as bigint;
-    if (c > 0) return __Porffor_bigint_fromMag(an, __Porffor_bigint_subMag(am, bm));
-    return __Porffor_bigint_fromMag(bneg, __Porffor_bigint_subMag(bm, am));
+  // the larger first
+  if (op == 1) bNegative = !bNegative;
+  if (__Porffor_bigint_compareLimbs(a, b) < 0) {
+    const swap: number = a;
+    a = b;
+    b = swap;
+    const swapNegative: boolean = negative;
+    negative = bNegative;
+    bNegative = swapNegative;
   }
 
-  if (op == 2) return __Porffor_bigint_fromMag(an != bn, __Porffor_bigint_mulMag(am, bm));
-
-  if (op == 3 || op == 4) {
-    // truncating division, the remainder takes the dividend's sign
-    if (bm.length == 0) throw new RangeError('Division by zero');
-    const qr: any[] = __Porffor_bigint_divModMag(am, bm);
-    if (op == 3) return __Porffor_bigint_fromMag(an != bn, qr[0]);
-    return __Porffor_bigint_fromMag(an, qr[1]);
+  const len: number = Porffor.IR.loadI32(a, 4) + 1;
+  const out: number = __Porffor_bigint_new(len);
+  if (op < 2) {
+    if (negative == bNegative) __Porffor_bigint_addLimbs(out, a, b);
+      else __Porffor_bigint_subLimbs(out, a, b);
+    return __Porffor_bigint_fromPointer(out, negative);
   }
 
-  if (bn) throw new RangeError('Exponent must be non-negative');
-  let e: number = __Porffor_bigint_toNumber(b);
-  const odd: boolean = e % 2 == 1;
-  let result: number[] = Porffor.array.new(1);
-  result.push(1);
-  let base: number[] = am;
-  while (e > 0) {
-    if (e % 2 == 1) result = __Porffor_bigint_mulMag(result, base);
-    e = Math.floor(e / 2);
-    if (e > 0) {
-      if (base.length > 4096) throw new RangeError('Maximum BigInt size exceeded');
-      base = __Porffor_bigint_mulMag(base, base);
-    }
-    if (result.length > 4096) throw new RangeError('Maximum BigInt size exceeded');
-  }
-  return __Porffor_bigint_fromMag(an && odd, result);
+  if (op == 6) negative = negative && bNegative;
+    else if (op == 7) negative = negative || bNegative;
+    else negative = negative != bNegative;
+  __Porffor_bigint_bitLimbs(out, a, b, op, len, negative);
+  return __Porffor_bigint_fromPointer(out, negative);
 };
 
 export const __Porffor_bigint_binop = (op: i32, a: any, b: any): any => {

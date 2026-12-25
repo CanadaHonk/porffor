@@ -6448,14 +6448,7 @@ static inline u32 porf_bigint_ptr(jsval v) {
 }
 
 static inline int porf_bigint_is_negative(jsval v) {
-  return porf_bigint_is_heap(v) ? *(u8*)(MEM + porf_bigint_ptr(v)) != 0 : v.val < 0;
-}
-
-static u32 porf_bigint_trimmed_len(u32 p) {
-  const u32 len = *(u16*)(MEM + p + 2);
-  u32 i = 0;
-  while (i < len && *(u32*)(MEM + p + 4 + (i << 2)) == 0) i++;
-  return len - i;
+  return porf_bigint_is_heap(v) ? *(u32*)(MEM + porf_bigint_ptr(v)) != 0 : v.val < 0;
 }
 
 static i32 porf_bigint_cmp_abs(jsval a, jsval b) {
@@ -6467,13 +6460,10 @@ static i32 porf_bigint_cmp_abs(jsval a, jsval b) {
   }
   if (ah != bh) {
     // heap vs inline: heap bigints can hold small values too (see porf_pack)
-    const u32 hp = porf_bigint_ptr(ah ? a : b);
-    const u32 hlen = porf_bigint_trimmed_len(hp);
+    const u32* limbs = (u32*)(MEM + porf_bigint_ptr(ah ? a : b));
     i32 c = 1;
-    if (hlen <= 2) {
-      const u32 hstart = *(u16*)(MEM + hp + 2) - hlen;
-      u64 hv = 0;
-      for (u32 i = 0; i < hlen; i++) hv = (hv << 32) | *(u32*)(MEM + hp + 4 + ((hstart + i) << 2));
+    if (limbs[1] <= 2) {
+      const u64 hv = limbs[1] == 2 ? (u64)limbs[3] << 32 | limbs[2] : limbs[2];
       const f64 iv = ah ? b.val : a.val;
       const u64 im = (u64)(iv < 0 ? -iv : iv);
       c = hv < im ? -1 : hv > im ? 1 : 0;
@@ -6481,35 +6471,21 @@ static i32 porf_bigint_cmp_abs(jsval a, jsval b) {
     return ah ? c : -c;
   }
 
-  const u32 ap = porf_bigint_ptr(a), bp = porf_bigint_ptr(b);
-  const u32 alen = porf_bigint_trimmed_len(ap), blen = porf_bigint_trimmed_len(bp);
-  if (alen != blen) return alen < blen ? -1 : 1;
-
-  const u32 astart = *(u16*)(MEM + ap + 2) - alen;
-  const u32 bstart = *(u16*)(MEM + bp + 2) - blen;
-  for (u32 i = 0; i < alen; i++) {
-    const u32 av = *(u32*)(MEM + ap + 4 + ((astart + i) << 2));
-    const u32 bv = *(u32*)(MEM + bp + 4 + ((bstart + i) << 2));
-    if (av != bv) return av < bv ? -1 : 1;
-  }
+  const u32* al = (u32*)(MEM + porf_bigint_ptr(a));
+  const u32* bl = (u32*)(MEM + porf_bigint_ptr(b));
+  if (al[1] != bl[1]) return al[1] < bl[1] ? -1 : 1;
+  for (u32 i = al[1] + 1; i > 1; i--) if (al[i] != bl[i]) return al[i] < bl[i] ? -1 : 1;
   return 0;
 }
 
 static u32 porf_bigint_heapify(f64 d) {
-  const int neg = d < 0;
-  f64 a = neg ? -d : d;
-  u32 digits[40];
-  u32 n = 0;
-  while (a >= 1.0 && n < 40) {
-    const f64 q = floor(a / 4294967296.0);
-    digits[n++] = (u32)(a - q * 4294967296.0);
-    a = q;
-  }
-  if (n == 0) digits[n++] = 0;
-  const u32 ptr = porf_alloc((4 + n * 4 + 7) & ~7u, ${TYPES.bigint});
-  *(u8*)(MEM + ptr) = (u8)neg;
-  *(u16*)(MEM + ptr + 2) = (u16)n;
-  for (u32 i = 0; i < n; i++) *(u32*)(MEM + ptr + 4 + (i << 2)) = digits[n - 1 - i];
+  const u64 a = (u64)(d < 0 ? -d : d);
+  const u32 ptr = porf_alloc(16, ${TYPES.bigint});
+  u32* limbs = (u32*)(MEM + ptr);
+  limbs[0] = d < 0;
+  limbs[1] = a >> 32 ? 2 : 1;
+  limbs[2] = (u32)a;
+  limbs[3] = (u32)(a >> 32);
   return ptr;
 }
 
