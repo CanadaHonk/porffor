@@ -5,7 +5,7 @@ import { setInspect } from './errors.js';
 const customInspect = Symbol.for('nodejs.util.inspect.custom');
 
 const defaultOptions = {
-  showHidden: false, depth: 2, colors: false, customInspect: true, maxArrayLength: 100, maxStringLength: 10000, breakLength: 80, compact: 3
+  showHidden: false, depth: 2, colors: false, customInspect: true, maxArrayLength: 100, maxStringLength: 10000, breakLength: 80, compact: 3, sorted: false
 };
 
 const styles = Object.assign(Object.create(null), {
@@ -461,6 +461,13 @@ const formatRaw = (ctx, value, recurseTimes) => {
       else braces[0] = `${reference} ${braces[0]}`;
   }
   ctx.seen.pop();
+
+  if (ctx.sorted) {
+    const comparator = ctx.sorted === true ? undefined : ctx.sorted;
+    if (extrasType === kObjectType) output.sort(comparator);
+      // elements keep their order
+      else output.push(...output.splice(output.length - keys.length).sort(comparator));
+  }
   return reduceToSingleString(ctx, output, base, braces, extrasType, recurseTimes, value);
 };
 
