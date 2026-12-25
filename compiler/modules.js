@@ -1207,6 +1207,17 @@ export default (entrySource, entryFile, opts = {}) => {
   const nsName = mod => { mod.nsUsed = true; return `#ns#m${mod.id}`; };
   const exportsOf = mod => member(ident(globalName(mod, 'module')), 'exports');
 
+  // stars by the names they export
+  const starsWith = (mod, name) => {
+    if (!mod.starNames) {
+      mod.starNames = new Map();
+      for (const star of mod.stars) for (const x in exportNames(star)) {
+        if (mod.starNames.has(x)) mod.starNames.get(x).push(star);
+          else mod.starNames.set(x, [ star ]);
+      }
+    }
+    return mod.starNames.get(name) ?? [];
+  };
   // where an export lives: { global } renamed esm binding, { ns } a namespace, { cjs, prop } a property of module.exports
   const resolveExport = (mod, name, seen = Object.create(null)) => {
     // cjs builtins export every property like node's
@@ -1229,7 +1240,7 @@ export default (entrySource, entryFile, opts = {}) => {
     if (name === 'default') return mod.file.startsWith(RUNTIME_ROOT) ? { ns: mod } : null;
     // star exports: the same binding through several stars is fine, different ones are ambiguous
     let found = null;
-    for (const star of mod.stars) {
+    for (const star of starsWith(mod, name)) {
       const r = resolveExport(star, name, seen);
       if (!r) continue;
       if (r.ambiguous) return r;
