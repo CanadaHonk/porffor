@@ -1,7 +1,7 @@
 import { setImmediate } from './timers.js';
 import { DOMException } from './internal/domexception.js';
 import { structuredClone } from './internal/web.js';
-import { codedError, errIllegalConstructor } from './internal/errors.js';
+import { codedError, errIllegalConstructor, errInvalidArgValue, errMissingArgs } from './internal/errors.js';
 import { validateFunction } from './internal/validators.js';
 
 const perf = performance;
@@ -101,9 +101,18 @@ export class PerformanceObserver {
     return [ 'function', 'mark', 'measure' ];
   }
 
-  observe({ entryTypes, type }) {
-    this._types = entryTypes ?? [ type ];
+  // one type at a time adds up, entryTypes replaces
+  observe({ entryTypes, type, buffered } = {}) {
+    if (entryTypes === undefined && type === undefined) throw errMissingArgs('options.entryTypes', 'options.type');
+    if (entryTypes != null && type != null) throw errInvalidArgValue('options.entryTypes', entryTypes, 'options.entryTypes can not set with options.type together');
+    if (entryTypes != null) this._types = entryTypes;
+      else if (!this._types.includes(type)) this._types.push(type);
     observers.add(this);
+
+    if (buffered && type != null) {
+      this._buffer.push(...perf.getEntriesByType(type));
+      queueDispatch();
+    }
   }
 
   disconnect() {
@@ -119,19 +128,21 @@ export class PerformanceObserver {
 }
 
 let dispatchQueued = false;
-const enqueue = entry => {
-  let observed = false;
-  for (const observer of observers) {
-    if (!observer._types.includes(entry.entryType)) continue;
-    observer._buffer.push(entry);
-    observed = true;
-  }
-  if (!observed || dispatchQueued) return;
+const queueDispatch = () => {
+  if (dispatchQueued) return;
   dispatchQueued = true;
   setImmediate(() => {
     dispatchQueued = false;
     for (const observer of [ ...observers ]) if (observer._buffer.length > 0) observer._callback.call(observer, new PerformanceObserverEntryList(observer.takeRecords()), observer);
   });
+};
+
+const enqueue = entry => {
+  for (const observer of observers) {
+    if (!observer._types.includes(entry.entryType)) continue;
+    observer._buffer.push(entry);
+    queueDispatch();
+  }
 };
 
 const markTime = name => {
