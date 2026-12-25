@@ -121,6 +121,11 @@ export const __Atomics_wait = (ta: any, index: any, value: any, timeout: any): a
   const t: number = __Porffor_atomics_waitTimeout(ta, index, value, timeout);
   if (t < 0) return 'not-equal';
   if (t == Infinity) throw new TypeError('Atomics.wait would block forever');
+  if (t > 0) Porffor.c\`{
+  const f64 seconds = fmin(\${t} / 1000.0, 1e9);
+  struct timespec left = { (time_t)seconds, (long)((seconds - (f64)(time_t)seconds) * 1e9) };
+  while (nanosleep(&left, &left) != 0);
+}\`;
   return 'timed-out';
 };
 
