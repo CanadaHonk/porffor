@@ -118,6 +118,10 @@ static inline void porf_crypto_cipher_each(const EVP_CIPHER *c, const char *from
 typedef struct {
   EVP_KDF_CTX *kdf;
   EVP_PKEY_CTX *keygen;
+  EVP_MD_CTX *hash;
+  EVP_MAC_CTX *mac;
+  EVP_CIPHER_CTX *cipher;
+  i32 tag;
   BIGNUM *candidate, *add, *rem;
   i32 bits, safe;
   EVP_PKEY *key;
@@ -179,6 +183,18 @@ static void porf_crypto_sign(porf_crypto_job *j) {
   EVP_MD_CTX_free(mc);
 }
 
+// aes-gcm with the tag appended to the ciphertext
+static void porf_crypto_gcm(porf_crypto_job *j) {
+  const i32 enc = EVP_CIPHER_CTX_is_encrypting(j->cipher);
+  unsigned char *out = malloc(j->in_len + j->tag + 1);
+  int n = 0, fin = 0;
+  if (EVP_CipherUpdate(j->cipher, out, &n, j->in, (int)j->in_len) && EVP_CipherFinal_ex(j->cipher, out + n, &fin)
+    && (!enc || EVP_CIPHER_CTX_ctrl(j->cipher, EVP_CTRL_GCM_GET_TAG, j->tag, out + n + fin))) {
+    j->data = out;
+    j->len = n + fin + (enc ? j->tag : 0);
+  } else free(out);
+}
+
 static void porf_crypto_run(void *arg) {
   porf_crypto_job *j = arg;
   ERR_clear_error();
@@ -188,6 +204,18 @@ static void porf_crypto_run(void *arg) {
     EVP_PKEY_free(k);
   } else if (j->key) {
     porf_crypto_sign(j);
+  } else if (j->hash) {
+    unsigned int len;
+    j->data = malloc(EVP_MAX_MD_SIZE);
+    EVP_DigestUpdate(j->hash, j->in, j->in_len);
+    EVP_DigestFinal_ex(j->hash, j->data, &len);
+    j->len = len;
+  } else if (j->mac) {
+    j->data = malloc(EVP_MAX_MD_SIZE);
+    EVP_MAC_update(j->mac, j->in, j->in_len);
+    EVP_MAC_final(j->mac, j->data, &j->len, EVP_MAX_MD_SIZE);
+  } else if (j->cipher) {
+    porf_crypto_gcm(j);
   } else if (j->candidate || j->bits) {
     BN_CTX *c = BN_CTX_new();
     if (j->candidate) j->result = BN_check_prime(j->candidate, c, NULL);
@@ -271,6 +299,9 @@ const finishJob = (job, convert) => {
   if (j->candidate || j->sig) ${result} = j->result;
   EVP_KDF_CTX_free(j->kdf);
   EVP_PKEY_CTX_free(j->keygen);
+  EVP_MD_CTX_free(j->hash);
+  EVP_MAC_CTX_free(j->mac);
+  EVP_CIPHER_CTX_free(j->cipher);
   BN_free(j->candidate);
   BN_free(j->add);
   BN_free(j->rem);
@@ -1703,79 +1734,99 @@ const rsaAlgorithm = (name, key, hash) => {
   return { name, modulusLength, publicExponent: new Uint8Array(Buffer.from(e.length % 2 ? '0' + e : e, 'hex')), hash };
 };
 
-const signVerify = (algorithm, key, data, signature) => {
+const promised = start => new Promise((resolve, reject) => start((err, value) => err ? reject(err) : resolve(value)));
+
+const digestJob = (ctx, mac, data) => {
+  let job = 0;
+  Porffor.c`{
+  porf_crypto_job *j = calloc(1, sizeof(*j));
+  if (porf_jv_val(${mac})) j->mac = (EVP_MAC_CTX*)(u64)porf_jv_val(${ctx});
+    else j->hash = (EVP_MD_CTX*)(u64)porf_jv_val(${ctx});
+  porf_crypto_input(j, ${data}, 1);
+  ${job} = (f64)(u64)j;
+}`;
+  return job;
+};
+const runDigest = (ctx, mac, data) => {
+  const job = digestJob(ctx, mac, data);
+  return promised(callback => runJob(job, callback, queueWork));
+};
+
+const signVerify = async (algorithm, key, data, signature) => {
   const normalized = normalize(algorithm), { name, saltLength } = normalized, op = signature === undefined ? 'sign' : 'verify';
   const slot = cryptoKeys.get(key), keyObject = slot.key;
   if (!slot.usages.includes(op)) throw new DOMException(`Unable to use this key to ${op}`, 'InvalidAccessError');
   if (name !== slot.algorithm.name) throw new DOMException('Key algorithm mismatch', 'InvalidAccessError');
   data = viewOf(data);
   if (name === 'HMAC') {
-    const mac = createHmac(nodeHash(slot.algorithm.hash), keyObject).update(data).digest();
-    return op === 'sign' ? toArrayBuffer(mac) : signature.byteLength === mac.length && timingSafeEqual(signature, mac);
+    const expected = signature && Buffer.from(signature);
+    const mac = await runDigest(macNew(nodeHash(slot.algorithm.hash), secretBytes(keyObject)), 1, data);
+    return op === 'sign' ? mac.buffer : expected.byteLength === mac.length && timingSafeEqual(expected, mac);
   }
   const digest = name === 'ECDSA' ? nodeHash(normalized.hash) : name === 'Ed25519' ? null : nodeHash(slot.algorithm.hash);
   const options = { key: keyObject, dsaEncoding: 'ieee-p1363', padding: name === 'RSA-PSS' ? 6 : name === 'RSASSA-PKCS1-v1_5' ? 1 : undefined, saltLength };
-  if (op === 'sign') return toArrayBuffer(sign(digest, data, options));
+  if (op === 'sign') return (await promised(callback => sign(digest, data, options, callback))).buffer;
   try {
-    return verify(digest, data, options, viewOf(signature));
+    return await promised(callback => verify(digest, data, options, signature, callback));
   } catch {
     return false;
   }
 };
 
-// aes-gcm with the tag appended to the ciphertext, null when decryption fails
-const aesGcm = (key, iv, data, aad, tagLength, decrypt) => {
-  let p = 0, n = 0;
+// 0 for impossible parameters
+const gcmJob = (secret, iv, data, aad, tag, decrypt) => {
+  let job = 0;
   Porffor.c`{
-  const u32 klen = porf_crypto_len(${key}), tag = (u32)porf_jv_val(${tagLength}), dec = porf_jv_val(${decrypt}) != 0;
-  const u32 len = porf_crypto_len(${data}) - (dec ? tag : 0);
-  const unsigned char *in = porf_crypto_in(${data});
-  unsigned char *buf = malloc(len + tag + 1);
+  const u32 klen = porf_crypto_len(${secret}), size = porf_crypto_len(${data}), tag = (u32)porf_jv_val(${tag}), dec = porf_jv_val(${decrypt}) != 0;
   EVP_CIPHER *cipher = EVP_CIPHER_fetch(NULL, klen == 16 ? "AES-128-GCM" : klen == 24 ? "AES-192-GCM" : "AES-256-GCM", NULL);
   EVP_CIPHER_CTX *c = EVP_CIPHER_CTX_new();
-  int out = 0, fin = 0;
-  if (EVP_CipherInit_ex2(c, cipher, NULL, NULL, !dec, NULL)
+  int n;
+  if ((!dec || size >= tag)
+    && EVP_CipherInit_ex2(c, cipher, NULL, NULL, !dec, NULL)
     && EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_GCM_SET_IVLEN, porf_crypto_len(${iv}), NULL)
-    && EVP_CipherInit_ex2(c, NULL, porf_crypto_in(${key}), porf_crypto_in(${iv}), !dec, NULL)
-    && (porf_jv_type(${aad}) == 0 || EVP_CipherUpdate(c, NULL, &out, porf_crypto_in(${aad}), porf_crypto_len(${aad})))
-    && (!dec || EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_GCM_SET_TAG, tag, (void*)(in + len)))
-    && EVP_CipherUpdate(c, buf, &out, in, len)
-    && EVP_CipherFinal_ex(c, buf + out, &fin)
-    && (dec || EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_GCM_GET_TAG, tag, buf + out + fin))) {
-    ${p} = (f64)(u64)buf;
-    ${n} = out + fin + (dec ? 0 : tag);
-  } else free(buf);
+    && EVP_CipherInit_ex2(c, NULL, porf_crypto_in(${secret}), porf_crypto_in(${iv}), !dec, NULL)
+    && (porf_jv_type(${aad}) == 0 || EVP_CipherUpdate(c, NULL, &n, porf_crypto_in(${aad}), porf_crypto_len(${aad})))
+    && (!dec || EVP_CIPHER_CTX_ctrl(c, EVP_CTRL_GCM_SET_TAG, tag, (void*)(porf_crypto_in(${data}) + size - tag)))) {
+    porf_crypto_job *j = calloc(1, sizeof(*j));
+    j->cipher = c;
+    j->tag = tag;
+    porf_crypto_input(j, ${data}, 1);
+    if (dec) j->in_len -= tag;
+    ${job} = (f64)(u64)j;
+  } else EVP_CIPHER_CTX_free(c);
   ERR_clear_error();
-  EVP_CIPHER_CTX_free(c);
   EVP_CIPHER_free(cipher);
 }`;
-  return take(p, n);
+  return job;
 };
 
-const encryptDecrypt = (algorithm, key, data, op) => {
+const encryptDecrypt = async (algorithm, key, data, op) => {
   const { name, iv, additionalData, tagLength = 128 } = normalize(algorithm);
   const slot = cryptoKeys.get(key);
   if (!slot.usages.includes(op)) throw new DOMException(`Unable to use this key to ${op}`, 'InvalidAccessError');
   if (name !== slot.algorithm.name) throw new DOMException('Key algorithm mismatch', 'InvalidAccessError');
   data = viewOf(data);
-  const tag = tagLength >> 3, decrypt = op === 'decrypt' ? 1 : 0;
-  const out = decrypt && data.byteLength < tag ? null : aesGcm(keyObjects.get(slot.key).data, viewOf(iv), data, additionalData && viewOf(additionalData), tag, decrypt);
-  if (!out) throw new DOMException('The operation failed for an operation-specific reason', 'OperationError');
-  return toArrayBuffer(out);
+  const job = gcmJob(secretBytes(slot.key), viewOf(iv), data, additionalData && viewOf(additionalData), tagLength >> 3, op === 'decrypt' ? 1 : 0);
+  try {
+    if (job) return (await promised(callback => runJob(job, callback, queueWork))).buffer;
+  } catch {}
+  throw new DOMException('The operation failed for an operation-specific reason', 'OperationError');
 };
 
-const deriveBits = (algorithm, baseKey, length, op) => {
+const deriveBits = async (algorithm, baseKey, length, op) => {
   const { name, hash, salt, info, iterations } = normalize(algorithm);
   const slot = cryptoKeys.get(baseKey);
   if (!slot.usages.includes(op)) throw new DOMException(`baseKey does not have ${op} usage`, 'InvalidAccessError');
   if (name !== slot.algorithm.name) throw new DOMException('Key algorithm mismatch', 'InvalidAccessError');
   if (length == null) throw new DOMException('length cannot be null', 'OperationError');
   if (length % 8 !== 0) throw new DOMException('length must be a multiple of 8', 'OperationError');
-  const key = keyObjects.get(slot.key).data;
-  if (name === 'HKDF') return hkdfSync(nodeHash(hash), key, viewOf(salt), viewOf(info), length >> 3);
+  const key = secretBytes(slot.key);
+  if (name === 'HKDF') return promised(callback => hkdf(nodeHash(hash), key, viewOf(salt), viewOf(info), length >> 3, callback));
   if (iterations === 0) throw new DOMException('iterations cannot be zero', 'OperationError');
-  return toArrayBuffer(pbkdf2Sync(key, viewOf(salt), iterations, length >> 3, nodeHash(hash)));
+  return (await promised(callback => pbkdf2(key, viewOf(salt), iterations, length >> 3, nodeHash(hash), callback))).buffer;
 };
+
+const generatePair = (type, options) => promised(callback => makeKeyPair(type, options, callback, queueWork));
 
 const importAsymmetric = (format, keyData, name, namedCurve) => {
   if (format === 'jwk') return keyData.d === undefined ? createPublicKey({ key: keyData, format }) : createPrivateKey({ key: keyData, format });
@@ -1795,7 +1846,7 @@ const jwkAlg = algorithm => {
 
 export const subtle = {
   async digest(algorithm, data) {
-    return toArrayBuffer(createHash(nodeHash(algorithm)).update(viewOf(data)).digest());
+    return (await runDigest(hashNew(nodeHash(algorithm)), 0, viewOf(data))).buffer;
   },
 
   async generateKey(algorithm, extractable, usages) {
@@ -1803,12 +1854,12 @@ export const subtle = {
     const { name, hash } = algorithm;
     if (name === 'HMAC') {
       const length = algorithm.length ?? (hash.name === 'SHA-384' || hash.name === 'SHA-512' ? 1024 : 512);
-      return cryptoKey(createSecretKey(randomBytes(length >> 3)), { name, length, hash }, usages, extractable);
+      return cryptoKey(await promised(callback => generateKey('hmac', { length }, callback)), { name, length, hash }, usages, extractable);
     }
-    if (name === 'AES-GCM') return cryptoKey(createSecretKey(randomBytes(algorithm.length >> 3)), { name, length: algorithm.length }, usages, extractable);
-    if (name === 'ECDSA') return keyPair(generateKeyPairSync('ec', { namedCurve: curves[algorithm.namedCurve] }), { name, namedCurve: algorithm.namedCurve }, extractable, usages);
-    if (name === 'Ed25519') return keyPair(generateKeyPairSync('ed25519'), { name }, extractable, usages);
-    const keys = generateKeyPairSync('rsa', { modulusLength: algorithm.modulusLength, publicExponent: algorithm.publicExponent.reduce((n, b) => n * 256 + b, 0) });
+    if (name === 'AES-GCM') return cryptoKey(await promised(callback => generateKey('aes', { length: algorithm.length }, callback)), { name, length: algorithm.length }, usages, extractable);
+    if (name === 'ECDSA') return keyPair(await generatePair('ec', { namedCurve: curves[algorithm.namedCurve] }), { name, namedCurve: algorithm.namedCurve }, extractable, usages);
+    if (name === 'Ed25519') return keyPair(await generatePair('ed25519'), { name }, extractable, usages);
+    const keys = await generatePair('rsa', { modulusLength: algorithm.modulusLength, publicExponent: algorithm.publicExponent.reduce((n, b) => n * 256 + b, 0) });
     return keyPair(keys, rsaAlgorithm(name, keys.publicKey, hash), extractable, usages);
   },
 
@@ -1880,7 +1931,7 @@ export const subtle = {
   async deriveKey(algorithm, baseKey, derivedKeyAlgorithm, extractable, usages) {
     const derived = normalize(derivedKeyAlgorithm);
     const length = derived.length ?? (derived.name === 'HMAC' ? (derived.hash.name === 'SHA-384' || derived.hash.name === 'SHA-512' ? 1024 : 512) : undefined);
-    return subtle.importKey('raw', deriveBits(algorithm, baseKey, length, 'deriveKey'), derivedKeyAlgorithm, extractable, usages);
+    return subtle.importKey('raw', await deriveBits(algorithm, baseKey, length, 'deriveKey'), derivedKeyAlgorithm, extractable, usages);
   }
 };
 
