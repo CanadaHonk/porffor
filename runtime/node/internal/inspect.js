@@ -5,7 +5,7 @@ import { setInspect } from './errors.js';
 const customInspect = Symbol.for('nodejs.util.inspect.custom');
 
 const defaultOptions = {
-  showHidden: false, depth: 2, colors: false, customInspect: true, maxArrayLength: 100, maxStringLength: 10000, breakLength: 80, compact: 3, sorted: false, getters: false, numericSeparator: false
+  showHidden: false, depth: 2, colors: false, customInspect: true, showProxy: false, maxArrayLength: 100, maxStringLength: 10000, breakLength: 80, compact: 3, sorted: false, getters: false, numericSeparator: false
 };
 
 const styles = Object.assign(Object.create(null), {
@@ -378,14 +378,26 @@ const reduceToSingleString = (ctx, output, base, braces, extrasType, recurseTime
   return `${braces[0]}${ln}${output.join(`,\n${indentation}  `)} ${braces[1]}`;
 };
 
+const formatProxy = (ctx, target, handler, recurseTimes) => {
+  if (recurseTimes > ctx.depth && ctx.depth !== null) return ctx.stylize('Proxy [Array]', 'special');
+  recurseTimes++;
+  ctx.indentationLvl += 2;
+  const output = [ formatValue(ctx, target, recurseTimes), formatValue(ctx, handler, recurseTimes) ];
+  ctx.indentationLvl -= 2;
+  return reduceToSingleString(ctx, output, '', [ 'Proxy [', ']' ], kArrayExtrasType, recurseTimes);
+};
+
 const formatValue = (ctx, value, recurseTimes) => {
   if (typeof value !== 'object' && typeof value !== 'function') return formatPrimitive(ctx.stylize, value, ctx);
   if (value === null) return ctx.stylize('null', 'null');
 
   const context = value;
-  if (Porffor.type(value) == Porffor.TYPES.proxy) {
-    value = __Porffor_proxy_target(value);
-    if (value === null) return ctx.stylize('<Revoked Proxy>', 'special');
+  // namespaces are proxies too
+  while (types.isProxy(value)) {
+    const [ target, handler ] = Porffor.as(value, Porffor.TYPES.array);
+    if (handler === null) return ctx.stylize('<Revoked Proxy>', 'special');
+    if (ctx.showProxy && !types.isModuleNamespaceObject(value)) return formatProxy(ctx, target, handler, recurseTimes);
+    value = target;
   }
 
   if (ctx.customInspect) {
