@@ -1,4 +1,4 @@
-import { encodeUtf8, encodeLatin1, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes, compareAt, readIntAt, writeIntAt, readFloatAt, writeFloatAt } from './internal/bytes.js';
+import { base64ByteLength, decodeBase64, encodeUtf8, encodeLatin1, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes, compareAt, readIntAt, writeIntAt, readFloatAt, writeFloatAt } from './internal/bytes.js';
 import { errBufferOutOfBounds, errInvalidArgType, errInvalidBufferSize, errInvalidArgValue, errOutOfRange, errStringTooLong, errUnknownEncoding } from './internal/errors.js';
 import { validateInteger, validateNumber, validateString } from './internal/validators.js';
 import { Blob, File } from './internal/blob.js';
@@ -18,14 +18,6 @@ const bytesOf = view => view instanceof Uint8Array ? view : new Uint8Array(view.
 
 class FastBuffer extends Uint8Array {}
 
-// node's lenient base64: either alphabet, junk skipped, padding optional, stops at the first =
-const decodeBase64 = s => {
-  const pad = s.indexOf('=');
-  let clean = (pad === -1 ? s : s.slice(0, pad)).replace(/[^A-Za-z0-9+/\-_]/g, '').replace(/-/g, '+').replace(/_/g, '/');
-  if (clean.length % 4 === 1) clean = clean.slice(0, -1);
-  return Uint8Array.fromBase64(clean, { lastChunkHandling: 'loose' });
-};
-
 // hex decoding stops at the first invalid pair
 const decodeHex = s => {
   const bad = /[^0-9a-fA-F]/.exec(s);
@@ -43,20 +35,14 @@ const encodeUtf16le = s => {
   return out;
 };
 
-const base64ByteLength = (str, bytes) => {
-  if (str.charCodeAt(bytes - 1) === 0x3D) bytes--;
-  if (bytes > 1 && str.charCodeAt(bytes - 1) === 0x3D) bytes--;
-  return (bytes * 3) >>> 2;
-};
-
 // encode: string -> bytes, unit: bytes per code unit when writing (utf16le never splits one)
 const encodingOps = {
   utf8: { encoding: 'utf8', byteLength: utf8Length, encode: encodeUtf8, unit: 1 },
   utf16le: { encoding: 'utf16le', byteLength: s => s.length * 2, encode: encodeUtf16le, unit: 2 },
   latin1: { encoding: 'latin1', byteLength: s => s.length, encode: encodeLatin1, unit: 1 },
   ascii: { encoding: 'ascii', byteLength: s => s.length, encode: encodeLatin1, unit: 1 },
-  base64: { encoding: 'base64', byteLength: s => base64ByteLength(s, s.length), encode: decodeBase64, unit: 1 },
-  base64url: { encoding: 'base64url', byteLength: s => base64ByteLength(s, s.length), encode: decodeBase64, unit: 1 },
+  base64: { encoding: 'base64', byteLength: s => base64ByteLength(s), encode: decodeBase64, unit: 1 },
+  base64url: { encoding: 'base64url', byteLength: s => base64ByteLength(s), encode: decodeBase64, unit: 1 },
   hex: { encoding: 'hex', byteLength: s => s.length >>> 1, encode: decodeHex, unit: 1 }
 };
 

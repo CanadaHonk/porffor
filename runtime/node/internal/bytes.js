@@ -50,6 +50,52 @@ export const encodeLatin1 = s => {
   return adoptBytes(p, n);
 };
 
+export const base64ByteLength = s => {
+  let chars = s.length;
+  if (s.charCodeAt(chars - 1) === 0x3D) chars--;
+  if (chars > 1 && s.charCodeAt(chars - 1) === 0x3D) chars--;
+  return (chars * 3) >>> 2;
+};
+
+// lenient like node: either alphabet, junk skipped, stops at =
+export const decodeBase64 = s => {
+  const out = new Uint8Array(base64ByteLength(s));
+  let n = 0;
+  Porffor.c`{
+  // each character's value + 1
+  static const u8 values[256] = {
+    ['+'] = 63, ['-'] = 63, ['/'] = 64, ['_'] = 64,
+    ['0'] = 53, 54, 55, 56, 57, 58, 59, 60, 61, 62,
+    ['A'] = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
+    ['a'] = 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52
+  };
+  const u32 ptr = porf_jv_ptr(${s}), len = *(u32*)(MEM + ptr);
+  const u8 *b = (const u8*)(MEM + ptr + 4);
+  const u16 *w = porf_jv_type(${s}) == PORF_NODE_BYTESTRING ? NULL : (const u16*)b;
+  u8 *start = (u8*)porf_node_u8(${out}), *p = start;
+  u32 bits = 0, count = 0;
+  for (u32 i = 0; i < len; i++) {
+    const u8 c = w ? (u8)w[i] : b[i];
+    if (c == '=') break;
+    if (values[c] == 0) continue;
+    bits = bits << 6 | (values[c] - 1);
+    if (++count == 4) {
+      *p++ = bits >> 16;
+      *p++ = bits >> 8;
+      *p++ = bits;
+      count = 0;
+    }
+  }
+  if (count == 2) *p++ = bits >> 4;
+  if (count == 3) {
+    *p++ = bits >> 10;
+    *p++ = bits >> 2;
+  }
+  ${n} = p - start;
+}`;
+  return n === out.length ? out : out.slice(0, n);
+};
+
 export const utf8Length = s => {
   let n = 0;
   Porffor.c`${n} = porf_node_utf8_len(${s});`;
