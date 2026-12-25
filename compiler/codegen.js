@@ -4533,13 +4533,8 @@ const generateForOf = (scope, decl) => {
       : steps.map(([ types, next ]) => [ types, types === 'default' ? next : () => awaitValue(scope, next()) ]));
 
     setLocalWithType(scope, valName, false, nextVal);
-    const visit = () => {
-      generateLoopBinding(scope, decl.left, identNode(valName));
-      genStmt(scope, decl.body);
-    };
-    // for-in skips keys deleted before they are visited
-    if (decl._forInObject) emitIf(scope, truthy(scope, generate(scope, { type: 'BinaryExpression', operator: 'in', left: identNode(valName), right: identNode(decl._forInObject) })), visit);
-      else visit();
+    generateLoopBinding(scope, decl.left, identNode(valName));
+    genStmt(scope, decl.body);
   });
 
   inferLoopEnd(scope);
@@ -4561,71 +4556,79 @@ const generateForIn = (scope, decl) => {
   if (decl.left.type === 'Identifier' && !isIdentAssignable(scope, decl.left.name))
     return internalThrow(scope, 'ReferenceError', `${decl.left.name} is not defined`);
 
+  const obj = Local(objName, T.jsval);
   const objKnown = knownType(scope, getNodeType(scope, decl.right));
-  // each generated loop takes the statement's labels
-  const labels = pendingLabels;
-  const keysLoop = (callee, arg) => {
-    pendingLabels = labels;
-    return { type: 'ForOfStatement', left: decl.left, body: decl.body, right: { type: 'CallExpression', callee: identNode(callee), arguments: [ arg ] } };
+  const mayBeObject = objKnown == null || objKnown === TYPES.object;
+  // shape is listed when walking a list of keys
+  const listed = Const(T.u32, 0x10000);
+  const objPtr = tmp(scope, T.u32), shape = tmp(scope, T.u32), pointer = tmp(scope, T.u32);
+  const keys = tmp(scope, T.jsval);
+  const counter = tmp(scope, T.i32), length = tmp(scope, T.i32);
+  const listKeys = () => {
+    assign(scope, shape, listed);
+    assign(scope, keys, builtinCall(scope, '__Porffor_object_forInKeys', [ obj ]));
+    assign(scope, length, LenGet(JvPtr(keys)));
   };
-  // for..of over the keys, own and inherited
-  const forInKeys = () => keysLoop('__Porffor_object_forInKeys', identNode(objName));
+  assign(scope, objPtr, Const(T.u32, 0));
+  if (mayBeObject) {
+    assign(scope, shape, Const(T.u32, 0));
+    emitIf(scope, Bin('==', T.i32, JvType(obj), Const(T.i32, TYPES.object)), () => {
+      assign(scope, objPtr, JvPtr(obj));
+      assign(scope, shape, Load('u16', objPtr, 6));
+    });
+    // inherited keys come after own ones, array index keys before others
+    emitIf(scope, Bin('||', T.i32, Bin('||', T.i32, Bin('==', T.u32, shape, Const(T.u32, 0)),
+      builtinCall(scope, '__Porffor_object_hasInheritedEnumerable', [ obj ], T.i32)),
+      builtinCall(scope, '__Porffor_object_shapeHasIndexKey', [ shape ], T.i32)), listKeys, () => {
+      assign(scope, length, Load('u16', objPtr, 0));
+      assign(scope, pointer, Bin('+', T.u32, builtinCall(scope, '__Porffor_object_shapeDescriptors', [ shape ], T.i32), Const(T.u32, 8)));
+    });
+  } else listKeys();
+  assign(scope, counter, Const(T.i32, 0));
+  const deletes = () => builtinCall(scope, '__Porffor_object_deleteCount', [], T.i32);
+  const startDeletes = globalThis.precompile ? null : reuse(scope, deletes());
 
-  return typeSwitch(scope, Local(objName, T.jsval), objKnown, {
-    [TYPES.object]: () => {
-      // a delete in the body shifts the entries the fast path walks
-      if (find(decl.body, n => n.operator === 'delete').length > 0) {
-        genStmt(scope, { ...forInKeys(), _forInObject: objName });
-        return valUndefined();
+  const L = fresh(scope), C = fresh(scope);
+  const d = { type: 'forin', brk: L, cont: C, contViaBreak: true };
+  consumePendingLabels(scope, d);
+  depth.push(d);
+  inferLoopStart(scope);
+
+  const key = tmp(scope, T.jsval);
+  const body = collect(scope, () => {
+    stmt(scope, BlockStmt(collect(scope, () => {
+      const listKey = () => assign(scope, key, ArrGet(JvPtr(keys), counter));
+      const shapeKey = () => {
+        emitIf(scope, Bin('||', T.i32, Bin('==', T.i32, Bin('&', T.i32, Load('u8', pointer, 8), Const(T.i32, 0b0100)), Const(T.i32, 0)), Bin('==', T.i32, Load('u8', pointer, 9), Const(T.i32, TYPES.symbol))),
+          () => stmt(scope, Break(C)));
+        assign(scope, key, Box(Load('u32', pointer, 4), Load('u8', pointer, 9)));
+      };
+      if (mayBeObject) emitIf(scope, Bin('==', T.u32, shape, listed), listKey, shapeKey);
+        else listKey();
+
+      // skip keys deleted since, builtins want the initial ones
+      if (!globalThis.precompile) {
+        let mayBeDeleted = Bin('||', T.i32, Bin('!=', T.i32, JvType(obj), Const(T.i32, TYPES.object)), Bin('!=', T.i32, deletes(), startDeletes));
+        if (mayBeObject) mayBeDeleted = Bin('&&', T.i32, Bin('!=', T.u32, Load('u16', objPtr, 6), shape), mayBeDeleted);
+        emitIf(scope, mayBeDeleted, () =>
+          emitIf(scope, JvFalsy(builtinCall(scope, '__Porffor_object_forInHas', [ obj, key ])), () => stmt(scope, Break(C))));
       }
 
-      // dictionaries and objects with inherited enumerable keys take the slow path, else the shape's keys
-      const objPtr = reuse(scope, JvPtr(Local(objName, T.jsval)));
-      const shape = reuse(scope, Load('u16', objPtr, 6));
-      // as do objects with array index keys
-      emitIf(scope, Bin('||', T.i32, Bin('||', T.i32, Bin('==', T.u32, shape, Const(T.u32, 0)),
-        truthy(scope, builtinCall(scope, '__Porffor_object_hasInheritedEnumerable', [ Local(objName, T.jsval) ], T.i32))),
-        builtinCall(scope, '__Porffor_object_shapeHasIndexKey', [ shape ], T.i32)), () => genStmt(scope, forInKeys()), () => {
-        pendingLabels = labels;
-        const counter = tmp(scope, T.i32);
-        const pointer = tmp(scope, T.u32);
-        const length = tmp(scope, T.i32);
-        assign(scope, counter, Const(T.i32, 0));
-        assign(scope, length, Load('u16', objPtr, 0));
-        assign(scope, pointer, Bin('+', T.u32, builtinCall(scope, '__Porffor_object_shapeDescriptors', [ shape ], T.i32), Const(T.u32, 8)));
-
-        const L = fresh(scope), C = fresh(scope);
-        const d = { type: 'forin', brk: L, cont: C, contViaBreak: true };
-        consumePendingLabels(scope, d);
-        depth.push(d);
-        inferLoopStart(scope);
-
-        const tmpName = tmp(scope, T.jsval)[N_A];
-        const body = collect(scope, () => {
-          stmt(scope, BlockStmt(collect(scope, () => {
-            setLocalWithType(scope, tmpName, false, Box(Load('u32', pointer, 4), Load('u8', pointer, 9)));
-            generateLoopBinding(scope, decl.left, identNode(tmpName));
-            const outerSlot = scope.forInSlot;
-            const key = decl.left.type === 'VariableDeclaration' ? decl.left.declarations[0].id : decl.left;
-            if (decl.right.type === 'Identifier' && key.type === 'Identifier') scope.forInSlot = { obj: decl.right.name, key: key.name, objPtr, shape, counter, pointer };
-            emitIf(scope, Bin('&&', T.i32, Bin('!=', T.i32, Bin('&', T.i32, Load('u8', pointer, 8), Const(T.i32, 0b0100)), Const(T.i32, 0)), Bin('!=', T.i32, Load('u8', pointer, 9), Const(T.i32, TYPES.symbol))),
-              () => genStmt(scope, decl.body));
-            scope.forInSlot = outerSlot;
-          }), C));
-          assign(scope, counter, Bin('+', T.i32, counter, Const(T.i32, 1)));
-          assign(scope, pointer, Bin('+', T.u32, pointer, Const(T.u32, 12)));
-        });
-
-        inferLoopEnd(scope);
-        depth.pop();
-        stmt(scope, Loop(Bin('!=', T.i32, counter, length), null, body, L));
-      });
-      return valUndefined();
-    },
-
-    // wrap as for..of Object.keys(obj ?? 0)
-    default: () => generate(scope, keysLoop('__Object_keys', { type: 'LogicalExpression', left: identNode(objName), operator: '??', right: { type: 'Literal', value: 0 } }))
+      generateLoopBinding(scope, decl.left, identNode(key[N_A]));
+      const outerSlot = scope.forInSlot;
+      const left = decl.left.type === 'VariableDeclaration' ? decl.left.declarations[0].id : decl.left;
+      if (mayBeObject && decl.right.type === 'Identifier' && left.type === 'Identifier') scope.forInSlot = { obj: decl.right.name, key: left, objPtr, shape, counter, pointer };
+      genStmt(scope, decl.body);
+      scope.forInSlot = outerSlot;
+    }), C));
+    assign(scope, counter, Bin('+', T.i32, counter, Const(T.i32, 1)));
+    if (mayBeObject) assign(scope, pointer, Bin('+', T.u32, pointer, Const(T.u32, 12)));
   });
+
+  inferLoopEnd(scope);
+  depth.pop();
+  stmt(scope, Loop(Bin('!=', T.i32, counter, length), null, body, L));
+  return valUndefined();
 };
 
 const generateSwitch = (scope, decl) => {
@@ -5432,7 +5435,7 @@ const generateMember = (scope, decl, objValue = null) => {
   // obj[key] in a for..in over obj reads the loop's slot while obj keeps the shape the loop walks
   const slot = scope.forInSlot;
   if (slot && !objValue && decl.computed && !decl.optional && decl.object.type === 'Identifier' && decl.property.type === 'Identifier' &&
-    decl.object.name === slot.obj && decl.property.name === slot.key) {
+    decl.object.name === slot.obj && decl.property.name === slot.key.name) {
     const obj = reuse(scope, generate(scope, decl.object)), key = reuse(scope, generate(scope, decl.property));
     if (nType(obj) === T.jsval && nType(key) === T.jsval) {
       const and = (...xs) => xs.reduce((a, b) => Bin('&&', T.i32, a, b));
@@ -5441,8 +5444,10 @@ const generateMember = (scope, decl, objValue = null) => {
         Bin('==', T.i32, JvType(obj), Const(T.i32, TYPES.object)),
         Bin('==', T.u32, JvPtr(obj), slot.objPtr),
         Bin('==', T.u32, Load('u16', slot.objPtr, 6), slot.shape),
-        Bin('==', T.u32, JvPtr(key), Load('u32', slot.pointer, 4)),
-        Bin('==', T.i32, JvType(key), Load('u8', slot.pointer, 9)),
+        ...(decl.property._resolvedVariable?.node === slot.key && decl.property._resolvedVariable.kind !== 'var' && !slot.key._writes ? [] : [
+          Bin('==', T.u32, JvPtr(key), Load('u32', slot.pointer, 4)),
+          Bin('==', T.i32, JvType(key), Load('u8', slot.pointer, 9))
+        ]),
         Bin('==', T.i32, Bin('&', T.i32, Load('u8', slot.pointer, 8), Const(T.i32, 0b0001)), Const(T.i32, 0))),
         () => assign(scope, out, builtinCall(scope, '__Porffor_object_slotValue', [ obj, slot.counter ], T.jsval)),
         () => {

@@ -2614,7 +2614,12 @@ export const __Porffor_object_deleteStrict = (obj: any, key: any): boolean => {
   return true;
 };
 
+// for..in only looks for deleted keys once this changes
+let deleteCount: i32 = 0;
+export const __Porffor_object_deleteCount = (): i32 => deleteCount;
+
 export const __Porffor_object_removeEntry = (obj: any, entryPtr: i32): void => {
+  deleteCount += 1;
   const ind: i32 = (entryPtr - __Porffor_object_entriesPtr(obj)) / 20;
 
   // decrement size

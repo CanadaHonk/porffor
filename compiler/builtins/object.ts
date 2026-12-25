@@ -768,8 +768,18 @@ export const __Object_groupBy = (items: any, callbackFn: any): object => {
 };
 
 
+// ic epoch Object.prototype last had no enumerable keys at
+let plainEpoch: i32 = -1;
+
 // whether for-in has inherited enumerable keys to visit
 export const __Porffor_object_hasInheritedEnumerable = (obj: any): i32 => {
+  let plain: boolean = false;
+  if (Porffor.type(obj) == Porffor.TYPES.object) plain = Porffor.IR.loadU8(obj, 5) == Porffor.TYPES.undefined;
+  if (plain) {
+    if (plainEpoch == __Porffor_object_icEpoch()) return 0;
+    __Porffor_object_icFlagProto(__Object_prototype);
+  }
+
   let proto: any = Porffor.object.getPrototypeWithHidden(obj, Porffor.type(obj));
   while (proto != null) {
     if (Porffor.type(proto) != Porffor.TYPES.object) return 1;
@@ -779,12 +789,14 @@ export const __Porffor_object_hasInheritedEnumerable = (obj: any): i32 => {
     }
     proto = Porffor.object.getPrototypeWithHidden(proto, Porffor.type(proto));
   }
+  if (plain) plainEpoch = __Porffor_object_icEpoch();
   return 0;
 };
 
 // 14.7.5.9 EnumerateObjectProperties (O)
 export const __Porffor_object_forInKeys = (obj: any): any[] => {
-  const out: any[] = __Porffor_object_ownKeys(obj, 0b101);
+  if (obj == null) return Porffor.array.new(4);
+  const out: any[] = __Object_keys(obj);
   if (!__Porffor_object_hasInheritedEnumerable(obj)) return out;
 
   const seen: any[] = __Porffor_object_ownKeys(obj, 0b001);
@@ -801,6 +813,19 @@ export const __Porffor_object_forInKeys = (obj: any): any[] => {
     proto = Porffor.object.getPrototypeWithHidden(proto, Porffor.type(proto));
   }
   return out;
+};
+
+// false for keys deleted since for-in listed them
+export const __Porffor_object_forInHas = (obj: any, key: any): boolean => {
+  if (Porffor.comptime.flag`hasFunc.Proxy`) {
+    if (Porffor.type(obj) == Porffor.TYPES.proxy) if (__Porffor_proxy_getOwnPropertyDescriptor(obj, key) !== undefined) return true;
+  }
+  if (Porffor.type(obj) == Porffor.TYPES.object) if (__Porffor_object_find(obj, key, __Porffor_object_hash(key)) != 0) return true;
+  if (Porffor.type(obj) == Porffor.TYPES.array) {
+    const index: i32 = __Porffor_array_propertyKeyIndex(key);
+    if (index != -1) if (__Porffor_array_has(obj as any[], index)) return true;
+  }
+  return __Porffor_object_in(obj, key);
 };
 
 export const __Object_getPrototypeOf = (obj: any): any => {
