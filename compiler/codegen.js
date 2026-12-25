@@ -2356,10 +2356,8 @@ const generateCall = (scope, decl) => {
 
   const member = decl.callee.expression ?? decl.callee;
   if (!decl._new && !name && member.type === 'MemberExpression' && member.object.type !== 'Super' && member.property.type !== 'PrivateIdentifier') {
-    const prop = member.property;
-    const object = member.object;
-    protoName = prop?.name;
-    target = object;
+    protoName = member.computed ? null : member.property.name;
+    target = member.object;
   }
 
   // super.method(): the receiver is this, not the home object's prototype, so no builtin dispatch on it
