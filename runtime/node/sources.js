@@ -51,6 +51,7 @@ import internalServe from './internal/serve.js' with { type: 'text' };
 import internalSignals from './internal/signals.js' with { type: 'text' };
 import internalStatus from './internal/status.js' with { type: 'text' };
 import internalStdin from './internal/stdin.js' with { type: 'text' };
+import internalStdio from './internal/stdio.js' with { type: 'text' };
 import internalStreamsCompose from './internal/streams/compose.js' with { type: 'text' };
 import internalStreamsDestroy from './internal/streams/destroy.js' with { type: 'text' };
 import internalStreamsDuplex from './internal/streams/duplex.js' with { type: 'text' };
@@ -62,6 +63,7 @@ import internalStreamsReadable from './internal/streams/readable.js' with { type
 import internalStreamsTransform from './internal/streams/transform.js' with { type: 'text' };
 import internalStreamsUtils from './internal/streams/utils.js' with { type: 'text' };
 import internalStreamsWritable from './internal/streams/writable.js' with { type: 'text' };
+import internalTerminal from './internal/terminal.js' with { type: 'text' };
 import internalUndici from './internal/undici.js' with { type: 'text' };
 import internalUv from './internal/uv.js' with { type: 'text' };
 import internalUws from './internal/uws.js' with { type: 'text' };
@@ -158,6 +160,7 @@ export default {
   [root + 'internal/signals.js']: internalSignals,
   [root + 'internal/status.js']: internalStatus,
   [root + 'internal/stdin.js']: internalStdin,
+  [root + 'internal/stdio.js']: internalStdio,
   [root + 'internal/streams/compose.js']: internalStreamsCompose,
   [root + 'internal/streams/destroy.js']: internalStreamsDestroy,
   [root + 'internal/streams/duplex.js']: internalStreamsDuplex,
@@ -169,6 +172,7 @@ export default {
   [root + 'internal/streams/transform.js']: internalStreamsTransform,
   [root + 'internal/streams/utils.js']: internalStreamsUtils,
   [root + 'internal/streams/writable.js']: internalStreamsWritable,
+  [root + 'internal/terminal.js']: internalTerminal,
   [root + 'internal/undici.js']: internalUndici,
   [root + 'internal/uv.js']: internalUv,
   [root + 'internal/uws.js']: internalUws,

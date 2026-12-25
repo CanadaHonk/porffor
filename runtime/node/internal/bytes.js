@@ -1,5 +1,7 @@
 import '../c-helpers.js';
 
+Porffor.c`#include <poll.h>`;
+
 const copyFree = (view, p, n) => {
   Porffor.c`memcpy(porf_node_u8(${view}), (char*)(u64)porf_jv_val(${p}), (size_t)porf_jv_val(${n})); free((void*)(u64)porf_jv_val(${p}));`;
 };
@@ -140,19 +142,16 @@ const writeNative = (fd, data, bytes, len) => {
   char *s = porf_jv_val(${bytes}) ? NULL : porf_node_bytes(${data}, &n);
   const char *p = s ? s : porf_node_u8(${data});
   const i32 f = (i32)porf_jv_val(${fd});
-  // stdio fds go through the FILE so writes stay ordered with console output
-  FILE *file = f == 1 ? stdout : f == 2 ? stderr : NULL;
-  if (file) {
-    if (fwrite(p, 1, n, file) != n) ${err} = errno;
-    fflush(file);
-  } else {
-    for (size_t off = 0; off < n;) {
-      const ssize_t w = write(f, p + off, n - off);
-      if (w < 0) {
-        ${err} = errno;
-        break;
-      }
-      off += w;
+  // buffered console output goes first
+  if (f == 1) fflush(stdout);
+    else if (f == 2) fflush(stderr);
+  for (size_t off = 0; off < n;) {
+    const ssize_t w = write(f, p + off, n - off);
+    if (w >= 0) off += w;
+    else if (errno == EAGAIN) poll(&(struct pollfd){ f, POLLOUT, 0 }, 1, -1);
+    else if (errno != EINTR) {
+      ${err} = errno;
+      break;
     }
   }
   free(s);

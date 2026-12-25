@@ -1742,8 +1742,8 @@ export default (entrySource, entryFile, opts = {}) => {
       renamePending();
     }
 
-    // process.on needs libuv for signals, so only programs naming one link it
-    if ([ ...modules.values() ].some(mod => !mod.file.startsWith(RUNTIME_ROOT) && /\bSIG(?!N)[A-Z12]+\b/.test(mod.src))) {
+    // only programs naming a signal link this, stdout's 'resize' is SIGWINCH
+    if ([ ...modules.values() ].some(mod => !mod.file.startsWith(RUNTIME_ROOT) && /\bSIG(?!N)[A-Z12]+\b|['"`]resize['"`]/.test(mod.src))) {
       entryMod.deps.unshift(load(RUNTIME_ROOT + '/node/internal/signals.js'));
       renamePending();
     }

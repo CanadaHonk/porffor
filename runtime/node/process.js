@@ -7,6 +7,7 @@ import { parseFileMode, validateFunction, validateObject } from './internal/vali
 import { writeFd, adoptBytes, errnoError, signalNumber, cStrings } from './internal/bytes.js';
 import { getcwd, setCwd, platform } from './internal/host.js';
 import { readEnvFile } from './internal/dotenv.js';
+import { openStdio } from './internal/stdio.js';
 
 Porffor.c`
 #include <sys/ioctl.h>
@@ -344,40 +345,6 @@ const envTraps = {
   }
 };
 
-const writable = fd => {
-  const stream = new EventEmitter();
-  stream.fd = fd;
-  stream.writable = true;
-  stream.isTTY = isTTY(fd);
-  if (stream.isTTY) {
-    [ stream.columns, stream.rows ] = windowSize(fd);
-    stream.columns ||= Number(env.COLUMNS) || 80;
-    stream.rows ||= Number(env.LINES) || 24;
-  }
-  stream.write = (chunk, encoding, callback) => {
-    if (typeof encoding === 'function') callback = encoding;
-      else if (typeof chunk === 'string' && encoding != null && !/^utf-?8$/i.test(encoding)) chunk = Buffer.from(chunk, encoding);
-    writeFd(fd, chunk);
-    if (callback) nextTick(callback, null);
-    return true;
-  };
-  stream.end = (chunk, encoding, callback) => {
-    if (typeof chunk === 'function') {
-      callback = chunk;
-      chunk = null;
-    }
-    if (chunk != null) stream.write(chunk, encoding);
-    nextTick(() => {
-      stream.emit('finish');
-      if (callback) callback();
-    });
-    return stream;
-  };
-  stream.hasColors = () => stream.isTTY;
-  stream.getColorDepth = () => stream.isTTY ? 8 : 1;
-  return stream;
-};
-
 // stdin as a file (internal/stdin streams ttys, pipes and sockets): read whole once someone listens
 const stdin = new EventEmitter();
 stdin.fd = 0;
@@ -462,8 +429,6 @@ const process = Object.assign(new Process(), {
   noDeprecation: execArgv.includes('--no-deprecation'),
   sourceMapsEnabled: execArgv.includes('--enable-source-maps'),
   stdin,
-  stdout: writable(1),
-  stderr: writable(2),
   hrtime,
   memoryUsage,
   uptime: () => {
@@ -558,6 +523,12 @@ const process = Object.assign(new Process(), {
 });
 setCwd(() => process.cwd());
 
+let stdout, stderr;
+Object.defineProperties(process, {
+  stdout: { get: () => stdout ??= openStdio(1), enumerable: true, configurable: true },
+  stderr: { get: () => stderr ??= openStdio(2), enumerable: true, configurable: true }
+});
+
 // node's default 'warning' listener, unless --no-warnings
 let traceHintShown = false;
 if (!execArgv.includes('--no-warnings') && env.NODE_NO_WARNINGS !== '1') process.on('warning', warning => {
@@ -571,7 +542,7 @@ if (!execArgv.includes('--no-warnings') && env.NODE_NO_WARNINGS !== '1') process
     message += `\n(Use \`node --trace-${warning.name === 'DeprecationWarning' ? 'deprecation' : 'warnings'} ...\` to show where the warning was created)`;
     traceHintShown = true;
   }
-  process.stderr.write(message + '\n');
+  writeFd(2, message + '\n');
 });
 
 // what node does with an error nothing handled: show it, then exit (1) through 'exit'
