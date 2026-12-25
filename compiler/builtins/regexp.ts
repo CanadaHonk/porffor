@@ -1013,17 +1013,12 @@ export const __Porffor_regex_propHas = (propIdx: i32, cp: i32): boolean => {
 export const __Porffor_regex_isSyntaxChar = (c: i32): boolean =>
   Porffor.fastOr(c == 94, c == 36, c == 92, c == 46, c == 42, c == 43, c == 63, c == 40, c == 41, c == 91, c == 93, c == 123, c == 125, c == 124);
 
-// append to parent's child list (sibling-linked)
+// append to parent's child list (sibling-linked), its last child is at +20 until capRangePass
 export const __Porffor_regex_appendChild = (parent: i32, child: i32): void => {
   const pp: i32 = __Porffor_regex_nPtr(parent);
-  const first: i32 = Porffor.IR.loadI32(pp, 12);
-  if (first == -1) {
-    Porffor.IR.storeI32(pp, 12, child);
-    return;
-  }
-  let cur: i32 = first;
-  while (Porffor.IR.loadI32(__Porffor_regex_nPtr(cur), 16) != -1) cur = Porffor.IR.loadI32(__Porffor_regex_nPtr(cur), 16);
-  Porffor.IR.storeI32(__Porffor_regex_nPtr(cur), 16, child);
+  if (Porffor.IR.loadI32(pp, 12) == -1) Porffor.IR.storeI32(pp, 12, child);
+    else Porffor.IR.storeI32(__Porffor_regex_nPtr(Porffor.IR.loadI32(pp, 20)), 16, child);
+  Porffor.IR.storeI32(pp, 20, child);
 };
 
 // char node, or a class node when i-folding gives more than the cp itself
