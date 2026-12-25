@@ -200,13 +200,15 @@ export class EventTarget {
 export const eventTargetListeners = (target, type) => targetListeners(target, type);
 
 const kConstruct = Symbol('kConstruct');
-let abortSignal;
+let abortSignal, aborts = 0;
 
 export class AbortSignal extends EventTarget {
   #aborted = false;
   #reason = undefined;
   #onabort = null;
-  // AbortSignal.any's: the signals it follows, and per signal the composites following it
+  // which abort came first
+  #order = 0;
+  // AbortSignal.any: the sources, and each signal's listening composites
   #sources;
   #dependants;
 
@@ -219,16 +221,39 @@ export class AbortSignal extends EventTarget {
     abortSignal = (signal, reason) => signal.#abort(reason);
   }
 
+  // sources only know of composites with listeners
   get aborted() {
-    return this.#aborted;
+    if (this.#aborted || this.#sources === undefined) return this.#aborted;
+    let first;
+    for (const source of this.#sources) if (source.#aborted && (first === undefined || source.#order < first.#order)) first = source;
+    if (first === undefined) return false;
+    this.#aborted = true;
+    this.#reason = first.#reason;
+    return true;
   }
 
   get reason() {
-    return this.#reason;
+    return this.aborted ? this.#reason : undefined;
   }
 
   throwIfAborted() {
-    if (this.#aborted) throw this.#reason;
+    if (this.aborted) throw this.#reason;
+  }
+
+  addEventListener(type, listener, options = undefined) {
+    super.addEventListener(type, listener, options);
+    if (this.#sources !== undefined && !this.aborted && targetListeners(this, 'abort').length > 0) {
+      for (const source of this.#sources) (source.#dependants ??= new Set()).add(this);
+    }
+  }
+
+  removeEventListener(type, listener, options = undefined) {
+    super.removeEventListener(type, listener, options);
+    if (this.#sources !== undefined && targetListeners(this, 'abort').length === 0) this.#unfollow();
+  }
+
+  #unfollow() {
+    for (const source of this.#sources) source.#dependants?.delete(this);
   }
 
   get onabort() {
@@ -244,12 +269,13 @@ export class AbortSignal extends EventTarget {
   // dependants are all aborted before any of the abort events run
   #abort(reason) {
     if (this.#aborted) return;
-    const dependants = [ ...(this.#dependants ?? []) ].filter(signal => !signal.#aborted);
+    this.#order = ++aborts;
+    const dependants = [ ...(this.#dependants ?? []) ];
     for (const signal of [ this, ...dependants ]) {
       signal.#aborted = true;
       signal.#reason = reason;
     }
-    this.#dependants = undefined;
+    for (const signal of dependants) signal.#unfollow();
     for (const signal of [ this, ...dependants ]) signal.dispatchEvent(new Event('abort'));
   }
 
@@ -270,16 +296,13 @@ export class AbortSignal extends EventTarget {
     const result = new AbortSignal(kConstruct);
     result.#sources = new Set();
     for (const signal of signals) {
-      if (signal.#aborted) {
+      if (signal.aborted) {
         result.#aborted = true;
         result.#reason = signal.#reason;
         return result;
       }
       // composites follow their sources directly
-      for (const source of signal.#sources ?? [ signal ]) {
-        result.#sources.add(source);
-        (source.#dependants ??= new Set()).add(result);
-      }
+      for (const source of signal.#sources ?? [ signal ]) result.#sources.add(source);
     }
     return result;
   }
@@ -289,7 +312,7 @@ export class AbortSignal extends EventTarget {
   }
 
   [inspectCustom](depth, options, inspect) {
-    return `AbortSignal ${inspect({ aborted: this.#aborted }, options)}`;
+    return `AbortSignal ${inspect({ aborted: this.aborted }, options)}`;
   }
 }
 
