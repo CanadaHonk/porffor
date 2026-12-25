@@ -57,6 +57,18 @@ export const encodeLatin1 = s => {
   return adoptBytes(p, n);
 };
 
+export const encodeUtf16le = s => {
+  const out = new Uint8Array(s.length * 2);
+  Porffor.c`{
+  const u32 ptr = porf_jv_ptr(${s}), n = *(u32*)(MEM + ptr);
+  const u8 *b = (const u8*)(MEM + ptr + 4);
+  u16 *units = (u16*)porf_node_u8(${out});
+  if (porf_jv_type(${s}) == PORF_NODE_BYTESTRING) for (u32 i = 0; i < n; i++) units[i] = b[i];
+    else memcpy(units, b, (size_t)n * 2);
+}`;
+  return out;
+};
+
 export const base64ByteLength = s => {
   let chars = s.length;
   if (s.charCodeAt(chars - 1) === 0x3D) chars--;

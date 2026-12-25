@@ -1,4 +1,4 @@
-import { base64ByteLength, decodeBase64, encodeUtf8, writeUtf8, encodeLatin1, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes, compareAt, readIntAt, writeIntAt, readFloatAt, writeFloatAt } from './internal/bytes.js';
+import { base64ByteLength, decodeBase64, encodeUtf8, writeUtf8, encodeLatin1, encodeUtf16le, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes, compareAt, readIntAt, writeIntAt, readFloatAt, writeFloatAt } from './internal/bytes.js';
 import { codedError, errBufferOutOfBounds, errInvalidArgType, errInvalidBufferSize, errInvalidArgValue, errOutOfRange, errStringTooLong, errUnknownEncoding } from './internal/errors.js';
 import { validateInteger, validateNumber, validateString } from './internal/validators.js';
 import { Blob, File } from './internal/blob.js';
@@ -23,16 +23,6 @@ const decodeHex = s => {
   const bad = /[^0-9a-fA-F]/.exec(s);
   const n = bad ? bad.index : s.length;
   return Uint8Array.fromHex(s.slice(0, n - n % 2));
-};
-
-const encodeUtf16le = s => {
-  const out = new Uint8Array(s.length * 2);
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    out[i * 2] = c & 0xff;
-    out[i * 2 + 1] = c >> 8;
-  }
-  return out;
 };
 
 // encode: string -> bytes, unit: bytes per code unit when writing (utf16le never splits one)
