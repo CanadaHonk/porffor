@@ -597,5 +597,3 @@ export const BuiltinFuncs = x => {
 if (import.meta.url === `file://${process.argv[1]}`) {
   fs.writeFileSync(join(__dirname, 'builtins_precompiled.js'), await precompile());
 }
-
-export { newIntern, flatten, unflatten, buildHuffman, huffEncode, huffDecode };

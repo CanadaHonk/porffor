@@ -1946,10 +1946,6 @@ export default (entrySource, entryFile, opts = {}) => {
   };
 
   const body = [];
-  // host scripts define globals, so they stay unrenamed and run first
-  for (let i = 0; i < (opts.scripts ?? []).length; i++) {
-    for (const x of parse(opts.scripts[i], { module: false }).body) { x._unit = 'script' + i; body.push(x); }
-  }
   if (bundleFn) body.push(bundleFn);
   if (importAnyFn) body.push(importAnyFn);
   if (modules.has(RUNTIME_ROOT + '/node/vm.js')) body.push({ type: 'FunctionDeclaration', id: ident('#vmcode'), params: [ ident('#key') ], async: false, generator: false, expression: false,
