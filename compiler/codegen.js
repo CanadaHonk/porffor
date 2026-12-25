@@ -1378,7 +1378,6 @@ const generateBinaryExp = (scope, decl) => {
   if (decl.operator === 'instanceof') {
     if (definedKeys.has('#hasInstance')) includeBuiltin(scope, '__Porffor_object_hasInstanceUsed');
 
-    // hack: check type for primitive objects
     const rightName = decl.right.name;
     if (rightName && !decl.right._resolvedVariable) {
       let checkType = TYPES[rightName.toLowerCase()];
@@ -1388,7 +1387,7 @@ const generateBinaryExp = (scope, decl) => {
         else if (checkType === TYPES.string) checkType = TYPES.stringobject;
 
         const value = reuse(scope, coerceValue(generate(scope, decl.left), T.jsval));
-        const isType = Box(Bin('==', T.i32, JvType(value), Const(T.i32, checkType)), Const(T.i32, TYPES.boolean));
+        const isType = builtinCall(scope, '__Porffor_object_instanceofType', [ value, Const(T.i32, checkType), builtinGlobal(`getptr___${rightName}_prototype`, T.ptr) ]);
         if (!definedKeys.has('Proxy')) return isType;
 
         // proxies have their own type but their target's prototype

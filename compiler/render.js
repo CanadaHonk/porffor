@@ -43,7 +43,7 @@ const NEVER_INLINE = new Set([
 const ALWAYS_INLINE = new Set([
   '__Porffor_object_lookup', '__Porffor_object_lookupEntry', '__Porffor_object_hash', '__Porffor_object_hashAvalanche', '__Porffor_object_underlyingPtr',
   '__Porffor_object_find', '__Porffor_object_shapeFind', '__Porffor_object_shapeDescriptors', '__Porffor_object_valueAt', '__Porffor_object_typeAt',
-  '__Porffor_object_slotFlags', '__Porffor_object_slotValue', '__Porffor_object_slotWrite', '__Porffor_object_slotRead', '__Porffor_object_entryIs', '__Porffor_strcmp'
+  '__Porffor_object_slotFlags', '__Porffor_object_slotValue', '__Porffor_object_slotWrite', '__Porffor_object_slotRead', '__Porffor_object_entryIs', '__Porffor_strcmp', '__Porffor_object_instanceofType'
 ]);
 
 // ryu power of 5 tables: 5^i scaled to 125 bits, and 2^(bits + 124) / 5^i rounded up

@@ -275,6 +275,46 @@ export const __Porffor_object_ordinaryHasInstance = (constr: any, obj: any): boo
   return false;
 };
 
+// instanceof a builtin constructor, proto is 0 if nothing read its prototype
+export const __Porffor_object_instanceofType = (obj: any, type: i32, proto: i32): boolean => {
+  const t: i32 = Porffor.type(obj);
+  if (t == type) {
+    // nothing set on it, or on any other of its type
+    let changed: i32 = 0;
+    if (t == Porffor.TYPES.array) changed = Porffor.IR.loadI32(obj, 12);
+      else Porffor.c`${changed} = (porf_underlying_types[((u32)${t} >> 5) & 7u] & (1u << ((u32)${t} & 31u))) != 0u;`;
+    if (changed == 0) return true;
+  }
+  if (t == Porffor.TYPES.object) if (Porffor.IR.ptr(obj) != 0) if (Porffor.IR.loadU8(obj, 5) == Porffor.TYPES.undefined) return false;
+  return __Porffor_object_instanceofTypeWalk(obj, type, proto);
+};
+
+export const __Porffor_object_instanceofTypeWalk = (obj: any, type: i32, proto: i32): boolean => {
+  if (!Porffor.object.isObject(obj)) return false;
+
+  while (true) {
+    const t: i32 = Porffor.type(obj);
+    let ptr: i32 = Porffor.IR.ptr(obj);
+    if (t != Porffor.TYPES.object) ptr = Porffor.IR.ptr(__Porffor_object_underlyingIfAny(obj));
+
+    let next: i32 = 0;
+    let nextType: i32 = Porffor.TYPES.undefined;
+    if (ptr != 0) {
+      next = Porffor.IR.loadI32(ptr, 8);
+      nextType = Porffor.IR.loadU8(ptr, 5);
+    }
+    if (nextType == Porffor.TYPES.undefined) {
+      if (t == type) return true;
+      if (t == Porffor.TYPES.object) return false;
+      obj = __Porffor_object_getHiddenPrototype(t);
+      next = Porffor.IR.ptr(obj);
+      nextType = Porffor.type(obj);
+    } else obj = Porffor.as(next, nextType);
+
+    if (next == 0) return false;
+    if (Porffor.fastAnd(next == proto, nextType == Porffor.TYPES.object)) return true;
+  }
+};
 
 export const __Object_assign = (target: any, ...sources: any[]): any => {
   target = ecma262.ToObject(target);
