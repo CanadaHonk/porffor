@@ -763,6 +763,11 @@ export function format(urlObject, options) {
   if (options?.fragment === false) href = adaSet(href, 9, '');
   if (options?.search === false) href = adaSet(href, 8, '');
   if (options?.auth === false) href = adaSet(adaSet(href, 2, ''), 3, '');
+  if (options?.unicode && urlObject.hostname !== '') {
+    let host = href.indexOf('//') + 2;
+    if (options.auth !== false && (urlObject.username || urlObject.password)) host = href.indexOf('@', host) + 1;
+    href = href.slice(0, host) + domainToUnicode(urlObject.hostname) + href.slice(host + urlObject.hostname.length);
+  }
   return href;
 }
 
