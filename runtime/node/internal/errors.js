@@ -148,6 +148,7 @@ export const errHttpRequestTimeout = () => make(Error, 'ERR_HTTP_REQUEST_TIMEOUT
 export const errHttpInvalidStatusCode = code => make(RangeError, 'ERR_HTTP_INVALID_STATUS_CODE', `Invalid status code: ${code}`);
 export const errInvalidProtocol = (protocol, expected) => make(TypeError, 'ERR_INVALID_PROTOCOL', `Protocol "${protocol}" not supported. Expected "${expected}"`);
 export const errIpcChannelClosed = () => make(Error, 'ERR_IPC_CHANNEL_CLOSED', 'Channel closed');
+export const errChildProcessStdioMaxBuffer = stdio => make(RangeError, 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', `${stdio} maxBuffer length exceeded`);
 export const errUnknownSignal = signal => make(TypeError, 'ERR_UNKNOWN_SIGNAL', `Unknown signal: ${signal}`);
 export const errInvalidState = (message, Base = Error) => make(Base, 'ERR_INVALID_STATE', `Invalid state: ${message}`);
 export const errIllegalConstructor = () => make(TypeError, 'ERR_ILLEGAL_CONSTRUCTOR', 'Illegal constructor');

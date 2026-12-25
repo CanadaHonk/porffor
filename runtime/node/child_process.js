@@ -9,8 +9,8 @@ import { nextTick } from './internal/loop.js';
 import { setTimeout, clearTimeout } from './timers.js';
 import { pipeSocket } from './net.js';
 import { setupChannel } from './internal/ipc.js';
-import { errInvalidArgValue, errUnknownSignal, abortError } from './internal/errors.js';
-import { validateString } from './internal/validators.js';
+import { errInvalidArgValue, errUnknownSignal, errChildProcessStdioMaxBuffer, abortError } from './internal/errors.js';
+import { validateString, validateNumber } from './internal/validators.js';
 import * as uv from './internal/uv.js';
 
 // a signal name or number -> its number
@@ -436,33 +436,57 @@ export const execFile = (file, args, options, callback) => {
     callback = options;
     options = {};
   }
-  options = { encoding: 'utf8', ...options };
-  const child = spawn(file, args, options);
+  options = { encoding: 'utf8', maxBuffer: 1024 * 1024, killSignal: 'SIGTERM', ...options };
+  validateNumber(options.maxBuffer, 'options.maxBuffer', 0);
+  const child = spawn(file, args, { ...options, timeout: 0 });
   const command = options._command ?? [ file, ...(args ?? []) ].join(' ');
+
+  let error = null, exited = false, killed = false;
+  const destroyOutput = () => {
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+  };
+  const kill = () => {
+    destroyOutput();
+    killed = true;
+    child.kill(options.killSignal);
+  };
+  const timer = options.timeout > 0 ? setTimeout(kill, options.timeout) : null;
 
   // with an encoding the streams give strings
   const encoding = Buffer.isEncoding(options.encoding) && options.encoding !== 'buffer' ? options.encoding : null;
-  const stdout = [], stderr = [];
-  for (const [ stream, chunks ] of [ [ child.stdout, stdout ], [ child.stderr, stderr ] ]) {
-    if (!stream) continue;
+  const collect = (stream, name) => {
+    const chunks = [];
+    if (!stream) return chunks;
     if (encoding) stream.setEncoding(encoding);
-    stream.on('data', chunk => chunks.push(chunk));
-  }
+    let left = options.maxBuffer;
+    stream.on('data', chunk => {
+      const length = encoding ? Buffer.byteLength(chunk, encoding) : chunk.length;
+      if (length > left) {
+        chunk = chunk.slice(0, left);
+        error = errChildProcessStdioMaxBuffer(name);
+        kill();
+      }
+      left -= length;
+      chunks.push(chunk);
+    });
+    return chunks;
+  };
+  const stdout = collect(child.stdout, 'stdout'), stderr = collect(child.stderr, 'stderr');
 
-  let error = null, exited = false;
   const finish = (code, signal) => {
     if (exited) return;
     exited = true;
+    clearTimeout(timer);
     const out = encoding ? stdout.join('') : Buffer.concat(stdout), err = encoding ? stderr.join('') : Buffer.concat(stderr);
     if (!callback) return;
-    if (!error && (code !== 0 || signal !== null)) error = Object.assign(commandFailed(command, err), { code, killed: child.killed, signal });
+    if (!error && (code !== 0 || signal !== null)) error = Object.assign(commandFailed(command, err), { code, killed: child.killed || killed, signal });
     if (error) error.cmd = command;
     callback(error, out, err);
   };
   child.on('error', err => {
     error = err;
-    child.stdout?.destroy();
-    child.stderr?.destroy();
+    destroyOutput();
     finish(null, null);
   });
   child.on('close', finish);
