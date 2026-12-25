@@ -506,48 +506,33 @@ export const __String_prototype_indexOf = function (this: string, searchString: 
   return -1;
 };
 
+// index of the first match from pos, else -1
+export const __Porffor_bytestring_search = (str: any, search: any, pos: i32): i32 => {
+  const len: i32 = str.length;
+  const searchLen: i32 = search.length;
+  if (searchLen > len - pos) return -1;
+  if (searchLen == 0) return pos;
+
+  let out: i32 = -1;
+  Porffor.c`
+    const u8* start = MEM + (u32)${str}.val + 4;
+    const u8* find = MEM + (u32)${search}.val + 4;
+    const u8* last = start + ${len} - ${searchLen};
+    for (const u8* p = start + ${pos}; p <= last && (p = memchr(p, *find, (size_t)(last - p) + 1)) != NULL; p++) {
+      if (memcmp(p, find, (size_t)${searchLen}) == 0) {
+        ${out} = (i32)(p - start);
+        break;
+      }
+    }`;
+  return out;
+};
+
 export const __ByteString_prototype_indexOf = function (this: bytestring, searchString: any, position: any = 0) {
   searchString = ecma262.ToString(searchString);
   if (Porffor.type(searchString) != Porffor.TYPES.bytestring) searchString = __Porffor_string_toLatin1(searchString);
-  position = ecma262.ToIntegerOrInfinity(position);
+  position = __Porffor_string_clampPos(position, this.length);
   if (searchString === undefined) return -1;
-
-  let thisPtr: i32 = Porffor.IR.ptr(this);
-  const searchPtr: i32 = Porffor.IR.ptr(searchString);
-
-  const searchLen: i32 = searchString.length;
-
-  // todo/perf: make position oob handling optional (via pref or fast variant?)
-  const len: i32 = this.length;
-  if (position > 0) {
-    if (position > len) position = len;
-  } else position = 0;
-
-  // longer search than rest: negative end would saturate (i32) and scan all memory
-  if (searchLen > len) return -1;
-
-  const thisPtrEnd: i32 = thisPtr + len - searchLen;
-
-  thisPtr += position;
-
-  while (thisPtr <= thisPtrEnd) {
-    let match: boolean = true;
-    for (let i: i32 = 0; i < searchLen; i++) {
-      let chr: i32 = Porffor.IR.loadU8(thisPtr + i, 4);
-      let expected: i32 = Porffor.IR.loadU8(searchPtr + i, 4);
-
-      if (chr != expected) {
-        match = false;
-        break;
-      }
-    }
-
-    if (match) return thisPtr - Porffor.IR.ptr(this);
-
-    thisPtr++;
-  }
-
-  return -1;
+  return __Porffor_bytestring_search(this, searchString, position);
 };
 
 
@@ -663,43 +648,7 @@ export const __ByteString_prototype_includes = function (this: bytestring, searc
   position = __Porffor_string_clampPos(position, this.length);
   if (Porffor.type(searchString) != Porffor.TYPES.bytestring) searchString = __Porffor_string_toLatin1(searchString);
   if (searchString === undefined) return false;
-
-  let thisPtr: i32 = Porffor.IR.ptr(this);
-  const searchPtr: i32 = Porffor.IR.ptr(searchString);
-
-  const searchLen: i32 = searchString.length;
-
-  // todo/perf: make position oob handling optional (via pref or fast variant?)
-  const len: i32 = this.length;
-  if (position > 0) {
-    if (position > len) position = len;
-  } else position = 0;
-
-  // longer search than rest: negative end would saturate (i32) and scan all memory
-  if (searchLen > len) return false;
-
-  const thisPtrEnd: i32 = thisPtr + len - searchLen;
-
-  thisPtr += position;
-
-  while (thisPtr <= thisPtrEnd) {
-    let match: boolean = true;
-    for (let i: i32 = 0; i < searchLen; i++) {
-      let chr: i32 = Porffor.IR.loadU8(thisPtr + i, 4);
-      let expected: i32 = Porffor.IR.loadU8(searchPtr + i, 4);
-
-      if (chr != expected) {
-        match = false;
-        break;
-      }
-    }
-
-    if (match) return true;
-
-    thisPtr++;
-  }
-
-  return false;
+  return __Porffor_bytestring_search(this, searchString, position) != -1;
 };
 
 
