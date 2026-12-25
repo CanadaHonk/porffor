@@ -144,13 +144,18 @@ export const __Porffor_printNewline = (depth: number): void => {
 };
 
 export const __Porffor_printProperty = (obj: any, key: any, colors: boolean, depth: number): void => {
-  if (Porffor.type(key) == Porffor.TYPES.symbol) __Porffor_printString(Porffor.callThis(__Symbol_prototype_toString, key));
-    else __Porffor_printString(key);
-  Porffor.printStatic(': ');
-
   const target: any = __Porffor_object_underlying(obj);
   const slot: i32 = __Porffor_object_find(target, key, __Porffor_object_hash(key)) - 1;
-  if (__Porffor_object_slotFlags(target, slot) & 0b0001) {
+  const flags: i32 = __Porffor_object_slotFlags(target, slot);
+  const hidden: boolean = (flags & 0b0100) == 0;
+
+  if (hidden) Porffor.printStatic('[');
+  if (Porffor.type(key) == Porffor.TYPES.symbol) __Porffor_printString(Porffor.callThis(__Symbol_prototype_toString, key));
+    else __Porffor_printString(key);
+  if (hidden) Porffor.printStatic(']');
+  Porffor.printStatic(': ');
+
+  if (flags & 0b0001) {
     const get: any = __Porffor_object_slotGetter(target, slot);
     const set: any = __Porffor_object_slotSetter(target, slot);
     if (get === undefined) Porffor.printStatic('[Setter]');
@@ -159,6 +164,44 @@ export const __Porffor_printProperty = (obj: any, key: any, colors: boolean, dep
     return;
   }
   __Porffor_print(__Porffor_object_slotValue(target, slot), colors, depth);
+};
+
+export const __Porffor_printProperties = (obj: any, keys: any[], colors: boolean, depth: number): void => {
+  const len: i32 = keys.length;
+  Porffor.printStatic('{');
+  for (let i: i32 = 0; i < len; i++) {
+    if (i != 0) Porffor.printStatic(',');
+    __Porffor_printNewline(depth + 1);
+    __Porffor_printProperty(obj, keys[i], colors, depth + 1);
+  }
+
+  __Porffor_printNewline(depth);
+  Porffor.printStatic('}');
+};
+
+export const __Porffor_printError = (error: any, colors: boolean, depth: number): void => {
+  const target: any = __Porffor_object_underlying(error);
+  const header: any = Porffor.callThis(__Error_prototype_toString, error);
+  const keys: any[] = Porffor.array.new(4);
+  for (const key of __Porffor_object_ownKeys(target, 0b111)) {
+    // the header has these already
+    if (key === 'name' || key === 'message' || key === 'stack') continue;
+    Porffor.array.fastPush(keys, key);
+  }
+  for (const key of [ 'cause', 'errors' ]) {
+    const slot: i32 = __Porffor_object_find(target, key, __Porffor_object_hash(key));
+    if (slot != 0) if ((__Porffor_object_slotFlags(target, slot - 1) & 0b0100) == 0) Porffor.array.fastPush(keys, key);
+  }
+
+  if (keys.length == 0) {
+    __Porffor_printString(header);
+    return;
+  }
+  if (!__Porffor_printEnter(error)) return;
+  __Porffor_printString(header);
+  Porffor.printStatic(' ');
+  __Porffor_printProperties(error, keys, colors, depth);
+  __Porffor_printLeave();
 };
 
 export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleColors(), depth: number = 0): void => {
@@ -235,8 +278,7 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
       if (arg) {
         // enumerable strings and symbols
         const keys: any[] = __Porffor_object_ownKeys(arg, 0b111);
-        const len: i32 = keys.length;
-        if (len != 0) if (!__Porffor_printEnter(arg)) return;
+        if (keys.length != 0) if (!__Porffor_printEnter(arg)) return;
 
         const name: any = __Porffor_className(arg);
         if (name === undefined) Porffor.printStatic('[Object: null prototype] ');
@@ -244,20 +286,12 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
             __Porffor_printString(name);
             Porffor.printStatic(' ');
           }
-        if (len == 0) {
+        if (keys.length == 0) {
           Porffor.printStatic('{}');
           return;
         }
 
-        Porffor.printStatic('{');
-        for (let i: i32 = 0; i < len; i++) {
-          if (i != 0) Porffor.printStatic(',');
-          __Porffor_printNewline(depth + 1);
-          __Porffor_printProperty(arg, keys[i], colors, depth + 1);
-        }
-
-        __Porffor_printNewline(depth);
-        Porffor.printStatic('}');
+        __Porffor_printProperties(arg, keys, colors, depth);
         __Porffor_printLeave();
       } else {
         if (colors) Porffor.printStatic('\x1b[1m'); // bold
@@ -439,7 +473,7 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
     case Porffor.TYPES.evalerror:
     case Porffor.TYPES.urierror:
     case Porffor.TYPES.suppressederror:
-      __Porffor_printString(Porffor.callThis(__Error_prototype_toString, arg));
+      __Porffor_printError(arg, colors, depth);
       return;
 
     // new String(x) and proxies don't mark their types used
