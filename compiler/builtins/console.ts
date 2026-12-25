@@ -263,7 +263,8 @@ export const __Porffor_print = (arg: any, colors: boolean = __Porffor_consoleCol
 
     case Porffor.TYPES.date:
       if (colors) Porffor.printStatic('\x1b[35m'); // purple
-      __Porffor_printString(Porffor.callThis(__Date_prototype_toISOString, arg));
+      if (Number.isNaN(Porffor.callThis(__Date_prototype_getTime, arg))) Porffor.printStatic('Invalid Date');
+        else __Porffor_printString(Porffor.callThis(__Date_prototype_toISOString, arg));
       if (colors) Porffor.printStatic('\x1b[0m');
       return;
 
