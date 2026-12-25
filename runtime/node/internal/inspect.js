@@ -5,7 +5,7 @@ import { setInspect } from './errors.js';
 const customInspect = Symbol.for('nodejs.util.inspect.custom');
 
 const defaultOptions = {
-  showHidden: false, depth: 2, colors: false, customInspect: true, maxArrayLength: 100, maxStringLength: 10000, breakLength: 80, compact: 3, sorted: false, getters: false
+  showHidden: false, depth: 2, colors: false, customInspect: true, maxArrayLength: 100, maxStringLength: 10000, breakLength: 80, compact: 3, sorted: false, getters: false, numericSeparator: false
 };
 
 const styles = Object.assign(Object.create(null), {
@@ -70,7 +70,19 @@ const strEscape = str => {
   return quote + out + str.slice(last) + quote;
 };
 
-const formatNumber = (fn, number) => fn(Object.is(number, -0) ? '-0' : `${number}`, 'number');
+const separateThousands = digits => digits.replace(/\B(?=(\d{3})+$)/g, '_');
+
+const formatNumber = (fn, number, numericSeparator) => {
+  let str = Object.is(number, -0) ? '-0' : `${number}`;
+  if (numericSeparator && Number.isFinite(number) && !str.includes('e')) {
+    const [ integer, fraction ] = str.split('.');
+    str = separateThousands(integer);
+    if (fraction !== undefined) str += `.${fraction.replace(/\d{3}(?=\d)/g, '$&_')}`;
+  }
+  return fn(str, 'number');
+};
+
+const formatBigInt = (fn, bigint, numericSeparator) => fn(`${numericSeparator ? separateThousands(`${bigint}`) : bigint}n`, 'bigint');
 
 const formatPrimitive = (fn, value, ctx) => {
   switch (typeof value) {
@@ -87,8 +99,8 @@ const formatPrimitive = (fn, value, ctx) => {
       }
       return fn(strEscape(value), 'string') + trailer;
     }
-    case 'number': return formatNumber(fn, value);
-    case 'bigint': return fn(`${value}n`, 'bigint');
+    case 'number': return formatNumber(fn, value, ctx.numericSeparator);
+    case 'bigint': return formatBigInt(fn, value, ctx.numericSeparator);
     case 'boolean': return fn(`${value}`, 'boolean');
     case 'undefined': return fn('undefined', 'undefined');
   }
@@ -533,7 +545,7 @@ const hasBuiltInToString = value => {
 };
 
 const formatWithOptionsInternal = (inspectOptions, args) => {
-  const first = args[0];
+  const first = args[0], numericSeparator = inspectOptions?.numericSeparator ?? currentDefaults.numericSeparator;
   let a = 0, str = '', join = '';
   if (typeof first === 'string') {
     if (args.length === 1) return first;
@@ -545,8 +557,8 @@ const formatWithOptionsInternal = (inspectOptions, args) => {
         switch (nextChar) {
           case 's': {
             const arg = args[++a];
-            if (typeof arg === 'number') tempStr = formatNumber(stylizeNoColor, arg);
-              else if (typeof arg === 'bigint') tempStr = `${arg}n`;
+            if (typeof arg === 'number') tempStr = formatNumber(stylizeNoColor, arg, numericSeparator);
+              else if (typeof arg === 'bigint') tempStr = formatBigInt(stylizeNoColor, arg, numericSeparator);
               else if (typeof arg !== 'object' || arg === null || !hasBuiltInToString(arg)) tempStr = String(arg);
               else tempStr = inspect(arg, { ...inspectOptions, depth: 0, colors: false, compact: 3 });
             break;
@@ -561,9 +573,9 @@ const formatWithOptionsInternal = (inspectOptions, args) => {
             break;
           case 'd': case 'i': case 'f': {
             const arg = args[++a];
-            if (typeof arg === 'bigint' && nextChar !== 'f') tempStr = `${arg}n`;
+            if (typeof arg === 'bigint' && nextChar !== 'f') tempStr = formatBigInt(stylizeNoColor, arg, numericSeparator);
               else if (typeof arg === 'symbol') tempStr = 'NaN';
-              else tempStr = formatNumber(stylizeNoColor, nextChar === 'd' ? Number(arg) : nextChar === 'i' ? parseInt(arg) : parseFloat(arg));
+              else tempStr = formatNumber(stylizeNoColor, nextChar === 'd' ? Number(arg) : nextChar === 'i' ? parseInt(arg) : parseFloat(arg), numericSeparator);
             break;
           }
           case 'O':
