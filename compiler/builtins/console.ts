@@ -641,20 +641,9 @@ export const __console_trace = (...args: any[]): void => {
 
 export const __console_assert = (assertion: any, ...args: any[]): void => {
   if (assertion) return;
-
-  __Porffor_consoleIndent();
-  Porffor.printStatic('Assertion failed');
-  if (args.length != 0) {
-    Porffor.printStatic(': ');
-  }
-
-  const argLen: i32 = args.length - 1;
-  for (let i: i32 = 0; i <= argLen; i++) {
-    __Porffor_consolePrint(args[i]);
-    if (i != argLen) Porffor.printStatic(' ');
-  }
-
-  Porffor.printStatic('\n');
+  if (Porffor.fastOr(Porffor.type(args[0]) == Porffor.TYPES.bytestring, Porffor.type(args[0]) == Porffor.TYPES.string)) args[0] = 'Assertion failed: ' + args[0];
+    else args.unshift('Assertion failed');
+  __Porffor_consolePrintErr(args);
 };
 
 export const __Porffor_dirObject = (obj: any, colors: boolean, showHidden: boolean): void => {
