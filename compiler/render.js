@@ -2641,6 +2641,7 @@ ${st}i32 porf_gc_native_root_add(f64 value, i32 type) { (void)value; (void)type;
 ${st}void porf_gc_native_root_remove(i32 slot) { (void)slot; }
 ${st}void porf_weak_keep(u32 ref) { (void)ref; }
 ${st}void porf_weak_job_end(void) {}
+${st}u32 porf_finalization_take(void) { return 0; }
 ${st}void porf_gc_collect(int minor) { (void)minor; }
 
 `;
@@ -2781,7 +2782,8 @@ struct porf_gc_weak_list {
   u32* items;
   i32 len, cap;
 };
-static struct porf_gc_weak_list porf_gc_weakrefs = {0};
+// dead registries can still have callbacks to run
+static struct porf_gc_weak_list porf_gc_weakrefs = {0}, porf_gc_registries = {0}, porf_gc_dead_registries = {0};
 static void porf_gc_weak_push(struct porf_gc_weak_list* list, u32 body) {
   if (list->len == list->cap) {
     list->cap = list->cap == 0 ? 64 : list->cap * 2;
@@ -2823,6 +2825,7 @@ static void porf_gc_compact_underlying_stores(void);
 static void porf_gc_mark_coro_roots(void);
 static void porf_gc_scan_kind_block(i32 body);
 static void porf_gc_mark_weak_array(i32 arr);
+static void porf_gc_scan_registry(i32 body);
 static void porf_gc_scan_body(i32 body, i32 type);
 static void porf_gc_scan_object_entries_range(i32 entries, u32 from, u32 to);
 static void porf_gc_scan_object_values_range(i32 values, u32 from, u32 to);
@@ -3866,6 +3869,9 @@ weakmap_seen:
     case ${TYPES.weakref}:
       porf_gc_weak_push(&porf_gc_weakrefs, (u32)body);
       break;
+    case ${TYPES.finalizationregistry}:
+      porf_gc_scan_registry(body);
+      break;
     case ${TYPES.symbol}: {
       const jsval v = porf_unpack(*(jsbits*)(MEM + body));
       porf_gc_mark_js(v.val, v.type);
@@ -3881,8 +3887,7 @@ weakmap_seen:
     case ${TYPES.urierror}:
     case ${TYPES.suppressederror}:
     case ${TYPES.disposablestack}:
-    case ${TYPES.asyncdisposablestack}:
-    case ${TYPES.finalizationregistry}: {
+    case ${TYPES.asyncdisposablestack}: {
       const jsval v = porf_unpack(*(jsbits*)(MEM + body));
       porf_gc_mark_js(v.val, v.type);
       break;
@@ -4418,11 +4423,50 @@ static void porf_gc_clear_weakrefs(void) {
   }
 }
 
+// minor gcs start at the first cell that may be young
+static inline u32 porf_gc_registry_from(i32 body) {
+  return porf_gc_minor_mode ? *(u32*)(MEM + body + 4) : 1u;
+}
+static void porf_gc_scan_registry(i32 body) {
+  const i32 cells = *(u32*)(MEM + body);
+  porf_gc_mark_weak_array(cells);
+  u32 len = 0;
+  const jsbits* const entries = (const jsbits*)(MEM + porf_gc_array_entries_shallow(cells, &len));
+  porf_gc_mark_jsbits(entries[0]);
+  for (u32 i = porf_gc_registry_from(body); i < len; i += 3u) porf_gc_mark_jsbits(entries[i + 1u]);
+  porf_gc_weak_push(&porf_gc_registries, (u32)body);
+}
+static void porf_gc_sweep_registries(void) {
+  for (i32 r = 0; r < porf_gc_registries.len; r++) {
+    const i32 body = (i32)porf_gc_registries.items[r];
+    u32 len = 0;
+    jsbits* const entries = (jsbits*)(MEM + porf_gc_array_entries_shallow(*(u32*)(MEM + body), &len));
+    int dead = 0;
+    for (u32 i = porf_gc_registry_from(body); i < len; i += 3u) {
+      if (entries[i] == 0xffffffffffffffffull) continue;
+      if (!porf_gc_weak_alive(porf_unpack(entries[i + 2u]))) entries[i + 2u] = JV_UNDEFINED_BITS;
+      if (porf_gc_weak_alive(porf_unpack(entries[i]))) continue;
+      entries[i] = 0xffffffffffffffffull;
+      dead = 1;
+    }
+    if (dead) porf_gc_weak_push(&porf_gc_dead_registries, (u32)body);
+    *(u32*)(MEM + body + 4) = len;
+  }
+}
+static void porf_gc_mark_dead_registries(void) {
+  for (i32 i = 0; i < porf_gc_dead_registries.len; i++) porf_gc_mark_js((f64)porf_gc_dead_registries.items[i], ${TYPES.finalizationregistry});
+}
+// a registry with cells to clean up, 0 when there are none
+${st}u32 porf_finalization_take(void) {
+  return porf_gc_dead_registries.len == 0 ? 0u : porf_gc_dead_registries.items[--porf_gc_dead_registries.len];
+}
+
 // weakmap values and underlying objects can each make the other reachable
 static void porf_gc_process_weakmaps(void) {
   while (porf_gc_mark_weakmap_values_once() | porf_gc_mark_underlying_stores()) porf_gc_drain_mark_queue();
   porf_gc_sweep_weakmaps();
   porf_gc_clear_weakrefs();
+  porf_gc_sweep_registries();
   porf_gc_compact_underlying_stores();
 }
 
@@ -4806,9 +4850,11 @@ ${st}void porf_gc_collect(int minor) {
   porf_gc_mark_queue_len = 0;
   porf_gc_weakmaps_len = 0;
   porf_gc_weakrefs.len = 0;
+  porf_gc_registries.len = 0;
   porf_gc_boxed_marks_len = 0;
   porf_gc_mark_native_roots();
   porf_gc_mark_weak_kept();
+  porf_gc_mark_dead_registries();
   porf_gc_mark_cons_roots();
   porf_gc_mark_js(porf_exception.val, porf_exception.type);
   porf_gc_mark_js(porf_iter_open.val, porf_iter_open.type);

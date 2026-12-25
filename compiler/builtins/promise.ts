@@ -319,6 +319,9 @@ export const __Porffor_promise_runReactions = (): void => {
 
 export const __Porffor_promise_runJobs = (): void => {
   __Porffor_promise_runReactions();
+  if (Porffor.comptime.flag`hasFunc.FinalizationRegistry`) {
+    if (__Porffor_finalization_run()) __Porffor_promise_runReactions();
+  }
 
   while (pendingRejections.length > 0) {
     const hooked: boolean = Porffor.type(rejectionHook) == Porffor.TYPES.function;
