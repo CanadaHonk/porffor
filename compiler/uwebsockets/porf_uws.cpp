@@ -404,6 +404,10 @@ int porf_uws_app_new(void *uv_loop, int buffer_bodies, int ssl) {
 void *porf_uws_ssl_ctx(int app) {
   return ((uWS::SSLApp *)apps[app].app)->getNativeHandle();
 }
+
+void *porf_uws_ssl(int conn) {
+  return us_socket_get_native_handle(1, conns[conn].s);
+}
 #endif
 
 // the header size limit, shared by all servers

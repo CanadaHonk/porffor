@@ -627,7 +627,7 @@ export const _storeHttpOptions = (server, options, requestListener) => {
   server.requireHostHeader = options.requireHostHeader ?? true;
   server.httpAllowHalfOpen = false;
   server.timeout = 0;
-  server._secure = false;
+  server._Socket = _ServerSocket;
   server._app = -1;
   server._listen = null;
   server._closing = false;
@@ -739,7 +739,7 @@ S.unref = function () {
 };
 
 S._uwsConnection = function (conn) {
-  const socket = new ServerSocket(this, conn);
+  const socket = new this._Socket(this, conn);
   this._sockets.add(socket);
   if (this.timeout) socket.setTimeout(this.timeout);
   this.emit('connection', socket);
@@ -898,7 +898,7 @@ function socketOnTimeout(socket) {
 }
 
 // a uWebSockets connection: what handlers see as req.socket and res.socket, and what 'connection' gives
-class ServerSocket extends EventEmitter {
+export class _ServerSocket extends EventEmitter {
   constructor(server, conn) {
     super();
     this.server = server;
@@ -915,7 +915,6 @@ class ServerSocket extends EventEmitter {
     this.timeout = 0;
     this.bytesRead = 0;
     this.bytesWritten = 0;
-    if (server._secure) this.encrypted = this._secureEstablished = true;
     uws.ownConn(conn, this);
   }
 
@@ -1008,7 +1007,7 @@ class ServerSocket extends EventEmitter {
   }
 }
 
-const K = ServerSocket.prototype;
+const K = _ServerSocket.prototype;
 K.destroySoon = K.end;
 for (const name of [ 'setNoDelay', 'setKeepAlive', 'ref', 'unref', 'cork', 'uncork' ]) K[name] = function () { return this; };
 

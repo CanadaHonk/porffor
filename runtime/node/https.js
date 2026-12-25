@@ -54,6 +54,23 @@ export const get = (input, options, callback) => {
   return req;
 };
 
+class SecureServerSocket extends http._ServerSocket {
+  constructor(server, conn) {
+    super(server, conn);
+    this.encrypted = true;
+    this.authorized = false;
+    this.authorizationError = null;
+    this._secureEstablished = false;
+    this._ssl = 0;
+  }
+
+  _forget() {
+    super._forget();
+    this._ssl = 0;
+  }
+}
+for (const name of [ 'getPeerCertificate', 'getProtocol', 'getCipher' ]) SecureServerSocket.prototype[name] = tls.TLSSocket.prototype[name];
+
 // http's server over tls: node makes it a tls.Server with http.Server's methods
 export function Server(options, requestListener) {
   if (!(this instanceof Server)) return new Server(options, requestListener);
@@ -64,7 +81,9 @@ export function Server(options, requestListener) {
   options ??= {};
   EventEmitter.call(this);
   http._storeHttpOptions(this, options, requestListener);
-  this._secure = true;
+  this.requestCert = options.requestCert === true;
+  this.rejectUnauthorized = options.rejectUnauthorized !== false;
+  this._Socket = SecureServerSocket;
   this._app = uwsSsl.createApp(this, options);
 }
 Object.setPrototypeOf(Server.prototype, tls.Server.prototype);
@@ -73,6 +92,16 @@ Object.setPrototypeOf(Server, tls.Server);
 for (const name of Object.getOwnPropertyNames(http.Server.prototype)) {
   if (name !== 'constructor') Object.defineProperty(Server.prototype, name, Object.getOwnPropertyDescriptor(http.Server.prototype, name));
 }
+
+// the handshake is done by a connection's first request
+Server.prototype._uwsRequest = function (socket, ...args) {
+  if (!socket._secureEstablished) {
+    socket._ssl = uwsSsl.sslOf(socket._conn);
+    socket._secureEstablished = true;
+    if (this.requestCert) tls._authorize(socket);
+  }
+  http.Server.prototype._uwsRequest.call(this, socket, ...args);
+};
 
 export const createServer = (options, requestListener) => new Server(options, requestListener);
 

@@ -108,7 +108,6 @@ const ctxNew = () => {
   SSL_CTX *c = SSL_CTX_new(TLS_method());
   SSL_CTX_set_mode(c, SSL_MODE_RELEASE_BUFFERS);
   SSL_CTX_set_alpn_select_cb(c, porf_tls_alpn_select, NULL);
-  SSL_CTX_set_session_id_context(c, (const unsigned char*)"porffor", 7);
   ${ctx} = (f64)(u64)c;
 }`;
   return ctx;
@@ -119,6 +118,7 @@ const ctxVersions = (ctx, server, min, max, secureOptions) => {
   SSL_CTX *c = (SSL_CTX*)(u64)porf_jv_val(${ctx});
   SSL_CTX_set_min_proto_version(c, (i32)porf_jv_val(${min}));
   SSL_CTX_set_max_proto_version(c, (i32)porf_jv_val(${max}));
+  SSL_CTX_set_session_id_context(c, (const unsigned char*)"porffor", 7);
   SSL_CTX_set_options(c, SSL_OP_NO_COMPRESSION | (u64)porf_jv_val(${secureOptions}) | (porf_jv_val(${server}) ? SSL_OP_CIPHER_SERVER_PREFERENCE : 0));
 }`;
 };
@@ -234,6 +234,12 @@ const connNew = (ctx, server, requestCert, rejectUnauthorized, servername, alpn)
   return conn;
 };
 
+const connSsl = conn => {
+  let ssl = 0;
+  Porffor.c`${ssl} = (f64)(u64)((porf_tls*)(u64)porf_jv_val(${conn}))->ssl;`;
+  return ssl;
+};
+
 const connFree = conn => {
   Porffor.c`{
   porf_tls *t = (porf_tls*)(u64)porf_jv_val(${conn});
@@ -326,18 +332,19 @@ const connShutdown = conn => {
 };
 
 // the verify error code, 0 when verified: a peer without a certificate isn't
-const connVerify = conn => {
+const sslVerify = ssl => {
   let code = 0;
   Porffor.c`{
-  SSL *ssl = ((porf_tls*)(u64)porf_jv_val(${conn}))->ssl;
-  X509 *peer = SSL_get1_peer_certificate(ssl);
-  ${code} = peer ? SSL_get_verify_result(ssl) : X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT;
+  SSL *s = (SSL*)(u64)porf_jv_val(${ssl});
+  X509 *peer = SSL_get1_peer_certificate(s);
+  ${code} = peer ? SSL_get_verify_result(s) : X509_V_ERR_UNABLE_TO_GET_ISSUER_CERT;
   X509_free(peer);
 }`;
   return code;
 };
 
-const verifyError = code => {
+const verifyError = ssl => {
+  const code = sslVerify(ssl);
   if (code === 0) return null;
   let message;
   Porffor.c`{
@@ -348,34 +355,34 @@ const verifyError = code => {
 };
 
 // 0 alpn, 1 protocol, 2 cipher name, 3 cipher standard name, 4 cipher version; null when none
-const connInfo = (conn, which) => {
+const sslInfo = (ssl, which) => {
   let out = null;
   Porffor.c`{
-  SSL *ssl = ((porf_tls*)(u64)porf_jv_val(${conn}))->ssl;
-  const SSL_CIPHER *c = SSL_get_current_cipher(ssl);
-  const char *s = NULL;
+  SSL *s = (SSL*)(u64)porf_jv_val(${ssl});
+  const SSL_CIPHER *c = SSL_get_current_cipher(s);
+  const char *text = NULL;
   const unsigned char *alpn;
   unsigned int len = 0;
   switch ((i32)porf_jv_val(${which})) {
     case 0:
-      SSL_get0_alpn_selected(ssl, &alpn, &len);
+      SSL_get0_alpn_selected(s, &alpn, &len);
       if (len) ${out} = porf_bstr_of((const char*)alpn, len);
       break;
-    case 1: s = SSL_get_version(ssl); break;
-    case 2: s = c ? SSL_CIPHER_get_name(c) : NULL; break;
-    case 3: s = c ? SSL_CIPHER_standard_name(c) : NULL; break;
-    case 4: s = c ? SSL_CIPHER_get_version(c) : NULL; break;
+    case 1: text = SSL_get_version(s); break;
+    case 2: text = c ? SSL_CIPHER_get_name(c) : NULL; break;
+    case 3: text = c ? SSL_CIPHER_standard_name(c) : NULL; break;
+    case 4: text = c ? SSL_CIPHER_get_version(c) : NULL; break;
   }
-  if (s) ${out} = porf_bstr_of(s, strlen(s));
+  if (text) ${out} = porf_bstr_of(text, strlen(text));
 }`;
   return out;
 };
 
 // the peer's certificate as der, null when it sent none
-const connPeerCert = conn => {
+const sslPeerCert = ssl => {
   let p = 0, n = 0;
   Porffor.c`{
-  X509 *peer = SSL_get1_peer_certificate(((porf_tls*)(u64)porf_jv_val(${conn}))->ssl);
+  X509 *peer = SSL_get1_peer_certificate((SSL*)(u64)porf_jv_val(${ssl}));
   unsigned char *der = NULL;
   const i32 len = peer ? i2d_X509(peer, &der) : 0;
   if (len > 0) {
@@ -437,6 +444,7 @@ export function TLSSocket(socket, options) {
   const ctx = options.context ?? contextOf(options, server);
   this._conn = connNew(ctx, server ? 1 : 0, options.requestCert ? 1 : 0, options.rejectUnauthorized ? 1 : 0, server ? undefined : options.servername || undefined,
     options.ALPNProtocols ? alpnWire(options.ALPNProtocols) : undefined);
+  this._ssl = connSsl(this._conn);
   if (!options.context) ctxFree(ctx);
   // node's server sockets always have an error listener, so their errors never go uncaught
   if (server) this.on('error', () => {});
@@ -470,7 +478,7 @@ T._cycle = function () {
     if (status === 0) return;
     this._secureEstablished = true;
     this.secureConnecting = false;
-    this.alpnProtocol = connInfo(this._conn, 0) ?? false;
+    this.alpnProtocol = sslInfo(this._ssl, 0) ?? false;
     if (this._tlsOptions.isServer) onServerSecure(this);
       else onClientSecure(this);
     if (!this._conn) return;
@@ -570,25 +578,25 @@ T._destroy = function (err, callback) {
   this._pendingWrite = null;
   clearTimeout(this._timer);
   if (this._conn) connFree(this._conn);
-  this._conn = 0;
+  this._conn = this._ssl = 0;
   callback(err);
   this._parent.destroy();
   nextTick(() => this.emit('close', !!err));
 };
 
 T.getPeerCertificate = function () {
-  if (!this._conn) return null;
-  const der = connPeerCert(this._conn);
+  if (!this._ssl) return null;
+  const der = sslPeerCert(this._ssl);
   return der ? peerCertificate(der) : {};
 };
 
 T.getProtocol = function () {
-  return this._conn ? connInfo(this._conn, 1) : null;
+  return this._ssl ? sslInfo(this._ssl, 1) : null;
 };
 
 T.getCipher = function () {
-  if (!this._conn) return undefined;
-  return { name: connInfo(this._conn, 2), standardName: connInfo(this._conn, 3), version: connInfo(this._conn, 4) };
+  if (!this._ssl) return undefined;
+  return { name: sslInfo(this._ssl, 2), standardName: sslInfo(this._ssl, 3), version: sslInfo(this._ssl, 4) };
 };
 
 for (const name of [ 'setNoDelay', 'setKeepAlive', 'ref', 'unref' ]) {
@@ -608,10 +616,10 @@ for (const name of [ 'remoteAddress', 'remoteFamily', 'remotePort', 'localAddres
 
 function onClientSecure(socket) {
   const options = socket._tlsOptions;
-  let err = verifyError(connVerify(socket._conn));
+  let err = verifyError(socket._ssl);
   if (!err) {
     const hostname = options.servername || options.host || 'localhost';
-    err = options.checkServerIdentity ? options.checkServerIdentity(hostname, socket.getPeerCertificate()) : checkIdentity(hostname, connPeerCert(socket._conn));
+    err = options.checkServerIdentity ? options.checkServerIdentity(hostname, socket.getPeerCertificate()) : checkIdentity(hostname, sslPeerCert(socket._ssl));
   }
   if (err) {
     socket.authorizationError = err.code || err.message;
@@ -621,14 +629,18 @@ function onClientSecure(socket) {
   socket.emit('secureConnect');
 }
 
+// a server's view of its client's certificate
+export const _authorize = socket => {
+  const err = verifyError(socket._ssl);
+  if (err) socket.authorizationError = err.code;
+    else socket.authorized = true;
+};
+
 function onServerSecure(socket) {
   socket.setTimeout(0, onHandshakeTimeout);
   if (socket._tlsOptions.requestCert) {
-    const err = verifyError(connVerify(socket._conn));
-    if (err) {
-      socket.authorizationError = err.code;
-      if (socket._tlsOptions.rejectUnauthorized) return socket.destroy();
-    } else socket.authorized = true;
+    _authorize(socket);
+    if (!socket.authorized && socket._tlsOptions.rejectUnauthorized) return socket.destroy();
   }
   socket.emit('secure');
   socket.server.emit('secureConnection', socket);
