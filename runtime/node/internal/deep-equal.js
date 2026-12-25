@@ -1,5 +1,6 @@
 // node's deep equality: loose compares with ==, strict with Object.is and prototypes
 import * as types from '../util/types.js';
+import { compareAt } from './bytes.js';
 
 const isEnumerable = (obj, key) => Object.prototype.propertyIsEnumerable.call(obj, key);
 const isIndex = key => /^(0|[1-9][0-9]*)$/.test(key) && +key < 2 ** 32 - 1;
@@ -12,13 +13,7 @@ const ownKeys = (obj, strict, skipIndices) => {
   return keys;
 };
 
-const sameBytes = (a, b) => {
-  if (a.byteLength !== b.byteLength) return false;
-  for (let i = 0; i < a.byteLength; i++) {
-    if (a[i] !== b[i]) return false;
-  }
-  return true;
-};
+const sameBytes = (a, b) => a.length === b.length && compareAt(a, 0, b, 0, a.length) === 0;
 const viewBytes = view => new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
 
 const innerDeepEqual = (a, b, strict, memos) => {

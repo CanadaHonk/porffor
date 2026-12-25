@@ -238,6 +238,13 @@ export const freeStrings = arr => {
 }`;
 };
 
+// memcmp of n bytes at each offset
+export const compareAt = (a, aStart, b, bStart, n) => {
+  let out = 0;
+  Porffor.c`${out} = memcmp(porf_node_u8(${a}) + (size_t)porf_jv_val(${aStart}), porf_node_u8(${b}) + (size_t)porf_jv_val(${bStart}), (size_t)porf_jv_val(${n}));`;
+  return out;
+};
+
 // first match of needle in haystack from start, walking back when not forward, -1 for none
 export const findBytes = (haystack, length, needle, needleLength, start, forward, step) => {
   let at = -1;

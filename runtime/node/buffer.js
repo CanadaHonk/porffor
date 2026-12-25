@@ -1,4 +1,4 @@
-import { encodeUtf8, encodeLatin1, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes } from './internal/bytes.js';
+import { encodeUtf8, encodeLatin1, utf8Length, utf8DecodedLength, decodeUtf8, decodeLatin1, decodeAscii, decodeUtf16le, normalizeEncoding, isUtf8Bytes, findBytes, compareAt } from './internal/bytes.js';
 import { errBufferOutOfBounds, errInvalidArgType, errInvalidBufferSize, errInvalidArgValue, errOutOfRange, errStringTooLong, errUnknownEncoding } from './internal/errors.js';
 import { validateInteger, validateNumber, validateString } from './internal/validators.js';
 import { Blob, File } from './internal/blob.js';
@@ -208,13 +208,16 @@ Buffer.isBuffer = function isBuffer(b) {
 
 const compareBytes = (a, aStart, aEnd, b, bStart, bEnd) => {
   const n = Math.min(aEnd - aStart, bEnd - bStart);
-  for (let i = 0; i < n; i++) {
-    if (a[aStart + i] !== b[bStart + i]) return a[aStart + i] < b[bStart + i] ? -1 : 1;
-  }
-  return aEnd - aStart > bEnd - bStart ? 1 : aEnd - aStart < bEnd - bStart ? -1 : 0;
+  return Math.sign(compareAt(a, aStart, b, bStart, n) || (aEnd - aStart) - (bEnd - bStart));
+};
+
+const validateBytes = (value, name) => {
+  if (!(value instanceof Uint8Array)) throw errInvalidArgType(name, [ 'Buffer', 'Uint8Array' ], value);
 };
 
 Buffer.compare = function compare(buf1, buf2) {
+  validateBytes(buf1, 'buf1');
+  validateBytes(buf2, 'buf2');
   return compareBytes(buf1, 0, buf1.length, buf2, 0, buf2.length);
 };
 
@@ -292,7 +295,8 @@ proto.toString = function toString(encoding, start, end) {
 };
 
 proto.equals = function equals(otherBuffer) {
-  return this === otherBuffer || compareBytes(this, 0, this.length, otherBuffer, 0, otherBuffer.length) === 0;
+  validateBytes(otherBuffer, 'otherBuffer');
+  return this.length === otherBuffer.length && compareAt(this, 0, otherBuffer, 0, this.length) === 0;
 };
 
 let INSPECT_MAX_BYTES = 50;
@@ -303,10 +307,15 @@ proto[Symbol.for('nodejs.util.inspect.custom')] = function inspect() {
   return `<${this.constructor.name} ${str}>`;
 };
 
-proto.compare = function compare(target, targetStart = 0, targetEnd = target.length, sourceStart = 0, sourceEnd = this.length) {
+proto.compare = function compare(target, targetStart = 0, targetEnd = target?.length, sourceStart = 0, sourceEnd = this.length) {
+  validateBytes(target, 'target');
+  validateOffset(targetStart, 'targetStart');
+  validateOffset(targetEnd, 'targetEnd', 0, target.length);
+  validateOffset(sourceStart, 'sourceStart');
+  validateOffset(sourceEnd, 'sourceEnd', 0, this.length);
   if (sourceStart >= sourceEnd) return targetStart >= targetEnd ? 0 : -1;
   if (targetStart >= targetEnd) return 1;
-  return compareBytes(this, sourceStart, Math.min(sourceEnd, this.length), target, targetStart, Math.min(targetEnd, target.length));
+  return compareBytes(this, sourceStart, sourceEnd, target, targetStart, targetEnd);
 };
 
 // node's IndexOfOffset: where a search of needleLength bytes starts, -1 for none
