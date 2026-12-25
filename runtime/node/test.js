@@ -193,7 +193,9 @@ class TestContext extends SuiteContext {
     this._test.hooks.afterEach.push(fn);
   }
 
-  runOnly() {}
+  runOnly(value) {
+    this._test.runOnly = !!value;
+  }
 }
 
 const normalize = (name, options, fn) => {
@@ -237,7 +239,9 @@ class Test {
     this.beforeRuns = [];
     this.diagnostics = [];
     this.result = null;
-    this.only = options.only ?? parent?.only;
+    this.only = options.only ?? (parent?.only && !parent.runOnly);
+    this.runOnly = false;
+    this.filtered = parent?.runOnly;
     this.todo = !!options.todo;
     this.message = typeof options.todo === 'string' ? options.todo : typeof options.skip === 'string' ? options.skip : undefined;
     this.error = null;
@@ -310,7 +314,7 @@ class Test {
 
   async run() {
     this.started = performance.now();
-    const skip = this.options.skip || (onlyMode && !this.only && !this.hasOnly());
+    const skip = this.options.skip || ((onlyMode || this.filtered) && !this.only && !this.hasOnly());
     if (skip) {
       this.result = 'skip';
       this.pending.length = 0;
