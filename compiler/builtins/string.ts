@@ -367,6 +367,20 @@ export const __Porffor_string_searchArg = (searchString: any): any => {
   return ecma262.ToString(searchString);
 };
 
+// a utf-16 string as latin-1, undefined if a char does not fit
+export const __Porffor_string_toLatin1 = (str: string): any => {
+  const len: i32 = str.length;
+  const out: bytestring = Porffor.malloc(6 + len);
+  for (let i: i32 = 0; i < len; i++) {
+    const c: i32 = Porffor.IR.loadU16(Porffor.IR.ptr(str) + i * 2, 4);
+    if (c > 0xff) return undefined;
+    Porffor.IR.storeU8(Porffor.IR.ptr(out) + i, 4, c);
+  }
+
+  out.length = len;
+  return out;
+};
+
 export const __Porffor_string_clampPos = (pos: any, len: i32): i32 => {
   const n: number = ecma262.ToIntegerOrInfinity(pos);
   if (n <= 0) return 0;
@@ -395,7 +409,8 @@ export const __ByteString_prototype_startsWith = function (this: bytestring, sea
   searchString = __Porffor_string_searchArg(searchString);
   const len: i32 = this.length;
   const start: i32 = __Porffor_string_clampPos(position, len);
-  if (Porffor.type(searchString) != Porffor.TYPES.bytestring) return Porffor.callThis(__String_prototype_startsWith, Porffor.bytestringToString(this), searchString, start);
+  if (Porffor.type(searchString) != Porffor.TYPES.bytestring) searchString = __Porffor_string_toLatin1(searchString);
+  if (searchString === undefined) return false;
 
   const searchLen: i32 = searchString.length;
   if (searchLen > len - start) return false;
@@ -430,7 +445,8 @@ export const __ByteString_prototype_endsWith = function (this: bytestring, searc
   searchString = __Porffor_string_searchArg(searchString);
   const len: i32 = this.length;
   const end: i32 = endPosition === undefined ? len : __Porffor_string_clampPos(endPosition, len);
-  if (Porffor.type(searchString) != Porffor.TYPES.bytestring) return Porffor.callThis(__String_prototype_endsWith, Porffor.bytestringToString(this), searchString, end);
+  if (Porffor.type(searchString) != Porffor.TYPES.bytestring) searchString = __Porffor_string_toLatin1(searchString);
+  if (searchString === undefined) return false;
 
   const searchLen: i32 = searchString.length;
   const start: i32 = end - searchLen;
@@ -492,10 +508,9 @@ export const __String_prototype_indexOf = function (this: string, searchString: 
 
 export const __ByteString_prototype_indexOf = function (this: bytestring, searchString: any, position: any = 0) {
   searchString = ecma262.ToString(searchString);
-  if (Porffor.type(searchString) != Porffor.TYPES.bytestring) {
-    return Porffor.callThis(__String_prototype_indexOf, Porffor.bytestringToString(this), searchString, position);
-  }
+  if (Porffor.type(searchString) != Porffor.TYPES.bytestring) searchString = __Porffor_string_toLatin1(searchString);
   position = ecma262.ToIntegerOrInfinity(position);
+  if (searchString === undefined) return -1;
 
   let thisPtr: i32 = Porffor.IR.ptr(this);
   const searchPtr: i32 = Porffor.IR.ptr(searchString);
@@ -572,7 +587,8 @@ export const __String_prototype_lastIndexOf = function (this: string, searchStri
 export const __ByteString_prototype_lastIndexOf = function (this: bytestring, searchString: any, position: any = undefined) {
   searchString = ecma262.ToString(searchString);
   const pos: number = __Porffor_string_lastPos(position);
-  if (Porffor.type(searchString) != Porffor.TYPES.bytestring) return Porffor.callThis(__String_prototype_lastIndexOf, Porffor.bytestringToString(this), searchString, pos);
+  if (Porffor.type(searchString) != Porffor.TYPES.bytestring) searchString = __Porffor_string_toLatin1(searchString);
+  if (searchString === undefined) return -1;
 
   const len: i32 = this.length;
   const searchLen: i32 = searchString.length;
@@ -645,9 +661,8 @@ export const __String_prototype_includes = function (this: string, searchString:
 export const __ByteString_prototype_includes = function (this: bytestring, searchString: any, position: any = undefined) {
   searchString = __Porffor_string_searchArg(searchString);
   position = __Porffor_string_clampPos(position, this.length);
-  if (Porffor.type(searchString) != Porffor.TYPES.bytestring) {
-    return Porffor.callThis(__String_prototype_includes, Porffor.bytestringToString(this), searchString, position);
-  }
+  if (Porffor.type(searchString) != Porffor.TYPES.bytestring) searchString = __Porffor_string_toLatin1(searchString);
+  if (searchString === undefined) return false;
 
   let thisPtr: i32 = Porffor.IR.ptr(this);
   const searchPtr: i32 = Porffor.IR.ptr(searchString);
