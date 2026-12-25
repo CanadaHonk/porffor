@@ -992,6 +992,13 @@ export const __Array_prototype_slice = function (this: any, start: any, end: any
   if (Porffor.fastAnd(Porffor.type(O) == Porffor.TYPES.array, Porffor.type(A) == Porffor.TYPES.array)) if (__Porffor_object_underlyingPtr(A) == 0) {
     const src: any[] = O;
     const out: any[] = A;
+    if (Porffor.fastAnd(count > 0, final <= 2147483647)) if (__Porffor_array_dense(src, k, final)) {
+      Porffor.IR.copy(__Porffor_array_ensure(out, count), __Porffor_array_ensure(src, 0) + k * 8, count * 8);
+      Porffor.IR.gcBarrier(out, Porffor.TYPES.array);
+      __Porffor_array_setLength(out, count);
+      return out;
+    }
+
     for (; k < final; k++) {
       if (__Porffor_array_has(src, k)) out[n] = src[k];
         else if (__Porffor_array_hasProperty(src, k)) out[n] = __Porffor_object_get(src, k);
