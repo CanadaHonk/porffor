@@ -2676,6 +2676,14 @@ export const __Porffor_object_deleteCount = (): i32 => deleteCount;
 export const __Porffor_object_removeEntry = (obj: any, entryPtr: i32): void => {
   deleteCount += 1;
   __Porffor_object_icInvalidate(obj);
+  const last: i32 = Porffor.IR.loadI32(obj, 0) - 1;
+  if (Porffor.fastAnd((Porffor.IR.loadU8(obj, 4) & 0b1000) == 0, entryPtr == __Porffor_object_entriesPtr(obj) + last * 20)) {
+    // keeps the capacity in the padding
+    Porffor.IR.fill(entryPtr, 0, 19);
+    Porffor.IR.storeI32(obj, 0, last);
+    return;
+  }
+
   // a key index still leads here, but nothing matches the hash
   Porffor.IR.storeI32(entryPtr, 0, 0);
   Porffor.IR.storeI32(entryPtr, 4, 0);
