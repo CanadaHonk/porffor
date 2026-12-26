@@ -158,7 +158,7 @@ const send = (request, url, redirects, resolve, reject) => {
         return reject(fetchFailed(err));
       }
       // 303s, and 301/302 after a POST, continue as a GET without a body
-      const asGet = status === 303 || ((status === 301 || status === 302) && request.method === 'POST');
+      const asGet = (status === 303 && request.method !== 'HEAD') || ((status === 301 || status === 302) && request.method === 'POST');
       const nextRequest = new Request(next.href, {
         method: asGet ? 'GET' : request.method,
         headers: request.headers,
@@ -167,7 +167,7 @@ const send = (request, url, redirects, resolve, reject) => {
         dispatcher: request._dispatcher,
         signal
       });
-      if (asGet) nextRequest.headers.delete('content-length');
+      if (asGet) for (const name of [ 'content-encoding', 'content-language', 'content-length', 'content-location', 'content-type' ]) nextRequest.headers.delete(name);
       // credentials stay with the origin they were meant for
       if (next.origin !== url.origin) for (const name of [ 'authorization', 'proxy-authorization', 'cookie' ]) nextRequest.headers.delete(name);
       return send(nextRequest, next, redirects + 1, resolve, reject);
