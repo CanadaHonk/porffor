@@ -1,7 +1,8 @@
 // what both runners share: the harness, running C with tcc and judging results
-import { execSync, execFile, execFileSync, spawnSync } from 'node:child_process';
+import { execSync, execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import { join } from 'node:path';
 
 const stackSoftLimit = () => {
@@ -21,7 +22,7 @@ export const raiseStackLimit = () => {
   }
 };
 
-export const resolveTccPath = tcc => {
+const resolveTccPath = tcc => {
   execFileSync(tcc, [ '-v' ], { stdio: 'ignore' });
 
   // an absolute path saves a PATH search per spawn
@@ -35,7 +36,7 @@ export const resolveTccPath = tcc => {
 };
 
 // the darwin SDK's ucontext needs _XOPEN_SOURCE, _DARWIN_C_SOURCE keeps BSD symbols
-export const tccArgs = [ '-w', '-lm', ...(process.platform === 'darwin' ? [ '-D_XOPEN_SOURCE=600', '-D_DARWIN_C_SOURCE' ] : []), '-run' ];
+const tccArgs = [ '-w', '-lm', ...(process.platform === 'darwin' ? [ '-D_XOPEN_SOURCE=600', '-D_DARWIN_C_SOURCE' ] : []), '-run' ];
 
 export const loadPreludes = test262Path => {
   // preludes come straight from the upstream test262 harness, plus our host globals
@@ -126,10 +127,74 @@ export const loadPreludes = test262Path => {
   return { preludes, fastPreludes };
 };
 
-// 64MB stack like porf native, a no-op after raiseStackLimit
-let stackWrap = (bin, args) => [ bin, args ];
-if (process.platform === 'darwin' && stackSoftLimit() < 65520)
-  stackWrap = (bin, args) => [ '/bin/sh', [ '-c', 'ulimit -s 65520 2>/dev/null; exec "$0" "$@"', bin, ...args ] ];
+// system headers parsed once per worker connection, requests fork from inside the parser
+const makeZygotePrefix = tcc => {
+  if (process.argv.includes('--no-tcc-zygote')) return null;
+
+  const includes = [ ...new Set(fs.readFileSync(join(import.meta.dirname, '../compiler/render.js'), 'utf8').match(/#include <[^>]+>/g) ?? []) ].sort();
+  const path = join(os.tmpdir(), `porffor-test262-zygote-${process.pid}.h`);
+  fs.writeFileSync(path, includes.join('\n') + '\n');
+
+  const obj = join(os.tmpdir(), `porffor-test262-zygote-${process.pid}.o`);
+  const check = spawnSync(tcc, [ ...tccArgs.filter(x => x !== '-run' && x !== '-lm'), '-xc', '-c', path, '-o', obj ], { stdio: 'ignore', timeout: 5000 });
+  fs.rmSync(obj, { force: true });
+  if (check.status === 0) return path;
+
+  fs.rmSync(path, { force: true });
+  return null;
+};
+
+export const startTccServer = async timeout => {
+  if (process.argv.includes('--no-tcc-server') || process.env.PORFFOR_TEST262_TCC_SERVER === '0') return null;
+
+  const localTcc = join(os.homedir(), 'tcc', 'tcc');
+  const given = process.env.PORFFOR_TEST262_TCC ?? process.env.TCC;
+  const sock = join(os.tmpdir(), `porffor-test262-tcc-${process.pid}.sock`);
+  for (const candidate of given ? [ given ] : [ 'tcc', ...(fs.existsSync(localTcc) ? [ localTcc ] : []) ]) {
+    let path;
+    try {
+      path = resolveTccPath(candidate);
+    } catch {
+      continue;
+    }
+
+    const zygote = makeZygotePrefix(path);
+    let stderr = '';
+    const server = spawn(path, [ '--run-server', sock, `--timeout-ms=${timeout}`, ...(zygote ? [ `--zygote-prefix=${zygote}` ] : []) ], { stdio: [ 'ignore', 'ignore', 'pipe' ] });
+    server.stderr.on('data', x => { if (stderr.length < 4096) stderr += x; });
+
+    const deadline = performance.now() + 2000;
+    while (!fs.existsSync(sock) && server.exitCode === null && performance.now() < deadline) await new Promise(res => setTimeout(res, 10));
+    if (!fs.existsSync(sock)) {
+      server.kill('SIGKILL');
+      if (process.argv.includes('--log-tcc-server') && stderr.trim()) console.error(stderr.trim());
+      continue;
+    }
+
+    let running = true;
+    const shutdown = () => {
+      if (!running) return;
+      running = false;
+      try {
+        execFileSync(path, [ '--run-client', sock, '--shutdown' ], { stdio: 'ignore', timeout: 1000 });
+      } catch {
+        server.kill('SIGKILL');
+      }
+      server.stderr.destroy();
+      server.unref();
+      fs.rmSync(sock, { force: true });
+      if (zygote) fs.rmSync(zygote, { force: true });
+    };
+    process.once('exit', shutdown);
+    process.once('SIGINT', () => {
+      shutdown();
+      process.exit(130);
+    });
+    return { path, sock, shutdown };
+  }
+
+  return null;
+};
 
 // one socket, one in-flight request at a time
 const makeTccClient = sock => {
@@ -251,7 +316,7 @@ export const makeRunner = (tccServerSock, timeout) => {
     let t = performance.now();
     if (hasTcc) {
       const args = [ ...tccArgs, c ];
-      const res = tccExec ? await tccExec(args) : await execAsync(...stackWrap(tcc, args), timeout);
+      const res = tccExec ? await tccExec(args) : await execAsync(tcc, args, timeout);
       res.execTime = performance.now() - t;
       if (res.status !== 0) res.nativeCompileError ??= /^[^\n]*:\d+: error:|^tcc: error:/m.test(res.stderr);
       return res;

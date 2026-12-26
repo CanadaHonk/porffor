@@ -1,11 +1,11 @@
 import cluster from 'node:cluster';
-import { execSync, execFileSync, spawnSync, spawn as spawnProcess } from 'node:child_process';
+import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import process from 'node:process';
 import { join } from 'node:path';
 import readTest262, { readOne } from './read.js';
-import { judge, loadPreludes, makeRunner, raiseStackLimit, resolveTccPath, tccArgs } from './shared.js';
+import { judge, loadPreludes, makeRunner, raiseStackLimit, startTccServer } from './shared.js';
 
 const __dirname = import.meta.dirname;
 
@@ -99,114 +99,13 @@ if (cluster.isPrimary) {
 
   fs.writeFileSync(workerDataPath, JSON.stringify(tests));
 
-  let tccServer = null;
-  let tccServerPath = null;
-  let tccServerSock = null;
-  const shutdownTccServer = () => {
-    if (!tccServer) return;
-    const server = tccServer;
-    tccServer = null;
-    try {
-      execFileSync(tccServerPath, [ '--run-client', tccServerSock, '--shutdown' ], { stdio: 'ignore', timeout: 1000 });
-    } catch {
-      try {
-        server.kill('SIGKILL');
-      } catch {}
-    }
-    try {
-      server.stderr?.destroy();
-      server.unref();
-    } catch {}
-    try {
-      fs.rmSync(tccServerSock, { force: true });
-      if (tccZygotePrefix) fs.rmSync(tccZygotePrefix, { force: true });
-    } catch {}
-  };
+  const tccServer = parseOnly || process.env.PORFFOR_TEST262_TCC_SERVER ? null : await startTccServer(execTimeout);
+  if (tccServer) {
+    process.env.PORFFOR_TEST262_TCC = tccServer.path;
+    process.env.PORFFOR_TEST262_TCC_SERVER = tccServer.sock;
+  }
 
-  // tcc zygote: system headers parsed once per worker connection, requests fork from inside the parser
-  let tccZygotePrefix = null;
-  const makeTccZygotePrefix = tcc => {
-    if (process.argv.includes('--no-tcc-zygote')) return null;
-
-    const includes = [ ...new Set(fs.readFileSync(join(__dirname, '../compiler/render.js'), 'utf8').match(/#include <[^>]+>/g) ?? []) ].sort();
-    const path = join(os.tmpdir(), `porffor-test262-zygote-${process.pid}.h`);
-    fs.writeFileSync(path, includes.join('\n') + '\n');
-
-    const obj = join(os.tmpdir(), `porffor-test262-zygote-${process.pid}.o`);
-    const check = spawnSync(tcc, [ ...tccArgs.filter(x => x !== '-run' && x !== '-lm'), '-xc', '-c', path, '-o', obj ], { stdio: 'ignore', timeout: 5000 });
-    fs.rmSync(obj, { force: true });
-    if (check.status !== 0) {
-      fs.rmSync(path, { force: true });
-      return null;
-    }
-
-    return path;
-  };
-
-  const startTccServer = async () => {
-    if (parseOnly) return;
-    if (process.argv.includes('--no-tcc-server') || process.env.PORFFOR_TEST262_TCC_SERVER === '0') return;
-    if (process.env.PORFFOR_TEST262_TCC_SERVER) return;
-
-    const localTcc = join(os.homedir(), 'tcc', 'tcc');
-    const candidates = process.env.PORFFOR_TEST262_TCC || process.env.TCC ?
-      [ process.env.PORFFOR_TEST262_TCC ?? process.env.TCC ] :
-      [ 'tcc', ...(fs.existsSync(localTcc) ? [ localTcc ] : []) ];
-
-    for (const candidate of candidates) {
-      try {
-        tccServerPath = resolveTccPath(candidate);
-      } catch {
-        continue;
-      }
-
-      tccServerSock = join(os.tmpdir(), `porffor-test262-tcc-${process.pid}.sock`);
-      tccZygotePrefix ??= makeTccZygotePrefix(tccServerPath);
-      let stderr = '';
-      tccServer = spawnProcess(tccServerPath, [ '--run-server', tccServerSock, `--timeout-ms=${execTimeout}`, ...(tccZygotePrefix ? [ `--zygote-prefix=${tccZygotePrefix}` ] : []) ], { stdio: [ 'ignore', 'ignore', 'pipe' ] });
-      tccServer.stderr.on('data', x => { if (stderr.length < 4096) stderr += x; });
-
-      const ready = await new Promise(res => {
-        let done = false;
-        const finish = x => {
-          if (done) return;
-          done = true;
-          clearInterval(interval);
-          clearTimeout(timeout);
-          tccServer.off('exit', onExit);
-          res(x);
-        };
-        const onExit = () => finish(false);
-        const interval = setInterval(() => {
-          if (fs.existsSync(tccServerSock)) finish(true);
-        }, 10);
-        const timeout = setTimeout(() => finish(false), 1000);
-        tccServer.once('exit', onExit);
-      });
-
-      if (ready) break;
-
-      try {
-        tccServer.kill('SIGKILL');
-      } catch {}
-      tccServer = null;
-      if (process.argv.includes('--log-tcc-server') && stderr.trim()) console.error(stderr.trim());
-    }
-
-    if (!tccServer) return;
-
-    process.env.PORFFOR_TEST262_TCC = tccServerPath;
-    process.env.PORFFOR_TEST262_TCC_SERVER = tccServerSock;
-    process.once('exit', shutdownTccServer);
-    process.once('SIGINT', () => {
-      shutdownTccServer();
-      process.exit(130);
-    });
-  };
-
-  await startTccServer();
-
-  if (!resultOnly && !process.argv.includes('--json-results')) process.stdout.write(`\r${' '.repeat(60)}\r\u001b[90mstarting ${threads} runners${tccServer ? (tccZygotePrefix ? ' with tcc zygote server' : ' with tcc server') : ''}...\u001b[0m`);
+  if (!resultOnly && !process.argv.includes('--json-results')) process.stdout.write(`\r${' '.repeat(60)}\r\u001b[90mstarting ${threads} runners${tccServer ? ' with tcc server' : ''}...\u001b[0m`);
 
   const profile = process.argv.includes('--profile');
   if (profile) process.argv.push('--profile-compiler');
@@ -289,7 +188,7 @@ if (cluster.isPrimary) {
     o[0] += 1;
     o[result + 1] += 1;
   };
-  const recordSkippedResult = (file, result) => {
+  const recordResult = (file, result) => {
     total++;
     recordDirResult(file, result);
 
@@ -356,7 +255,7 @@ if (cluster.isPrimary) {
         cluster.workers[id]?.kill();
       } catch {}
     }
-    shutdownTccServer();
+    tccServer?.shutdown();
     process.exit(1);
   };
 
@@ -440,7 +339,7 @@ if (cluster.isPrimary) {
       fill();
 
       // result: pass, todo, nativeError, compileError, fail, timeout, runtimeError
-      total++;
+      recordResult(file, result);
       const pass = result === 0;
 
       if (allTests) {
@@ -451,26 +350,6 @@ if (cluster.isPrimary) {
         else if (result === 4) counts[1]++;
         else if (result === 2 || result === 3) counts[3]++;
         else counts[2]++;
-      }
-
-      if (pass) {
-        passes++;
-        if (!resultOnly) passFiles.push(file);
-      } else if (result === 2) {
-        nativeErrors++;
-        if (!resultOnly) nativeErrorFiles.push(file);
-      } else if (result === 3) {
-        compileErrors++;
-        if (!resultOnly) compileErrorFiles.push(file);
-      } else if (result === 4) {
-        fails++;
-        if (!resultOnly) failFiles.push(file);
-      } else if (result === 5) {
-        timeouts++;
-        if (!resultOnly) timeoutFiles.push(file);
-      } else {
-        runtimeErrors++;
-        if (!resultOnly) runtimeErrorFiles.push(file);
       }
 
       if (jsonResults && jsonProgressEvery > 0 && total - lastJsonProgress >= jsonProgressEvery) {
@@ -497,8 +376,6 @@ if (cluster.isPrimary) {
             process.stdout.write(`\u001b[90m${percent.toFixed(0).padStart(4, ' ')}% | ${nextFile}\u001b[0m`);
           }
         }
-
-        recordDirResult(file, result);
       }
 
       if (total === totalTests && !trackErrors && !(profile && statsPending > 0)) resolve();
@@ -577,8 +454,8 @@ if (cluster.isPrimary) {
   await promise;
   if (tuiTimer) clearInterval(tuiTimer);
 
-  for (const file of skippedTimeouts) recordSkippedResult(file, 5);
-  for (const file of skippedReuse) recordSkippedResult(file, lastResultFor(file));
+  for (const file of skippedTimeouts) recordResult(file, 5);
+  for (const file of skippedReuse) recordResult(file, lastResultFor(file));
 
   const percent = parseFloat(((passes / total) * 100).toFixed(2));
   const percentChange = parseFloat((percent - compareBaseline[0]).toFixed(2));
@@ -761,7 +638,7 @@ if (cluster.isPrimary) {
     console.log(`\ntest262: ${percent.toFixed(2)}%${percentChange !== 0 ? ` (${percentChange > 0 ? '+' : ''}${percentChange.toFixed(2)})` : ''} | ` + table(true, total, passes, fails, runtimeErrors, nativeErrors, compileErrors, timeouts));
   }
 
-  shutdownTccServer();
+  tccServer?.shutdown();
 } else {
   const tests = JSON.parse(fs.readFileSync(workerDataPath, 'utf8'));
   const errors = {};

@@ -3,13 +3,13 @@
 // test, so N async slots (compile -> exec pipelines) replace cluster workers.
 // classification mirrors index.js so results are comparable; divergence against
 // the node-hosted baseline (results.json) is reported at the end.
-import { execFileSync, spawn as spawnProcess } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import process from 'node:process';
 import { join } from 'node:path';
 import readTest262, { readOne } from './read.js';
-import { execAsync, judge, loadPreludes, makeRunner, mkError, raiseStackLimit, resolveTccPath } from './shared.js';
+import { execAsync, judge, loadPreludes, makeRunner, mkError, raiseStackLimit, startTccServer } from './shared.js';
 
 const __dirname = import.meta.dirname;
 const test262Path = join(__dirname, 'test262');
@@ -101,85 +101,7 @@ if (tests.length === 0 && skippedTimeouts.length === 0) {
 
 const { preludes, fastPreludes } = loadPreludes(test262Path);
 
-let tccServer = null;
-let tccServerPath = null;
-let tccServerSock = null;
-const shutdownTccServer = () => {
-  if (!tccServer) return;
-  const server = tccServer;
-  tccServer = null;
-  try {
-    execFileSync(tccServerPath, [ '--run-client', tccServerSock, '--shutdown' ], { stdio: 'ignore', timeout: 1000 });
-  } catch {
-    try {
-      server.kill('SIGKILL');
-    } catch {}
-  }
-  try {
-    server.stderr?.destroy();
-    server.unref();
-  } catch {}
-  try {
-    fs.rmSync(tccServerSock, { force: true });
-  } catch {}
-};
-
-const startTccServer = async () => {
-  if (parseOnly) return;
-  if (process.argv.includes('--no-tcc-server') || process.env.PORFFOR_TEST262_TCC_SERVER === '0') return;
-
-  const localTcc = join(os.homedir(), 'tcc', 'tcc');
-  const candidates = process.env.PORFFOR_TEST262_TCC || process.env.TCC ?
-    [ process.env.PORFFOR_TEST262_TCC ?? process.env.TCC ] :
-    [ 'tcc', ...(fs.existsSync(localTcc) ? [ localTcc ] : []) ];
-
-  for (const candidate of candidates) {
-    try {
-      tccServerPath = resolveTccPath(candidate);
-    } catch {
-      continue;
-    }
-
-    tccServerSock = join(os.tmpdir(), `porffor-t262self-tcc-${process.pid}.sock`);
-    tccServer = spawnProcess(tccServerPath, [ '--run-server', tccServerSock, `--timeout-ms=${execTimeout}` ], { stdio: [ 'ignore', 'ignore', 'ignore' ] });
-    tccServer.unref();
-
-    const ready = await new Promise(res => {
-      let done = false;
-      const finish = x => {
-        if (done) return;
-        done = true;
-        clearInterval(interval);
-        clearTimeout(timeout);
-        tccServer.off('exit', onExit);
-        res(x);
-      };
-      const onExit = () => finish(false);
-      const interval = setInterval(() => {
-        if (fs.existsSync(tccServerSock)) finish(true);
-      }, 10);
-      const timeout = setTimeout(() => finish(false), 2000);
-      tccServer.once('exit', onExit);
-    });
-
-    if (ready) break;
-
-    try {
-      tccServer.kill('SIGKILL');
-    } catch {}
-    tccServer = null;
-  }
-
-  if (!tccServer) return;
-
-  process.once('exit', shutdownTccServer);
-  process.once('SIGINT', () => {
-    shutdownTccServer();
-    process.exit(130);
-  });
-};
-
-await startTccServer();
+const tccServer = parseOnly ? null : await startTccServer(execTimeout);
 
 const compileErrorRe = /^(?:Uncaught )?(\w*Error)(?:: ?(.*))?$/m;
 
@@ -269,7 +191,7 @@ const runSlot = async id => {
     js: join(os.tmpdir(), `porffor-t262self-${process.pid}-${id}.js`),
     c: join(os.tmpdir(), `porffor-t262self-${process.pid}-${id}.c`),
     bin: join(os.tmpdir(), `porffor-t262self-${process.pid}-${id}`),
-    run: makeRunner(tccServer ? tccServerSock : null, execTimeout),
+    run: makeRunner(tccServer?.sock, execTimeout),
     compileMs: 0,
     execMs: 0
   };
@@ -296,7 +218,7 @@ for (const file of skippedTimeouts) {
 }
 
 draw(true);
-shutdownTccServer();
+tccServer?.shutdown();
 
 const [ passes, , nativeErrors, compileErrors, fails, timeouts, runtimeErrors ] = counts;
 const percent = parseFloat(((passes / total) * 100).toFixed(2));
