@@ -6,7 +6,6 @@ import { stripVTControlCharacters } from './internal/inspect.js';
 import { abortError, errInvalidArgType, errUseAfterClose } from './internal/errors.js';
 import { validateAbortSignal, validateNumber } from './internal/validators.js';
 import { clearLine, clearScreenDown, cursorTo, moveCursor } from './internal/readline/callbacks.js';
-import promises from './readline/promises.js';
 
 // \r\n, \n, \r not followed by \n, line separator or paragraph separator
 const lineEnding = /\r?\n|\r(?!\n)|\u2028|\u2029/g;
@@ -737,12 +736,29 @@ export const createInterface = (input, output, completer, terminal) => new Inter
 
 export { clearLine, clearScreenDown, cursorTo, moveCursor };
 
-export { promises };
+// here as readline/promises extending Interface would be a cycle
+export const promises = {
+  Interface: class extends Interface {
+    question(query, options) {
+      return new Promise((resolve, reject) => {
+        const signal = options?.signal;
+        validateAbortSignal(signal, 'options.signal');
+        if (signal?.aborted) throw abortError(signal.reason);
+        const listener = signal && addAbortListener(signal, () => {
+          this._questionCancel();
+          reject(abortError(signal.reason));
+        });
+        this._questionReject = reject;
+        this._question(query, line => {
+          listener?.[Symbol.dispose]();
+          resolve(line);
+        });
+      });
+    }
+  },
+  createInterface: (input, output, completer, terminal) => new promises.Interface(input, output, completer, terminal)
+};
 
-// readline/promises imports this module
 export default {
-  Interface, createInterface, clearLine, clearScreenDown, cursorTo, emitKeypressEvents, moveCursor,
-  get promises() {
-    return promises;
-  }
+  Interface, createInterface, clearLine, clearScreenDown, cursorTo, emitKeypressEvents, moveCursor, promises
 };
