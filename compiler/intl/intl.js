@@ -1494,7 +1494,6 @@ const I$initializeNumberFormat = (locales, options) => {
   o.numberingSystem = r.nu;
   I$setNumberFormatUnitOptions(o, options);
   const style = o.style;
-  if (o.currencyDisplay === 'name' && I$tagInfo(o.dataLocale).lang !== 'en') o.locale = o.dataLocale = I$DEFAULT_LOCALE;
   const notation = I$getOption(options, 'notation', 'string', [ 'standard', 'scientific', 'engineering', 'compact' ], 'standard');
   o.notation = notation;
   let mnfdDefault, mxfdDefault;
