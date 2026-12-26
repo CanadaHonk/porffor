@@ -1192,23 +1192,6 @@ const I$toIntlMV = value => {
   return I$decFromNumber(I$toNum(prim));
 };
 const I$decIsZero = x => x.kind === 'n' && x.d === '';
-const I$decToNumber = x => {
-  if (x.kind === 'nan') return NaN;
-  if (x.kind === 'inf') return x.neg ? -Infinity : Infinity;
-  const v = x.d === '' ? 0 : +('0.' + x.d + 'e' + x.e);
-  return x.neg ? -v : v;
-};
-const I$decCmpAbs = (x, y) => {
-  if (x.d === '' || y.d === '') return (x.d === '' ? 0 : 1) - (y.d === '' ? 0 : 1);
-  if (x.e !== y.e) return x.e > y.e ? 1 : -1;
-  return x.d === y.d ? 0 : (x.d > y.d ? 1 : -1);
-};
-const I$decCmp = (x, y) => {
-  const sx = x.d === '' ? 0 : (x.neg ? -1 : 1), sy = y.d === '' ? 0 : (y.neg ? -1 : 1);
-  if (sx !== sy) return sx > sy ? 1 : -1;
-  const c = I$decCmpAbs(x, y);
-  return sx < 0 ? -c : c;
-};
 const I$cmpStr = (a, b) => {
   while (a.length > 1 && a[0] === '0') a = a.slice(1);
   while (b.length > 1 && b[0] === '0') b = b.slice(1);
