@@ -3158,6 +3158,8 @@ const generateVarDstr = (scope, kind, pattern, init, defaultValue, global) => {
   const topLevel = scope.topLevel;
   if (pattern.type === 'Identifier') {
     const name = pattern.name;
+    // redeclarations share the last one's writes
+    const binding = pattern._variable?.node ?? pattern;
 
     if (init?.type === 'ClassExpression' && (init.decorators.length > 0 || init._inLoop)) setDefaultFuncName(init, name);
     else if (init && isFuncType(init.type)) {
@@ -3190,7 +3192,7 @@ const generateVarDstr = (scope, kind, pattern, init, defaultValue, global) => {
       // var/let function exprs need their binding value immediately (e.g. constructor .prototype reads), const stays lazy
       if (kind !== 'const' || hoistRead || hasClosureCaptures(func) || scope.closureOwnLocals?.[name]) {
         allocVar(scope, name, global);
-        setVarMetadata(scope, name, global, { kind, writes: pattern._writes, foreignWrite: pattern._foreignWrite });
+        setVarMetadata(scope, name, global, { kind, writes: binding._writes, foreignWrite: binding._foreignWrite });
         setLocalWithType(scope, name, global, materializeFunctionValue(scope, func), false, TYPES.function);
       }
 
@@ -3218,7 +3220,7 @@ const generateVarDstr = (scope, kind, pattern, init, defaultValue, global) => {
     const redecl = name in (global ? globals : scope.locals);
     allocVar(scope, name, global, typed?.irType ?? T.jsval);
 
-    const metadata = { kind, writes: pattern._writes, foreignWrite: pattern._foreignWrite };
+    const metadata = { kind, writes: binding._writes, foreignWrite: binding._foreignWrite };
     if (pattern._appended) metadata.appended = true;
     // read before any write it can observe undefined, so no raw slot
     if (pattern._storageType != null && !(pattern._uninitialized && pattern._storageHazardRef)) {

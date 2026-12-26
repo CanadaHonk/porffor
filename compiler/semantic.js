@@ -110,6 +110,8 @@ const markWrite = node => {
   }
 
   if (node.type === 'Identifier') {
+    // a first declaration only initializes
+    if (node._binding && !node._redeclares) return;
     const variable = node._resolvedVariable ?? node._variable ?? resolveVariable(node.name);
     if (variable) {
       variable.node._writes = (variable.node._writes ?? 0) + 1;
@@ -447,7 +449,10 @@ const declVar = (name, kind, node) => {
       // var f; after function f keeps the function
       if (existing.node.type === 'FunctionDeclaration' && node?._declarator && !node._declarator.init) existing.node._writes = 1;
         else existing.node = node;
-      if (node && typeof node === 'object') node._variable = existing;
+      if (node && typeof node === 'object') {
+        node._variable = existing;
+        node._redeclares = true;
+      }
 
       if (existing.internalName) renameBindingNode(node, existing.internalName);
       return;
@@ -765,6 +770,7 @@ const annotate = (node, parent = null, key = null) => {
       annotate(node.id, node, 'id');
       if (node.init && node.id.type === 'Identifier') markWiths(node.id, node.id._variable);
       annotate(node.init, node, 'init');
+      if (node.init) markWrite(node.id);
       if (node.init) recordStorageWrite(node.id, node.init);
         else if (node.id.type === 'Identifier') node.id._uninitialized = true;
       if (node.init && node.id._storageTopDecl) {
@@ -774,10 +780,12 @@ const annotate = (node, parent = null, key = null) => {
       return;
 
     case 'ForInStatement':
-    case 'ForOfStatement':
-      markWrite(node.left);
-      recordStorageWrite(node.left.type === 'VariableDeclaration' ? node.left.declarations[0]?.id : node.left, null);
+    case 'ForOfStatement': {
+      const target = node.left.type === 'VariableDeclaration' ? node.left.declarations[0].id : node.left;
+      markWrite(target);
+      recordStorageWrite(target, null);
       break;
+    }
 
     case 'CatchClause':
       recordStorageWrite(node.param, null);
