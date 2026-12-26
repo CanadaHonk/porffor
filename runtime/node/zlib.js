@@ -3,7 +3,7 @@ import { Buffer } from './buffer.js';
 import { Transform, finished } from './stream.js';
 import { nextTick } from './internal/loop.js';
 import { queueWork } from './internal/uv.js';
-import { errBufferTooLarge, errTrailingJunkAfterStreamEnd, errZlibInitializationFailed } from './internal/errors.js';
+import { errBufferTooLarge, errInvalidArgType, errOutOfRange, errTrailingJunkAfterStreamEnd, errZlibInitializationFailed } from './internal/errors.js';
 import { validateBoolean, validateFunction, validateNumber } from './internal/validators.js';
 
 Porffor.link`zlib`;
@@ -329,15 +329,29 @@ const applyParams = (ctx, params) => {
   }
 };
 
+// NaN is no value too
+const numberOption = (opts, name, min, max, fallback) => {
+  const value = opts?.[name];
+  if (value === undefined || Number.isNaN(value)) return fallback;
+  validateNumber(value, `options.${name}`);
+  if (!Number.isFinite(value)) throw errOutOfRange(`options.${name}`, 'a finite number', value);
+  if (value < min || value > max) throw errOutOfRange(`options.${name}`, max === undefined ? `>= ${min}` : `>= ${min} and <= ${max}`, value);
+  return value;
+};
+
 const newContext = (engine, mode, opts) => {
-  let windowBits = opts?.windowBits || (mode === INFLATE || mode === GUNZIP || mode === UNZIP ? 0 : 15);
+  const zlibOpts = mode <= UNZIP ? opts : undefined;
+  // 0 takes the header's
+  let windowBits = !opts?.windowBits && (mode === INFLATE || mode === GUNZIP || mode === UNZIP) ? 0 : numberOption(zlibOpts, 'windowBits', mode === GZIP ? 9 : 8, 15, 15);
   // zlib rejects 8 for raw deflate
   if (mode === DEFLATERAW && windowBits === 8) windowBits = 9;
   if (mode === GZIP || mode === GUNZIP) windowBits += 16;
   if (mode === UNZIP) windowBits += 32;
   if (mode === DEFLATERAW || mode === INFLATERAW) windowBits = -windowBits;
-  const level = opts?.level ?? -1, memLevel = opts?.memLevel ?? 8, strategy = opts?.strategy ?? 0;
-  const dictionary = opts?.dictionary === undefined ? Buffer.alloc(0) : toBuffer(opts.dictionary), length = dictionary.byteLength;
+  const level = numberOption(zlibOpts, 'level', -1, 9, -1), memLevel = numberOption(zlibOpts, 'memLevel', 1, 9, 8), strategy = numberOption(zlibOpts, 'strategy', 0, 4, 0);
+  const source = opts?.dictionary ?? Buffer.alloc(0);
+  if (!ArrayBuffer.isView(source) && !(source instanceof ArrayBuffer)) throw errInvalidArgType('options.dictionary', [ 'Buffer', 'TypedArray', 'DataView', 'ArrayBuffer' ], source);
+  const dictionary = toBuffer(source), length = dictionary.byteLength;
   // -1 for unknown
   const pledgedSrcSize = opts?.pledgedSrcSize ?? -1, one = opts?.rejectGarbageAfterEnd ? 1 : 0;
   let ctx = 0;
@@ -438,9 +452,11 @@ class ZlibBase extends Transform {
   constructor(engine, mode, opts) {
     if (opts?.maxOutputLength !== undefined) validateNumber(opts.maxOutputLength, 'options.maxOutputLength', 1);
     if (opts?.rejectGarbageAfterEnd !== undefined) validateBoolean(opts.rejectGarbageAfterEnd, 'options.rejectGarbageAfterEnd');
+    const zlib = mode <= UNZIP, lastFlush = zlib ? 5 : mode === BROTLI_ENCODE || mode === BROTLI_DECODE ? 3 : 2;
+    const chunkSize = numberOption(opts, 'chunkSize', 64, undefined, 16384);
+    const flush = numberOption(opts, 'flush', 0, lastFlush, 0), finishFlush = numberOption(opts, 'finishFlush', 0, lastFlush, zlib ? Z_FINISH : 2);
     const ctx = newContext(engine, mode, opts);
     super({ autoDestroy: true, ...opts, encoding: null, objectMode: false, writableObjectMode: false, decodeStrings: true });
-    const zlib = mode <= UNZIP;
     this.bytesWritten = 0;
     // like node's native handle: minizlib swaps its close out around sync writes
     this._handle = {
@@ -451,11 +467,11 @@ class ZlibBase extends Transform {
       }
     };
     this._params = opts?.params ?? {};
-    this._chunkSize = opts?.chunkSize ?? 16384;
+    this._chunkSize = chunkSize;
     this._outBuffer = Buffer.allocUnsafe(this._chunkSize);
     this._outOffset = 0;
-    this._defaultFlushFlag = opts?.flush ?? 0;
-    this._finishFlushFlag = opts?.finishFlush ?? (zlib ? Z_FINISH : 2);
+    this._defaultFlushFlag = flush;
+    this._finishFlushFlag = finishFlush;
     this._defaultFullFlushFlag = zlib ? Z_FULL_FLUSH : 1;
     this._info = opts?.info;
     this._maxOutputLength = opts?.maxOutputLength ?? Infinity;
