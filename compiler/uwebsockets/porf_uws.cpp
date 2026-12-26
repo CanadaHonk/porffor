@@ -128,15 +128,10 @@ int take_slot(uWS::HttpResponse<SSL> *res, int conn) {
     slot = (int)slots.size();
     slots.emplace_back();
   }
-  Slot &s = slots[slot];
-  s.res = res;
-  s.ssl = SSL;
-  s.conn = conn;
-  s.aborted = false;
-  s.done = false;
-  s.watching = false;
-  s.released = false;
-  s.paused = false;
+  slots[slot] = {};
+  slots[slot].res = res;
+  slots[slot].ssl = SSL;
+  slots[slot].conn = conn;
   conns[conn].slot = slot;
   return slot;
 }
@@ -147,7 +142,6 @@ void maybe_free(int slot) {
   if (!s.released || (!s.aborted && !s.pending.empty())) return;
   s.res = nullptr;
   s.pending.clear();
-  s.pending_sent = 0;
   free_slots.push_back(slot);
 }
 
@@ -343,16 +337,13 @@ void on_connection(int app, uWS::HttpResponse<SSL> *res, int opened) {
       conn = (int)conns.size();
       conns.emplace_back();
     }
+    conns[conn] = {};
     conns[conn].s = s;
     conns[conn].app = app;
     conns[conn].ssl = SSL;
-    conns[conn].slot = -1;
     conns[conn].started = uv_now(loop);
-    conns[conn].bytes_read = 0;
-    conns[conn].ending = false;
     conn_ids[s] = conn;
 #ifdef PORF_UWS_SSL
-    conns[conn].sni = 0;
     if (apps[app].sni) SSL_set_cert_cb((::SSL *)us_socket_get_native_handle(1, s), cert_wait, (void *)(intptr_t)conn);
 #endif
     porf_uws_on_event(OPEN, conn, nullptr, (size_t)app, 0);
