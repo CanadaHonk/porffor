@@ -1,8 +1,9 @@
 // fs.watch on uv_fs_event, fs.watchFile on uv_fs_poll
 import { Buffer } from '../../buffer.js';
 import { EventEmitter } from '../../events.js';
-import { join, resolve } from '../../path.js';
+import { basename, join, matchesGlob, resolve } from '../../path.js';
 import { nextTick } from '../loop.js';
+import { errInvalidArgType, errInvalidArgValue } from '../errors.js';
 import { validateFunction } from '../validators.js';
 import * as uv from '../uv.js';
 import * as binding from './binding.js';
@@ -78,19 +79,31 @@ const freeStats = p => {
   Porffor.c`free((void*)(u64)porf_jv_val(${p}));`;
 };
 
+// globs without a slash match in any directory
+const ignoring = option => {
+  const list = Array.isArray(option) ? option : [ option ];
+  for (const x of list) {
+    if (typeof x !== 'string' && typeof x !== 'function' && !(x instanceof RegExp)) throw errInvalidArgType('options.ignore', [ 'string', 'RegExp', 'Function' ], x);
+    if (x === '') throw errInvalidArgValue('options.ignore', x, 'must be a non-empty string');
+  }
+  return name => list.some(x => typeof x === 'function' ? x(name) : typeof x === 'string' ? matchesGlob(x.includes('/') ? name : basename(name), x) : x.test(name));
+};
+
 class FSWatcher extends EventEmitter {
   #path;
   #encoding;
+  #ignored;
   // directories under path need their own handles
   #tree;
   // by path relative to the watched one
   #handles = new Map();
   #closed = false;
 
-  constructor(path, persistent, recursive, encoding) {
+  constructor(path, persistent, recursive, encoding, ignore) {
     super();
     this.#path = path;
     this.#encoding = encoding;
+    this.#ignored = ignore === undefined ? null : ignoring(ignore);
     this.#tree = recursive && !watchesTrees();
     const err = this.#start('', recursive && !this.#tree);
     if (err) throw this.#error(err);
@@ -129,6 +142,7 @@ class FSWatcher extends EventEmitter {
   }
 
   #report(event, name) {
+    if (this.#ignored !== null && name !== null && this.#ignored(name.toString())) return;
     this.emit('change', event, name === null || this.#encoding === 'buffer' ? name : name.toString(this.#encoding ?? 'utf8'));
   }
 
@@ -173,7 +187,7 @@ export function watch(filename, options, listener) {
   if (typeof options === 'function') listener = options;
   options = getOptions(options);
   const { signal } = options;
-  const watcher = new FSWatcher(String(getValidatedPath(filename)), options.persistent ?? true, !!options.recursive, options.encoding);
+  const watcher = new FSWatcher(String(getValidatedPath(filename)), options.persistent ?? true, !!options.recursive, options.encoding, options.ignore);
   if (listener) watcher.on('change', listener);
   if (signal?.aborted) nextTick(() => watcher.close());
     else signal?.addEventListener('abort', () => watcher.close(), { once: true });
