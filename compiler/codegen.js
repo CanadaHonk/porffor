@@ -7056,7 +7056,8 @@ const staticDirectArgType = node => {
     const l = staticDirectArgType(node.left), r = staticDirectArgType(node.right);
     if (l === TYPES.bigint || r === TYPES.bigint)
       return l === TYPES.bigint && r === TYPES.bigint ? TYPES.bigint : null;
-    if (node.operator !== '+') return l === TYPES.number && r === TYPES.number ? TYPES.number : null;
+    // mixing with a BigInt throws
+    if (node.operator !== '+' && (!mayHaveBigInt || l === TYPES.number || r === TYPES.number)) return TYPES.number;
     return l === TYPES.number && r === TYPES.number ? TYPES.number : null;
   }
   if (node.type === 'UpdateExpression') {
@@ -7070,7 +7071,7 @@ const staticDirectArgType = node => {
     if (node.operator !== '+=') {
       if (l === TYPES.bigint || r === TYPES.bigint)
         return l === TYPES.bigint && r === TYPES.bigint ? TYPES.bigint : null;
-      return l === TYPES.number && r === TYPES.number ? TYPES.number : null;
+      return !mayHaveBigInt || l === TYPES.number || r === TYPES.number ? TYPES.number : null;
     }
     return l === TYPES.number && r === TYPES.number ? TYPES.number : null;
   }
@@ -7084,6 +7085,9 @@ const staticDirectArgType = node => {
   if (node.type === 'ObjectExpression') return TYPES.object;
   return null;
 };
+
+const directArgType = (call, i) => call.arguments.slice(0, i + 1).some(x => x.type === 'SpreadElement') ? null :
+  i < call.arguments.length ? staticDirectArgType(call.arguments[i]) : TYPES.undefined;
 
 const inferDirectCallParamTypes = root => {
   const infos = new Map();
@@ -7103,10 +7107,7 @@ const inferDirectCallParamTypes = root => {
         let inferred = null;
         let valid = calls.length > 0;
         for (const call of calls) {
-          let spread = false;
-          for (let j = 0; j <= i; j++) if (call.arguments[j]?.type === 'SpreadElement') spread = true;
-          const arg = call.arguments[i];
-          const type = spread ? null : arg == null ? TYPES.undefined : staticDirectArgType(arg);
+          const type = directArgType(call, i);
           if (type == null || (inferred != null && inferred !== type)) { valid = false; break; }
           inferred = type;
         }
@@ -7114,6 +7115,19 @@ const inferDirectCallParamTypes = root => {
           param._directInferredType = inferred;
           changed = true;
         }
+      }
+    }
+  } while (changed);
+
+  // unless a write gives another type
+  do {
+    changed = false;
+    for (const [decl, calls] of infos) {
+      for (let i = 0; i < (decl.params?.length ?? 0); i++) {
+        const { _directInferredType: type, _variable: variable } = decl.params[i];
+        if (type == null || (variable.paramWrites.every(x => staticDirectArgType(x) === type) && calls.every(x => directArgType(x, i) === type))) continue;
+        decl.params[i]._directInferredType = null;
+        changed = true;
       }
     }
   } while (changed);

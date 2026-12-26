@@ -147,6 +147,7 @@ const recordStorageWrite = (target, value) => {
     const variable = target._resolvedVariable ?? target._variable ?? resolveVariable(target.name);
     if (!variable) return;
 
+    if (!target._param) variable.paramWrites?.push(value);
     if (variable.node._storageType === null) return;
     if (storageExpressionType(value) !== TYPES.number) {
       variable.node._storageType = null;
@@ -479,6 +480,7 @@ const declVar = (name, kind, node) => {
     (id > 0 || shadowsOuterFuncBinding || blockScoped ? `${name}#${id}` : null);
   const variable = { node, id, func, kind, scope: parent, internalName, inParams: paramDecl != null || paramTdz?.func === func, unit, inEval };
   parent._variables[name] = variable;
+  if (node?._param) variable.paramWrites = [];
   if (node && typeof node === 'object') node._variable = variable;
 
   if (internalName) renameBindingNode(node, internalName);
