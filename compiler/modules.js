@@ -2221,6 +2221,20 @@ export default (entrySource, entryFile, opts = {}) => {
     liveNames.add(n);
     wake(waitingNames, n);
   };
+  // o['get' + x] and o[`get${x}`] read every name starting with get
+  const livePrefixes = new Set();
+  const livePrefix = key => {
+    while (key.type === 'BinaryExpression' && key.operator === '+') key = key.left;
+    const prefix = key.type === 'TemplateLiteral' ? key.quasis[0].value.cooked : key.value;
+    if (typeof prefix !== 'string' || prefix === '' || livePrefixes.has(prefix)) return;
+    livePrefixes.add(prefix);
+    for (const n of [ ...waitingNames.keys() ]) if (n.startsWith(prefix)) liveName(n);
+  };
+  const isLiveName = n => {
+    if (liveNames.has(n)) return true;
+    for (const x of livePrefixes) if (n.startsWith(x)) return true;
+    return false;
+  };
   // free names and members of the global object, for the node globals prelude
   const liveGlobals = new Set(), waitingGlobals = new Map();
   const liveGlobal = n => { if (!liveGlobals.has(n)) { liveGlobals.add(n); wake(waitingGlobals, n); } };
@@ -2259,7 +2273,7 @@ export default (entrySource, entryFile, opts = {}) => {
   };
   const shakeMember = (x, unit) => {
     const key = shakeable(x) && (x.key.name ?? x.key.value);
-    if (key && !liveNames.has(key)) wait(waitingNames, key, { node: x, unit });
+    if (key && !isLiveName(key)) wait(waitingNames, key, { node: x, unit });
       else scan(x, unit);
   };
   const scan = (node, unit) => {
@@ -2276,7 +2290,10 @@ export default (entrySource, entryFile, opts = {}) => {
       // a member's name is no reference to a binding or global of that name
       case 'MemberExpression':
         if (!node.computed) liveName(node.property.name);
-          else scan(node.property, unit);
+          else {
+            livePrefix(node.property);
+            scan(node.property, unit);
+          }
         if (!node.computed && GLOBAL_OBJECTS.has(node.object.name)) liveGlobal(node.property.name);
         if (!node.computed && node.object.type === 'Identifier') {
           classUse(node.object, unit);
@@ -2374,7 +2391,7 @@ export default (entrySource, entryFile, opts = {}) => {
       let root = e.left.object;
       while (root.type === 'MemberExpression' && !root.computed) root = root.object;
       if (root.type === 'Identifier' && root.name.includes('#m') && !liveIds.has(root.name)) return wait(waitingIds, root.name, { node: x, unit, stmt: true });
-      if (root.type === 'Identifier' && !e.left.computed && !liveNames.has(e.left.property.name)) return wait(waitingNames, e.left.property.name, { node: x, unit });
+      if (root.type === 'Identifier' && !e.left.computed && !isLiveName(e.left.property.name)) return wait(waitingNames, e.left.property.name, { node: x, unit });
     }
     const target = e?.type === 'CallExpression' && e.callee.type === 'MemberExpression' && e.callee.object.name === 'Object' &&
       [ 'defineProperty', 'defineProperties', 'setPrototypeOf', 'assign' ].includes(e.callee.property.name) && e.arguments.every(a => pure(a, src)) ? (protoOf(e.arguments[0])?.object ?? e.arguments[0])?.name : null;
