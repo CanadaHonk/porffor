@@ -561,26 +561,39 @@ for (const [ suffix, little ] of [ [ 'LE', true ], [ 'BE', false ] ]) {
     writeFloatAt(this, value, offset, 8, little);
     return offset + 8;
   };
-
-  proto['readBigUInt64' + suffix] = function (offset = 0) {
-    checkBounds(this, offset, 8);
-    return view(this).getBigUint64(offset, little);
-  };
-  proto['readBigInt64' + suffix] = function (offset = 0) {
-    checkBounds(this, offset, 8);
-    return view(this).getBigInt64(offset, little);
-  };
-  proto['writeBigUInt64' + suffix] = function (value, offset = 0) {
-    checkInt(value, 0n, 0xffffffffffffffffn, this, offset, 8);
-    view(this).setBigUint64(offset, value, little);
-    return offset + 8;
-  };
-  proto['writeBigInt64' + suffix] = function (value, offset = 0) {
-    checkInt(value, -0x8000000000000000n, 0x7fffffffffffffffn, this, offset, 8);
-    view(this).setBigInt64(offset, value, little);
-    return offset + 8;
-  };
 }
+
+const readBigUInt64 = little => function (offset = 0) {
+  checkBounds(this, offset, 8);
+  return view(this).getBigUint64(offset, little);
+};
+const writeBigUInt64 = little => function (value, offset = 0) {
+  checkInt(value, 0n, 0xffffffffffffffffn, this, offset, 8);
+  view(this).setBigUint64(offset, value, little);
+  return offset + 8;
+};
+const readBigInt64 = little => function (offset = 0) {
+  checkBounds(this, offset, 8);
+  return view(this).getBigInt64(offset, little);
+};
+const writeBigInt64 = little => function (value, offset = 0) {
+  checkInt(value, -0x8000000000000000n, 0x7fffffffffffffffn, this, offset, 8);
+  view(this).setBigInt64(offset, value, little);
+  return offset + 8;
+};
+// one statement each so programs without them have no BigInts, which slow arithmetic
+proto.readBigUInt64LE = /* @__PURE__ */ readBigUInt64(true);
+proto.readBigUInt64BE = /* @__PURE__ */ readBigUInt64(false);
+proto.readBigInt64LE = /* @__PURE__ */ readBigInt64(true);
+proto.readBigInt64BE = /* @__PURE__ */ readBigInt64(false);
+proto.writeBigUInt64LE = /* @__PURE__ */ writeBigUInt64(true);
+proto.writeBigUInt64BE = /* @__PURE__ */ writeBigUInt64(false);
+proto.writeBigInt64LE = /* @__PURE__ */ writeBigInt64(true);
+proto.writeBigInt64BE = /* @__PURE__ */ writeBigInt64(false);
+proto.readBigUint64LE = Buffer.prototype.readBigUInt64LE;
+proto.readBigUint64BE = Buffer.prototype.readBigUInt64BE;
+proto.writeBigUint64LE = Buffer.prototype.writeBigUInt64LE;
+proto.writeBigUint64BE = Buffer.prototype.writeBigUInt64BE;
 
 proto.readUInt8 = function (offset = 0) {
   return readInt(this, offset, 1, true, false);
