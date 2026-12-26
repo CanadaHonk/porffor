@@ -2321,6 +2321,10 @@ export default (entrySource, entryFile, opts = {}) => {
         classUse(node.arguments[0].object, unit);
         scan(node.callee, unit);
         return scan(node.arguments.slice(1), unit);
+      case 'NewExpression':
+        // only a literal names the one format used
+        if (/^(Compression|Decompression)Stream(#m|$)/.test(node.callee.name ?? node.callee.property?.name) && node.arguments[0]?.type !== 'Literal') [ 'deflate', 'deflate-raw', 'gzip', 'brotli' ].forEach(liveName);
+        break;
       case 'BinaryExpression':
         if ([ '===', '!==', '==', '!=', 'in' ].includes(node.operator) || (node.operator === 'instanceof' && ctorOf(node.right))) {
           for (const x of [ node.left, node.right ]) scan(ctorOf(x)?.object ?? x, unit);
