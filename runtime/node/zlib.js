@@ -661,26 +661,6 @@ const zlibEngine = () => {
   Porffor.c`${p} = (f64)(u64)&porf_z_zlib;`;
   return p;
 };
-const brotliEncoder = () => {
-  let p = 0;
-  Porffor.c`${p} = (f64)(u64)&porf_z_brotli_enc;`;
-  return p;
-};
-const brotliDecoder = () => {
-  let p = 0;
-  Porffor.c`${p} = (f64)(u64)&porf_z_brotli_dec;`;
-  return p;
-};
-const zstdEncoder = () => {
-  let p = 0;
-  Porffor.c`${p} = (f64)(u64)&porf_z_zstd_enc;`;
-  return p;
-};
-const zstdDecoder = () => {
-  let p = 0;
-  Porffor.c`${p} = (f64)(u64)&porf_z_zstd_dec;`;
-  return p;
-};
 
 // like node, only the zstd ones need new
 export function Deflate(opts) {
@@ -734,27 +714,35 @@ Object.setPrototypeOf(Unzip, ZlibBase);
 
 export function BrotliCompress(opts) {
   if (!(this instanceof BrotliCompress)) return new BrotliCompress(opts);
-  ZlibBase.call(this, brotliEncoder(), BROTLI_ENCODE, opts);
+  let engine = 0;
+  Porffor.c`${engine} = (f64)(u64)&porf_z_brotli_enc;`;
+  ZlibBase.call(this, engine, BROTLI_ENCODE, opts);
 }
 Object.setPrototypeOf(BrotliCompress.prototype, ZlibBase.prototype);
 Object.setPrototypeOf(BrotliCompress, ZlibBase);
 
 export function BrotliDecompress(opts) {
   if (!(this instanceof BrotliDecompress)) return new BrotliDecompress(opts);
-  ZlibBase.call(this, brotliDecoder(), BROTLI_DECODE, opts);
+  let engine = 0;
+  Porffor.c`${engine} = (f64)(u64)&porf_z_brotli_dec;`;
+  ZlibBase.call(this, engine, BROTLI_DECODE, opts);
 }
 Object.setPrototypeOf(BrotliDecompress.prototype, ZlibBase.prototype);
 Object.setPrototypeOf(BrotliDecompress, ZlibBase);
 
 export class ZstdCompress extends ZlibBase {
   constructor(opts) {
-    super(zstdEncoder(), ZSTD_COMPRESS, opts);
+    let engine = 0;
+    Porffor.c`${engine} = (f64)(u64)&porf_z_zstd_enc;`;
+    super(engine, ZSTD_COMPRESS, opts);
   }
 }
 
 export class ZstdDecompress extends ZlibBase {
   constructor(opts) {
-    super(zstdDecoder(), ZSTD_DECOMPRESS, opts);
+    let engine = 0;
+    Porffor.c`${engine} = (f64)(u64)&porf_z_zstd_dec;`;
+    super(engine, ZSTD_DECOMPRESS, opts);
   }
 }
 
