@@ -1,7 +1,7 @@
 // fs.watch on uv_fs_event, fs.watchFile on uv_fs_poll
 import { Buffer } from '../../buffer.js';
 import { EventEmitter } from '../../events.js';
-import { basename, join, resolve } from '../../path.js';
+import { join, resolve } from '../../path.js';
 import { nextTick } from '../loop.js';
 import { validateFunction } from '../validators.js';
 import * as uv from '../uv.js';
