@@ -609,6 +609,8 @@ proto.writeInt8 = function (value, offset = 0) {
 };
 
 // node's lowercase Uint aliases
+proto.readUint8 = Buffer.prototype.readUInt8;
+proto.writeUint8 = Buffer.prototype.writeUInt8;
 for (const name of Object.getOwnPropertyNames(proto)) {
   if (name.includes('UInt')) proto[name.replace('UInt', 'Uint')] = proto[name];
 }
