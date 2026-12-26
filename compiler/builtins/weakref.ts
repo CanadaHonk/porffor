@@ -67,21 +67,28 @@ export const __FinalizationRegistry_prototype_unregister = function (this: any, 
   const cells: any[] = Porffor.IR.loadI32(this, 0);
   const entries: i32 = Porffor.IR.loadI32(cells, 4);
   const len: i32 = cells.length;
-  let kept: i32 = 1;
-  for (let i: i32 = 1; i < len; i += 3) {
+  let first: i32 = 1;
+  Porffor.c`
+  const jsbits token = porf_arr_pack(${unregisterToken});
+  while (${first} < ${len} && ((jsbits*)(MEM + (u32)${entries}))[${first} + 2] != token) ${first} += 3;`;
+  if (first == len) return false;
+
+  let kept: i32 = first;
+  for (let i: i32 = first + 3; i < len; i += 3) {
     if (cells[i + 2] === unregisterToken) continue;
-    if (i != kept) Porffor.IR.copy(entries + kept * 8, entries + i * 8, 24);
+    Porffor.IR.copy(entries + kept * 8, entries + i * 8, 24);
     kept += 3;
   }
 
-  __Porffor_finalization_truncate(this, kept);
-  return kept != len;
+  __Porffor_finalization_truncate(this, kept, Math.min(first, Porffor.IR.loadI32(this, 4)));
+  return true;
 };
 
-export const __Porffor_finalization_truncate = (registry: any, len: i32): void => {
+// cells before young did not move
+export const __Porffor_finalization_truncate = (registry: any, len: i32, young: i32): void => {
   const cells: any[] = Porffor.IR.loadI32(registry, 0);
   cells.length = len;
-  Porffor.IR.storeI32(registry, 4, 1);
+  Porffor.IR.storeI32(registry, 4, young);
   Porffor.IR.gcBarrier(registry, Porffor.TYPES.finalizationregistry);
 };
 
@@ -107,7 +114,7 @@ export const __Porffor_finalization_run = (): boolean => {
       if (i != kept) Porffor.IR.copy(entries + kept * 8, entries + i * 8, 24);
       kept += 3;
     }
-    __Porffor_finalization_truncate(Porffor.as(registry, Porffor.TYPES.finalizationregistry), kept);
+    __Porffor_finalization_truncate(Porffor.as(registry, Porffor.TYPES.finalizationregistry), kept, 1);
   }
 
   if (finalizationJobs.length == 0) return false;
