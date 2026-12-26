@@ -109,10 +109,10 @@ export const __Porffor_finalization_run = (): boolean => {
   }
 
   if (finalizationJobs.length == 0) return false;
-  while (finalizationJobs.length > 0) {
-    const callback: any = finalizationJobs.shift();
-    const held: any = finalizationJobs.shift();
-    callback(held);
+  for (let i: i32 = 0; i < finalizationJobs.length; i += 2) {
+    const callback: any = finalizationJobs[i];
+    callback(finalizationJobs[i + 1]);
   }
+  finalizationJobs.length = 0;
   return true;
 };
