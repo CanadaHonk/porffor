@@ -93,6 +93,7 @@ static void porf_z_zlib_run(porf_z *s) {
   if (porf_z_deflating(s)) {
     s->err = deflate(z, s->flush);
   } else {
+    if (s->mode == PORF_Z_UNZIP && s->in_len) s->mode = s->in[0] == 0x1f ? PORF_Z_GUNZIP : PORF_Z_INFLATE;
     s->err = inflate(z, s->flush);
     if (s->err == Z_NEED_DICT && s->dict_len && s->mode != PORF_Z_INFLATERAW) {
       s->err = inflateSetDictionary(z, s->dict, (uInt)s->dict_len);
@@ -100,7 +101,7 @@ static void porf_z_zlib_run(porf_z *s) {
         else if (s->err == Z_DATA_ERROR) s->err = Z_NEED_DICT;
     }
     // more gzip members, unless what follows is zero padding
-    while (!s->one && s->err == Z_STREAM_END && z->avail_in > 0 && (s->mode == PORF_Z_GUNZIP ? z->next_in[0] != 0x00 : s->mode == PORF_Z_UNZIP && z->next_in[0] == 0x1f)) {
+    while (!s->one && s->err == Z_STREAM_END && z->avail_in > 0 && s->mode == PORF_Z_GUNZIP && z->next_in[0] != 0x00) {
       inflateReset(z);
       s->err = inflate(z, s->flush);
     }
