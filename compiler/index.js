@@ -335,7 +335,7 @@ export default (code, module = Prefs.module, opts = {}) => {
       const compileUnits = (files, cc, cxx, first = []) => {
         // polyfill units (Temporal, its tz data, Intl) are rarely hot: size over speed
         const job = 'case "$0" in *.cpp) exec ' + cxx + ' "$0" -o "${0%.cpp}.o";; */porf_temporal.c|*/porf_temporal.*.c|*/porf_tz.c|*/porf_tz.*.c|*/porf_intl.c|*/porf_intl.*.c) exec ' + cc + ' -Oz "$0" -o "${0%.c}.o";; *) exec ' + cc + ' "$0" -o "${0%.c}.o";; esac';
-        const xargs = 'xargs -0 -P ' + (Prefs.j ?? '$(getconf _NPROCESSORS_ONLN)') + ' -n 1 sh -c ';
+        const xargs = 'xargs -0 -r -P ' + (Prefs.j ?? '$(getconf _NPROCESSORS_ONLN)') + ' -n 1 sh -c ';
         const changed = [], added = new Set(), queued = new Set();
         let queue = null;
         // flags or a header changed: drop old objects first, an interrupted build must not leave any
@@ -490,8 +490,8 @@ export default (code, module = Prefs.module, opts = {}) => {
       ];
 
       if (Prefs.s) args.push('-s');
-      // bfd takes seconds on big apps
-      if (Prefs.lld !== false && process.platform === 'linux' && !Prefs.musl && !isTinyCC && !args.some(x => x.startsWith('-fuse-ld')) &&
+      // bfd takes seconds on big apps, lld cannot read gcc's lto objects
+      if (Prefs.lld !== false && (isClang || !Prefs.flto) && process.platform === 'linux' && !Prefs.musl && !isTinyCC && !args.some(x => x.startsWith('-fuse-ld')) &&
         spawnSync(linker[0], [ '-fuse-ld=lld', '-Wl,--version', '-o', '/dev/null' ], { stdio: 'ignore' }).status === 0) args.push('-fuse-ld=lld');
 
       if (logProgress) progressStart(`${objects ? 'linking' : 'compiling C to'} native (using ${linker[0]})...`);
