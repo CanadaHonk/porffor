@@ -528,10 +528,11 @@ const validateOwner = (uid, gid) => {
   validateInteger(gid, 'gid', -1, 2 ** 32 - 1);
 };
 
-export const access = (path, mode, cb) => {
-  path = getValidatedPath(path);
-  return call(newOp(ACCESS, path, undefined, -1, 0, smallMode(mode)), cb, 'access', path, undefined, none);
-};
+// calls without a result
+const pathOp = (kind, syscall, path, flags, mode, cb) => call(newOp(kind, path, undefined, -1, flags, mode), cb, syscall, path, undefined, none);
+const fdOp = (kind, syscall, fd, flags, mode, cb) => call(newOp(kind, undefined, undefined, fd, flags, mode), cb, syscall, undefined, undefined, none);
+
+export const access = (path, mode, cb) => pathOp(ACCESS, 'access', getValidatedPath(path), 0, smallMode(mode), cb);
 
 export const exists = path => {
   const op = newOp(ACCESS, path);
@@ -546,7 +547,7 @@ export const open = (path, flags, mode, cb) => {
   return call(newOp(OPEN, path, undefined, -1, stringToFlags(flags), parseFileMode(mode, 'mode', 0o666)), cb, 'open', path, undefined, opResult);
 };
 
-export const close = (fd, cb) => call(newOp(CLOSE, undefined, undefined, getValidatedFd(fd)), cb, 'close', undefined, undefined, none);
+export const close = (fd, cb) => fdOp(CLOSE, 'close', getValidatedFd(fd), 0, 0, cb);
 
 // the bytes read into buffer from offset
 export const read = (fd, buffer, offset, length, pos, cb) => {
@@ -609,15 +610,9 @@ export const writeFile = (path, data, flags, mode, cb) => {
   return call(setBuffer(fileOp(WRITEFILE, path, flags, mode), view, -1), holding(cb, view), 'writeFile', path, undefined, none);
 };
 
-export const unlink = (path, cb) => {
-  path = getValidatedPath(path);
-  return call(newOp(UNLINK, path), cb, 'unlink', path, undefined, none);
-};
+export const unlink = (path, cb) => pathOp(UNLINK, 'unlink', getValidatedPath(path), 0, 0, cb);
 
-export const rmdir = (path, cb) => {
-  path = getValidatedPath(path);
-  return call(newOp(RMDIR, path), cb, 'rmdir', path, undefined, none);
-};
+export const rmdir = (path, cb) => pathOp(RMDIR, 'rmdir', getValidatedPath(path), 0, 0, cb);
 
 export const rm = (path, recursive, force, cb) => {
   path = getValidatedPath(path);
@@ -655,31 +650,27 @@ export const realpath = (path, encoding, cb) => {
   return call(newOp(REALPATH, path), cb, 'realpath', path, undefined, op => opPath(op, encoding));
 };
 
-export const chmod = (path, mode, cb) => {
-  path = getValidatedPath(path);
-  return call(newOp(CHMOD, path, undefined, -1, 0, parseFileMode(mode, 'mode')), cb, 'chmod', path, undefined, none);
-};
+export const chmod = (path, mode, cb) => pathOp(CHMOD, 'chmod', getValidatedPath(path), 0, parseFileMode(mode, 'mode'), cb);
 
 export const chown = (path, uid, gid, cb) => {
   path = getValidatedPath(path);
   validateOwner(uid, gid);
-  return call(newOp(CHOWN, path, undefined, -1, uid, gid), cb, 'chown', path, undefined, none);
+  return pathOp(CHOWN, 'chown', path, uid, gid, cb);
 };
 
 export const lchown = (path, uid, gid, cb) => {
   path = getValidatedPath(path);
   validateOwner(uid, gid);
-  return call(newOp(LCHOWN, path, undefined, -1, uid, gid), cb, 'lchown', path, undefined, none);
+  return pathOp(LCHOWN, 'lchown', path, uid, gid, cb);
 };
 
 export const fchown = (fd, uid, gid, cb) => {
   fd = getValidatedFd(fd);
   validateOwner(uid, gid);
-  return call(newOp(FCHOWN, undefined, undefined, fd, uid, gid), cb, 'fchown', undefined, undefined, none);
+  return fdOp(FCHOWN, 'fchown', fd, uid, gid, cb);
 };
 
-export const fchmod = (fd, mode, cb) =>
-  call(newOp(FCHMOD, undefined, undefined, getValidatedFd(fd), 0, parseFileMode(mode, 'mode')), cb, 'fchmod', undefined, undefined, none);
+export const fchmod = (fd, mode, cb) => fdOp(FCHMOD, 'fchmod', getValidatedFd(fd), 0, parseFileMode(mode, 'mode'), cb);
 
 export const ftruncate = (fd, len, cb) => {
   const op = newOp(FTRUNCATE, undefined, undefined, getValidatedFd(fd));
@@ -728,9 +719,9 @@ export const dirRead = (dir, count, encoding, cb) => {
 
 export const dirClose = (dir, cb) => call(setDir(newOp(CLOSEDIR), dir), cb, 'closedir', undefined, undefined, none);
 
-export const fsync = (fd, cb) => call(newOp(FSYNC, undefined, undefined, getValidatedFd(fd)), cb, 'fsync', undefined, undefined, none);
+export const fsync = (fd, cb) => fdOp(FSYNC, 'fsync', getValidatedFd(fd), 0, 0, cb);
 
-export const fdatasync = (fd, cb) => call(newOp(FDATASYNC, undefined, undefined, getValidatedFd(fd)), cb, 'fdatasync', undefined, undefined, none);
+export const fdatasync = (fd, cb) => fdOp(FDATASYNC, 'fdatasync', getValidatedFd(fd), 0, 0, cb);
 
 export const copyFile = (src, dest, mode, cb) => {
   src = getValidatedPath(src, 'src');
@@ -738,17 +729,11 @@ export const copyFile = (src, dest, mode, cb) => {
   return call(newOp(COPYFILE, src, dest, -1, 0, smallMode(mode)), cb, 'copyfile', src, dest, none);
 };
 
-export const utimes = (path, atime, mtime, cb) => {
-  path = getValidatedPath(path);
-  return call(setTimes(newOp(UTIMES, path), toUnixTimestamp(atime, 'atime'), toUnixTimestamp(mtime, 'mtime')), cb, 'utime', path, undefined, none);
-};
+const timesOp = (kind, syscall, path, fd, atime, mtime, cb) =>
+  call(setTimes(newOp(kind, path, undefined, fd), toUnixTimestamp(atime, 'atime'), toUnixTimestamp(mtime, 'mtime')), cb, syscall, path, undefined, none);
 
-export const lutimes = (path, atime, mtime, cb) => {
-  path = getValidatedPath(path);
-  return call(setTimes(newOp(LUTIMES, path), toUnixTimestamp(atime, 'atime'), toUnixTimestamp(mtime, 'mtime')), cb, 'lutime', path, undefined, none);
-};
+export const utimes = (path, atime, mtime, cb) => timesOp(UTIMES, 'utime', getValidatedPath(path), -1, atime, mtime, cb);
 
-export const futimes = (fd, atime, mtime, cb) => {
-  fd = getValidatedFd(fd);
-  return call(setTimes(newOp(FUTIMES, undefined, undefined, fd), toUnixTimestamp(atime, 'atime'), toUnixTimestamp(mtime, 'mtime')), cb, 'futime', undefined, undefined, none);
-};
+export const lutimes = (path, atime, mtime, cb) => timesOp(LUTIMES, 'lutime', getValidatedPath(path), -1, atime, mtime, cb);
+
+export const futimes = (fd, atime, mtime, cb) => timesOp(FUTIMES, 'futime', undefined, getValidatedFd(fd), atime, mtime, cb);
