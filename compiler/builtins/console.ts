@@ -624,9 +624,12 @@ export const __Porffor_consolePrintErr = (args: any[]): void => {
   // stdout is const on some libcs, so fd 1 points at stderr meanwhile
   Porffor.c`fflush(stdout); const int porf_out = dup(1); dup2(2, 1);`;
   consoleErr = true;
-  __Porffor_consolePrintArgs(args);
-  consoleErr = false;
-  Porffor.c`fflush(stdout); dup2(porf_out, 1); close(porf_out);`;
+  try {
+    __Porffor_consolePrintArgs(args);
+  } finally {
+    consoleErr = false;
+    Porffor.c`fflush(stdout); dup2(porf_out, 1); close(porf_out);`;
+  }
 };
 
 export const __console_warn = (...args: any[]): void => __Porffor_consolePrintErr(args);
