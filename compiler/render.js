@@ -6387,20 +6387,19 @@ static i32 porf_bigint_cmp_abs(jsval a, jsval b) {
   return 0;
 }
 
-static u32 porf_bigint_heapify(f64 d) {
-  const u64 a = (u64)(d < 0 ? -d : d);
+${st}u32 porf_bigint_alloc64(int negative, u64 magnitude) {
   const u32 ptr = porf_alloc(16, ${TYPES.bigint});
   u32* limbs = (u32*)(MEM + ptr);
-  limbs[0] = d < 0;
-  limbs[1] = a >> 32 ? 2 : 1;
-  limbs[2] = (u32)a;
-  limbs[3] = (u32)(a >> 32);
+  limbs[0] = negative;
+  limbs[1] = magnitude >> 32 ? 2 : 1;
+  limbs[2] = (u32)magnitude;
+  limbs[3] = (u32)(magnitude >> 32);
   return ptr;
 }
 
 // bigints not fitting the 32-bit payload are packed as a heap pointer, flagged by bit 42
 static jsbits porf_pack_bigint(f64 d) {
-  const u32 ptr = d >= 2251799813685248.0 && d < 2251804108652544.0 ? (u32)(d - 2251799813685248.0) : porf_bigint_heapify(d);
+  const u32 ptr = d >= 2251799813685248.0 && d < 2251804108652544.0 ? (u32)(d - 2251799813685248.0) : porf_bigint_alloc64(d < 0, (u64)fabs(d));
   return JV_PATTERN | ((u64)${TYPES.bigint} << 43) | (1ull << 42) | (u64)ptr;
 }
 

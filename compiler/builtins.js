@@ -781,15 +781,8 @@ ${body}` ]
 
   // heap BigInts are 2^51 + a pointer to: u32 sign, u32 limb count, u32 limbs (least significant first)
   const limbsOf = (name, value) => `const u32* ${name} = (u32*)(MEM + (u32)(${value} - 2251799813685248.0));`;
-  const allocI64 = (negative, magnitude) => `const u32 ptr = porf_alloc(16, ${TYPES.bigint});
-u32* out = (u32*)(MEM + ptr);
-out[0] = ${negative};
-out[1] = ${magnitude} >> 32 ? 2 : 1;
-out[2] = (u32)${magnitude};
-out[3] = (u32)(${magnitude} >> 32);`;
   const returnI64 = (negative, magnitude) => `if (${magnitude} < 1ull << 51) return porf_box(${negative} ? -(f64)${magnitude} : (f64)${magnitude}, ${TYPES.bigint});
-${allocI64(negative, magnitude)}
-return porf_box((f64)ptr + 2251799813685248.0, ${TYPES.bigint});`;
+return porf_box((f64)porf_bigint_alloc64(${negative}, ${magnitude}) + 2251799813685248.0, ${TYPES.bigint});`;
 
   const x64 = Local('x', T.i64);
   _.__Porffor_bigint_fromU64 = {
@@ -896,8 +889,8 @@ return ptr;` ]
     body: [ RawC`const f64 value = ${Local('x', T.f64)};
 if (value >= 2251799813685248.0) return (u32)(value - 2251799813685248.0);
 const u64 magnitude = (u64)fabs(value);
-${allocI64('value < 0', 'magnitude')}
-if (magnitude == 0) out[1] = 0;
+const u32 ptr = porf_bigint_alloc64(value < 0, magnitude);
+if (magnitude == 0) *(u32*)(MEM + ptr + 4) = 0;
 return ptr;` ]
   };
 
