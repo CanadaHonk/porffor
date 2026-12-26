@@ -304,10 +304,11 @@ export default (code, module = Prefs.module, opts = {}) => {
         profileHash = hashId(fs.readFileSync(profile, 'latin1'));
         compilerArgs.push(`-fprofile-instr-use=${profile}`, '-Wno-profile-instr-unprofiled', '-Wno-profile-instr-out-of-date');
       }
-      const linkStripArgs = process.platform === 'darwin' ?
+      const toDarwin = process.platform === 'darwin' && !Prefs.musl;
+      const linkStripArgs = toDarwin ?
         [ '-Wl,-stack_size,0x4000000', ...(Prefs.d ? [] : [ '-Wl,-dead_strip', '-Wl,-dead_strip_dylibs', '-Wl,-x', '-Wl,-exported_symbol,_main', '-Wl,-no_compact_unwind' ]) ] :
         [ '-Wl,--gc-sections' ];
-      const darwinReleaseCompileArgs = process.platform === 'darwin' && !Prefs.d ? [ '-fvisibility=hidden' ] : [];
+      const darwinReleaseCompileArgs = toDarwin && !Prefs.d ? [ '-fvisibility=hidden' ] : [];
       const libs = linkFlags(linkLibs);
       // headers-only uses too: unused helpers kept at -O0 still reference it, and the archive links only what is used
       const adaLib = usesAda ? ada.adaBuild(cxx.join(' '), cxxVersion) : null;
