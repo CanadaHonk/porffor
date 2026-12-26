@@ -3469,10 +3469,15 @@ const bindMemberTarget = (scope, member, prefix, coerceKey = false) => {
     const keyName = prefix + 'key' + id;
     generateVarDstr(scope, 'const', keyName, member.property, undefined, false);
     property = identNode(keyName);
-    if (coerceKey) {
+    if (coerceKey && knownType(scope, getType(scope, keyName)) !== TYPES.number) {
       // a nullish base throws before its key is converted
       if (member.object.type !== 'Super') emitIf(scope, nullish(scope, generate(scope, identNode(objName)), knownType(scope, getType(scope, objName))), () => internalThrow(scope, 'TypeError', 'Cannot read properties of null or undefined'));
-      generateVarDstr(scope, 'const', keyName + 'p', { type: 'CallExpression', callee: identNode('__ecma262_ToPropertyKey'), arguments: [ property ] }, undefined, false);
+      generateVarDstr(scope, 'const', keyName + 'p', {
+        type: 'ConditionalExpression',
+        test: { type: 'BinaryExpression', operator: '===', left: { type: 'UnaryExpression', operator: 'typeof', prefix: true, argument: property }, right: { type: 'Literal', value: 'number' } },
+        consequent: property,
+        alternate: { type: 'CallExpression', callee: identNode('__ecma262_ToPropertyKey'), arguments: [ property ] }
+      }, undefined, false);
       property = identNode(keyName + 'p');
     }
   }
@@ -3824,7 +3829,8 @@ const generateAssign = (scope, decl, valueUnused = false) => {
       const arr = reuse(scope, JvPtr(obj));
       const { idx, valid } = denseArrayIndexKey(scope, prop);
       const res = tmp(scope, T.jsval);
-      emitIf(scope, valid, () => {
+      // holes can be accessors
+      emitIf(scope, decl._update ? Bin('&&', T.i32, valid, Call('porf_arr_has_own', [ arr, idx ], T.i32)) : valid, () => {
         const v = reuse(scope, op === '=' ? simpleValue
           : compound(ArrGet(arr, idx)));
         stmt(scope, ArrSet(arr, idx, v));
@@ -3871,7 +3877,7 @@ const generateAssign = (scope, decl, valueUnused = false) => {
 
     // unknown receivers outside loops share one dispatch
     if (op === '=' && decl.left.computed && objectKnown == null && objectKnownValue !== null && (propertyKnown == null || propertyKnown === TYPES.number) &&
-      !scope.loops && !globalThis.precompile && !Prefs.d && !decl._sharedDispatch) {
+      !scope.loops && !globalThis.precompile && !Prefs.d && !decl._sharedDispatch && !decl._update) {
       const func = sharedFunc('((o, k, v) => o[k] = v)', !!scope.strict);
       const res = Call(func.index, [ coerceValue(obj, T.jsval), coerceValue(prop, T.jsval), coerceValue(simpleValue, T.jsval) ], func.retType);
       if (valueUnused) {
@@ -4231,6 +4237,7 @@ const generateUpdate = (scope, decl, valueUnused = false) => {
 
   const assignNode = {
     type: 'AssignmentExpression',
+    _update: true,
     operator: '=',
     left: target,
     right: {
