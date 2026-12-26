@@ -3367,26 +3367,15 @@ static int porf_gc_dictionary_valid(i32 body) {
   return *(u32*)(MEM + body) <= capacity && capacity * 20ull <= (u64)block_size;
 }
 
-static int porf_gc_object_shape_valid(i32 body) {
-  if (!porf_gc_is_block_start(body)) return 0;
-  const u32 block_size = porf_gc_block_size(body);
-  if (block_size < 16u) return 0;
-  if (*(u16*)(MEM + body + 6) == 0) return porf_gc_dictionary_valid(body);
-  const u32 size = *(u16*)(MEM + body);
-  const u32 capacity = *(u16*)(MEM + body + 2);
-  if (size > capacity) return 0;
-  const i32 entries = *(u32*)(MEM + body + 12);
-  if (entries == 0) return size == 0;
-  // see __Porffor_object_valuesBytes
-  const u64 bytes = capacity <= 8u ? 8ull + (u64)capacity * 8ull : (u64)capacity * 9ull;
-  if (entries == body + 16) return 16ull + bytes <= (u64)block_size;
-  if (porf_gc_in_static(entries)) return porf_gc_static_range(entries, bytes);
-  if (!porf_gc_is_block_start(entries)) return 0;
-  return bytes <= (u64)porf_gc_block_size(entries);
+// bytes from ptr to the end of its block or of static data, -1 if in neither
+static inline i64 porf_gc_room(i32 ptr) {
+  if (porf_gc_is_block_start(ptr)) return porf_gc_block_size(ptr);
+  return porf_gc_in_static(ptr) ? (i64)porf_heap_base - ptr : -1;
 }
 
-static int porf_gc_static_object_shape_valid(i32 body) {
-  if (!porf_gc_static_range(body, 16ull)) return 0;
+static int porf_gc_object_shape_valid(i32 body) {
+  const i64 room = porf_gc_room(body);
+  if (room < 16) return 0;
   if (*(u16*)(MEM + body + 6) == 0) return porf_gc_dictionary_valid(body);
   const u32 size = *(u16*)(MEM + body);
   const u32 capacity = *(u16*)(MEM + body + 2);
@@ -3394,39 +3383,19 @@ static int porf_gc_static_object_shape_valid(i32 body) {
   const i32 entries = *(u32*)(MEM + body + 12);
   if (entries == 0) return size == 0;
   // see __Porffor_object_valuesBytes
-  const u64 bytes = capacity <= 8u ? 8ull + (u64)capacity * 8ull : (u64)capacity * 9ull;
-  if (entries == body + 16) return porf_gc_static_range(body, 16ull + bytes);
-  if (porf_gc_in_static(entries)) return porf_gc_static_range(entries, bytes);
-  if (!porf_gc_is_block_start(entries)) return 0;
-  return bytes <= (u64)porf_gc_block_size(entries);
+  const i64 bytes = capacity <= 8u ? 8 + (i64)capacity * 8 : (i64)capacity * 9;
+  return entries == body + 16 ? 16 + bytes <= room : bytes <= porf_gc_room(entries);
 }
 
 static int porf_gc_array_like_shape_valid(i32 body) {
-  if (!porf_gc_is_block_start(body)) return 0;
-  const u32 block_size = porf_gc_block_size(body);
-  if (block_size < 16u) return 0;
+  const i64 room = porf_gc_room(body);
+  if (room < 16) return 0;
   u32 len = *(u32*)(MEM + body);
   const i32 entries = *(u32*)(MEM + body + 4);
   const u32 capacity = *(u32*)(MEM + body + 8);
   if (len > capacity) len = capacity;
-  const u64 bytes = (u64)len * 8ull;
-  if (entries == body + 16) return 16ull + bytes <= (u64)block_size;
-  if (porf_gc_in_static(entries)) return porf_gc_static_range(entries, bytes);
-  if (!porf_gc_is_block_start(entries)) return 0;
-  return bytes <= (u64)porf_gc_block_size(entries);
-}
-
-static int porf_gc_static_array_like_shape_valid(i32 body) {
-  if (!porf_gc_static_range(body, 16ull)) return 0;
-  u32 len = *(u32*)(MEM + body);
-  const i32 entries = *(u32*)(MEM + body + 4);
-  const u32 capacity = *(u32*)(MEM + body + 8);
-  if (len > capacity) len = capacity;
-  const u64 bytes = (u64)len * 8ull;
-  if (entries == body + 16) return porf_gc_static_range(body, 16ull + bytes);
-  if (porf_gc_in_static(entries)) return porf_gc_static_range(entries, bytes);
-  if (!porf_gc_is_block_start(entries)) return 0;
-  return bytes <= (u64)porf_gc_block_size(entries);
+  const i64 bytes = (i64)len * 8;
+  return entries == body + 16 ? 16 + bytes <= room : bytes <= porf_gc_room(entries);
 }
 
 static void porf_gc_enqueue_mark(i32 body, i32 type) {
@@ -3920,10 +3889,10 @@ static void porf_gc_mark_js_now(f64 value, i32 type) {
   if (!porf_gc_in_static(body)) return;
   switch (type) {
     case ${TYPES.object}:
-      if (!porf_gc_static_object_shape_valid(body)) return;
+      if (!porf_gc_object_shape_valid(body)) return;
       break;
     case ${TYPES.array}:
-      if (!porf_gc_static_array_like_shape_valid(body)) return;
+      if (!porf_gc_array_like_shape_valid(body)) return;
       break;
     case ${TYPES.promise}:
       return;
