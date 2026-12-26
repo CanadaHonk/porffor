@@ -94,6 +94,11 @@ export const __Porffor_finalization_truncate = (registry: any, len: i32, young: 
 
 // callbacks and held values of collected targets
 const finalizationJobs: any[] = [];
+// (callback, held) from the event loop, which handles what it throws
+let invokeCallback: any = undefined;
+export const __Porffor_finalization_setInvoke = (invoke: any): void => {
+  invokeCallback = invoke;
+};
 
 // runs callbacks for targets collected since the last job
 export const __Porffor_finalization_run = (): boolean => {
@@ -120,7 +125,9 @@ export const __Porffor_finalization_run = (): boolean => {
   if (finalizationJobs.length == 0) return false;
   for (let i: i32 = 0; i < finalizationJobs.length; i += 2) {
     const callback: any = finalizationJobs[i];
-    callback(finalizationJobs[i + 1]);
+    const held: any = finalizationJobs[i + 1];
+    if (invokeCallback === undefined) callback(held);
+      else invokeCallback(callback, held);
   }
   finalizationJobs.length = 0;
   return true;

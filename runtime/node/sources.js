@@ -31,6 +31,7 @@ import internalDotenv from './internal/dotenv.js' with { type: 'text' };
 import internalEncoding from './internal/encoding.js' with { type: 'text' };
 import internalErrors from './internal/errors.js' with { type: 'text' };
 import internalEventTarget from './internal/event_target.js' with { type: 'text' };
+import internalFinalization from './internal/finalization.js' with { type: 'text' };
 import internalFetch from './internal/fetch.js' with { type: 'text' };
 import internalFetchClient from './internal/fetch-client.js' with { type: 'text' };
 import internalFsBinding from './internal/fs/binding.js' with { type: 'text' };
@@ -141,6 +142,7 @@ export default {
   [root + 'internal/encoding.js']: internalEncoding,
   [root + 'internal/errors.js']: internalErrors,
   [root + 'internal/event_target.js']: internalEventTarget,
+  [root + 'internal/finalization.js']: internalFinalization,
   [root + 'internal/fetch.js']: internalFetch,
   [root + 'internal/fetch-client.js']: internalFetchClient,
   [root + 'internal/fs/binding.js']: internalFsBinding,
@@ -260,6 +262,7 @@ export const globals = {
   PerformanceMark: [ 'perf_hooks', 'PerformanceMark' ],
   PerformanceMeasure: [ 'perf_hooks', 'PerformanceMeasure' ],
   'Atomics.waitAsync': [ 'internal/atomics' ],
+  FinalizationRegistry: [ 'internal/finalization' ],
   'Error.captureStackTrace': [ 'internal/web', 'captureStackTrace' ],
   ReadableStream: [ 'internal/webstreams/readablestream', 'ReadableStream' ],
   ReadableStreamDefaultReader: [ 'internal/webstreams/readablestream', 'ReadableStreamDefaultReader' ],
