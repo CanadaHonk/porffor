@@ -204,8 +204,11 @@ const reuseNamed = (scope, expr) => {
 const assign = (scope, target, value) => stmt(scope, Assign(target, value));
 
 const emitIf = (scope, cond, thenFn, elseFn = null) => {
+  inferBranchStart(scope);
   const then = collect(scope, thenFn);
+  if (elseFn) inferBranchElse(scope);
   const els = elseFn ? collect(scope, elseFn) : null;
+  inferBranchEnd(scope);
   stmt(scope, If(cond, then, els));
 };
 
@@ -1960,7 +1963,10 @@ const generateChain = (scope, decl, expr = x => generate(scope, x)) => {
   scope.chainLabel = label;
   scope.chainRes = res;
 
+  // the rest may not run
+  inferBranchStart(scope);
   const body = collect(scope, () => assign(scope, res, expr(decl.expression)));
+  inferBranchEnd(scope);
 
   scope.chainLabel = prevLabel;
   scope.chainRes = prevRes;
@@ -4760,10 +4766,12 @@ const generateSwitch = (scope, decl) => {
     });
     stmt(scope, Break(labels[N - 1 - cases.findIndex(x => x.test == null)]));
   }) : collect(scope, () => {
+    inferBranchStart(scope);
     for (let i = 0; i < N; i++) {
       if (cases[i].test) emitIf(scope, JvTruthy(generate(scope, { type: 'BinaryExpression', operator: '===', left: { type: 'Identifier', name: discName }, right: cases[i].test })),
         () => stmt(scope, Break(labels[N - 1 - i])));
     }
+    inferBranchEnd(scope);
     // default is taken last, wherever it is
     stmt(scope, Break(labels[N - 1 - cases.findIndex(x => x.test == null)]));
   });
