@@ -1325,6 +1325,68 @@ export const __Porffor_array_isLengthKey = (key: any): boolean => {
   return Porffor.strcmp(key, 'length');
 };
 
+// own holds _obj's properties or is null, dynamic keys can be __proto__
+export const __Porffor_object_getWith = (_obj: any, own: any, key: any, hash: i32, dynamic: i32): any => {
+  const trueType: i32 = Porffor.type(_obj);
+  let obj: any = own;
+  let slot: i32 = 0;
+  if (Porffor.type(obj) == Porffor.TYPES.object) if (Porffor.IR.ptr(obj) != 0) slot = __Porffor_object_find(obj, key, hash);
+  if (slot == 0) {
+    // check prototype chain
+    if (trueType == Porffor.TYPES.object) {
+      obj = __Porffor_object_getPrototype(obj);
+      // if undefined, prototype is object.prototype
+      if (Porffor.type(obj) == Porffor.TYPES.undefined) obj = __Object_prototype;
+    } else if (obj == null) obj = __Porffor_object_getHiddenPrototype(trueType);
+      else obj = __Porffor_object_getPrototypeWithHidden(obj, trueType);
+
+    if (dynamic) {
+      if (obj == null) return undefined;
+      // todo/opt: put this behind comptime flag if only __proto__ is used
+      if (hash == 212292208) if (Porffor.strcmp(key, '__proto__')) return obj;
+    }
+
+    if (Porffor.comptime.flag`hasFunc.Proxy`) {
+      if (Porffor.type(obj) == Porffor.TYPES.proxy) return __Porffor_proxy_get(obj, key, _obj);
+    }
+    let proto: any = obj;
+    while (true) {
+      if (Porffor.type(obj) != Porffor.TYPES.object) {
+        // array prototypes: own dense elements and length are not in the underlying object
+        if (Porffor.type(obj) == Porffor.TYPES.array) {
+          const index: i32 = __Porffor_array_propertyKeyIndex(key);
+          if (index != -1) {
+            if (__Porffor_array_has(obj as any[], index)) return (obj as any[])[index];
+          } else if (__Porffor_array_isLengthKey(key)) return (obj as any[]).length;
+        }
+        if (Porffor.type(obj) == Porffor.TYPES.stringobject) {
+          const own: any = __Porffor_string_ownGet(obj, key);
+          if (own !== undefined) return own;
+        }
+        obj = __Porffor_object_underlying(obj);
+      }
+      if (obj == null) break;
+      if ((slot = __Porffor_object_find(obj, key, hash)) != 0) break;
+
+      // inline get prototype
+      obj = __Porffor_object_getPrototype(obj);
+      if (Porffor.type(obj) == Porffor.TYPES.undefined) {
+        obj = __Porffor_object_getHiddenPrototype(Porffor.type(proto));
+        if (Porffor.IR.ptr(obj) == Porffor.IR.ptr(proto)) obj = __Object_prototype;
+      }
+      if (Porffor.comptime.flag`hasFunc.Proxy`) {
+        if (Porffor.type(obj) == Porffor.TYPES.proxy) return __Porffor_proxy_get(obj, key, _obj);
+      }
+      if (Porffor.IR.ptr(obj) == Porffor.IR.ptr(proto)) break;
+      proto = obj;
+    }
+
+    if (slot == 0) return undefined;
+  }
+
+  return __Porffor_object_slotRead(obj, slot - 1, _obj);
+};
+
 export const __Porffor_object_get = (_obj: any, key: any): any => {
   const trueType: i32 = Porffor.type(_obj);
   if (Porffor.fastAnd(trueType == Porffor.TYPES.object, Porffor.IR.ptr(_obj) != 0, (Porffor.type(key) | 0b10000000) == Porffor.TYPES.bytestring)) {
@@ -1371,63 +1433,7 @@ export const __Porffor_object_get = (_obj: any, key: any): any => {
   }
 
   const hash: i32 = __Porffor_object_hash(key);
-  let slot: i32 = 0;
-  if (Porffor.type(obj) == Porffor.TYPES.object) if (Porffor.IR.ptr(obj) != 0) slot = __Porffor_object_find(obj, key, hash);
-  if (slot == 0) {
-    // check prototype chain
-    if (trueType == Porffor.TYPES.object) {
-      obj = __Porffor_object_getPrototype(obj);
-      // if undefined, prototype is object.prototype
-      if (Porffor.type(obj) == Porffor.TYPES.undefined) obj = __Object_prototype;
-    } else if (obj == null) obj = __Porffor_object_getHiddenPrototype(trueType);
-      else obj = __Porffor_object_getPrototypeWithHidden(obj, trueType);
-    if (obj == null) return undefined;
-
-    // todo/opt: put this behind comptime flag if only __proto__ is used
-    if (hash == 212292208) if (Porffor.strcmp(key, '__proto__')) {
-      // get prototype
-      return obj;
-    }
-
-    if (Porffor.comptime.flag`hasFunc.Proxy`) {
-      if (Porffor.type(obj) == Porffor.TYPES.proxy) return __Porffor_proxy_get(obj, key, _obj);
-    }
-    let proto: any = obj;
-    while (true) {
-      if (Porffor.type(obj) != Porffor.TYPES.object) {
-        // array prototypes: own dense elements and length are not in the underlying object
-        if (Porffor.type(obj) == Porffor.TYPES.array) {
-          const index: i32 = __Porffor_array_propertyKeyIndex(key);
-          if (index != -1) {
-            if (__Porffor_array_has(obj as any[], index)) return (obj as any[])[index];
-          } else if (__Porffor_array_isLengthKey(key)) return (obj as any[]).length;
-        }
-        if (Porffor.type(obj) == Porffor.TYPES.stringobject) {
-          const own: any = __Porffor_string_ownGet(obj, key);
-          if (own !== undefined) return own;
-        }
-        obj = __Porffor_object_underlying(obj);
-      }
-      if (obj == null) break;
-      if ((slot = __Porffor_object_find(obj, key, hash)) != 0) break;
-
-      // inline get prototype
-      obj = __Porffor_object_getPrototype(obj);
-      if (Porffor.type(obj) == Porffor.TYPES.undefined) {
-        obj = __Porffor_object_getHiddenPrototype(Porffor.type(proto));
-        if (Porffor.IR.ptr(obj) == Porffor.IR.ptr(proto)) obj = __Object_prototype;
-      }
-      if (Porffor.comptime.flag`hasFunc.Proxy`) {
-        if (Porffor.type(obj) == Porffor.TYPES.proxy) return __Porffor_proxy_get(obj, key, _obj);
-      }
-      if (Porffor.IR.ptr(obj) == Porffor.IR.ptr(proto)) break;
-      proto = obj;
-    }
-
-    if (slot == 0) return undefined;
-  }
-
-  return __Porffor_object_slotRead(obj, slot - 1, _obj);
+  return __Porffor_object_getWith(_obj, obj, key, hash, 1);
 };
 
 // [[Get]] with a receiver
@@ -1752,56 +1758,7 @@ export const __Porffor_object_get_withHash = (_obj: any, key: any, hash: i32): a
     obj = __Porffor_object_underlyingToRead(obj, trueType);
   }
 
-  let slot: i32 = 0;
-  if (Porffor.type(obj) == Porffor.TYPES.object) if (Porffor.IR.ptr(obj) != 0) slot = __Porffor_object_find(obj, key, hash);
-  if (slot == 0) {
-    // check prototype chain
-    if (trueType == Porffor.TYPES.object) {
-      obj = __Porffor_object_getPrototype(obj);
-      // if undefined, prototype is object.prototype
-      if (Porffor.type(obj) == Porffor.TYPES.undefined) obj = __Object_prototype;
-    } else if (obj == null) obj = __Porffor_object_getHiddenPrototype(trueType);
-      else obj = __Porffor_object_getPrototypeWithHidden(obj, trueType);
-
-    if (Porffor.comptime.flag`hasFunc.Proxy`) {
-      if (Porffor.type(obj) == Porffor.TYPES.proxy) return __Porffor_proxy_get(obj, key, _obj);
-    }
-    let proto: any = obj;
-    while (true) {
-      if (Porffor.type(obj) != Porffor.TYPES.object) {
-        // array prototypes: own dense elements and length are not in the underlying object
-        if (Porffor.type(obj) == Porffor.TYPES.array) {
-          const index: i32 = __Porffor_array_propertyKeyIndex(key);
-          if (index != -1) {
-            if (__Porffor_array_has(obj as any[], index)) return (obj as any[])[index];
-          } else if (__Porffor_array_isLengthKey(key)) return (obj as any[]).length;
-        }
-        if (Porffor.type(obj) == Porffor.TYPES.stringobject) {
-          const own: any = __Porffor_string_ownGet(obj, key);
-          if (own !== undefined) return own;
-        }
-        obj = __Porffor_object_underlying(obj);
-      }
-      if (obj == null) break;
-      if ((slot = __Porffor_object_find(obj, key, hash)) != 0) break;
-
-      // inline get prototype
-      obj = __Porffor_object_getPrototype(obj);
-      if (Porffor.type(obj) == Porffor.TYPES.undefined) {
-        obj = __Porffor_object_getHiddenPrototype(Porffor.type(proto));
-        if (Porffor.IR.ptr(obj) == Porffor.IR.ptr(proto)) obj = __Object_prototype;
-      }
-      if (Porffor.comptime.flag`hasFunc.Proxy`) {
-        if (Porffor.type(obj) == Porffor.TYPES.proxy) return __Porffor_proxy_get(obj, key, _obj);
-      }
-      if (Porffor.IR.ptr(obj) == Porffor.IR.ptr(proto)) break;
-      proto = obj;
-    }
-
-    if (slot == 0) return undefined;
-  }
-
-  return __Porffor_object_slotRead(obj, slot - 1, _obj);
+  return __Porffor_object_getWith(_obj, obj, key, hash, 0);
 };
 
 export const __Porffor_object_set = (_obj: any, key: any, value: any): any => {
