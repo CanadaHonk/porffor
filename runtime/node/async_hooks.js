@@ -57,11 +57,9 @@ export class AsyncLocalStorage {
   }
 }
 
-const unsupported = message => codedError(Error, 'ERR_METHOD_NOT_IMPLEMENTED', `porffor: ${message}`);
-
 export const createHook = () => ({
   enable() {
-    throw unsupported('async_hooks.createHook() is not supported, async resources are not tracked (AsyncLocalStorage is supported)');
+    throw codedError(Error, 'ERR_METHOD_NOT_IMPLEMENTED', 'porffor: async_hooks.createHook() is not supported, async resources are not tracked (AsyncLocalStorage is supported)');
   },
   disable() {
     return this;
@@ -71,15 +69,10 @@ export const createHook = () => ({
 // 1 is the top level, the others are AsyncResources
 let nextAsyncId = 1;
 let current = { id: 1, triggerId: 0, resource: {} };
-// null in timers, jobs and i/o callbacks, which have no ids
+// null in timers, jobs and i/o callbacks, whose ids are 0
 Promise.resolve().then(() => {
   current = null;
 });
-
-const currentExecution = () => {
-  if (current === null) throw unsupported('async ids and resources are only known in the main script and in AsyncResource scopes');
-  return current;
-};
 
 export class AsyncResource {
   constructor(type, options = {}) {
@@ -125,8 +118,8 @@ export class AsyncResource {
   }
 }
 
-export const executionAsyncId = () => currentExecution().id;
-export const triggerAsyncId = () => currentExecution().triggerId;
-export const executionAsyncResource = () => currentExecution().resource;
+export const executionAsyncId = () => current?.id ?? 0;
+export const triggerAsyncId = () => current?.triggerId ?? 0;
+export const executionAsyncResource = () => current?.resource ?? {};
 
 export default { AsyncLocalStorage, AsyncResource, createHook, executionAsyncId, executionAsyncResource, triggerAsyncId };
