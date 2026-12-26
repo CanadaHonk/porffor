@@ -2411,15 +2411,17 @@ const generateCall = (scope, decl) => {
           _protoInternalCall: true,
           _sharedDispatch: decl._sharedDispatch
         };
-        // receivers with own state (regexps, typed arrays, maps/sets, functions, generators, wrappers) can shadow their methods
+        // receivers with own properties can shadow their methods
         const shadowable = calleeMember && !globalThis.precompile && definedKeys.has(protoName);
-        const shadowed = () => generate(scope, {
-          type: 'ConditionalExpression',
-          test: { type: 'CallExpression', callee: { type: 'Identifier', name: '__Porffor_object_underlyingIfAny' }, arguments: [ targetIdent ] },
-          consequent: fallbackCall,
-          alternate: builtinCallNode
-        });
-        const call = (owner === 'RegExp' || owner === 'TypedArray' || owner === 'Map' || owner === 'Set' || owner === 'Function' || owner === 'Porffor_Generator' || owner === 'Porffor_AsyncGenerator') && shadowable ? shadowed : () => generate(scope, builtinCallNode);
+        const shadowed = () => {
+          const out = tmp(scope, T.jsval);
+          // arrays have theirs in the header
+          emitIf(scope, owner === 'Array' ? Bin('!=', T.u32, Load('u32', JvPtr(targetTmp), 12), Const(T.u32, 0)) : JvTruthy(builtinCall(scope, '__Porffor_object_underlyingIfAny', [ targetTmp ])),
+            () => assign(scope, out, coerceValue(generate(scope, fallbackCall), T.jsval)),
+            () => assign(scope, out, coerceValue(generate(scope, builtinCallNode), T.jsval)));
+          return out;
+        };
+        const call = (owner === 'Array' || owner === 'RegExp' || owner === 'TypedArray' || owner === 'Map' || owner === 'Set' || owner === 'Function' || owner === 'Porffor_Generator' || owner === 'Porffor_AsyncGenerator') && shadowable ? shadowed : () => generate(scope, builtinCallNode);
 
         if (owner === 'TypedArray') {
           typedArrayCall = call;
