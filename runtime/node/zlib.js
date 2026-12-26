@@ -133,8 +133,9 @@ static i32 porf_z_zlib_error(porf_z *s) {
   return porf_z_fail(s, s->z.msg ? s->z.msg : "Zlib error", porf_z_code(s->err), s->err);
 }
 
+// ignored
 static i32 porf_z_zlib_param(porf_z *s, f64 key, f64 value) {
-  return 0;
+  return 1;
 }
 
 static void porf_z_zlib_end(porf_z *s) {
