@@ -461,52 +461,33 @@ export const __ByteString_prototype_endsWith = function (this: bytestring, searc
 };
 
 
-export const __String_prototype_indexOf = function (this: string, searchString: any, position: any = 0) {
-  searchString = ecma262.ToString(searchString);
-  if (Porffor.type(searchString) == Porffor.TYPES.bytestring) {
-    searchString = Porffor.bytestringToString(searchString);
-  }
-  position = ecma262.ToIntegerOrInfinity(position);
+// index of the first match from pos, else -1
+export const __Porffor_string_search = (str: string, search: any, pos: i32): i32 => {
+  if (Porffor.type(search) == Porffor.TYPES.bytestring) search = Porffor.bytestringToString(search);
+  const strPtr: i32 = Porffor.IR.ptr(str);
+  const searchPtr: i32 = Porffor.IR.ptr(search);
+  const searchLenX2: i32 = search.length * 2;
 
-  let thisPtr: i32 = Porffor.IR.ptr(this);
-  const searchPtr: i32 = Porffor.IR.ptr(searchString);
-
-  const searchLenX2: i32 = searchString.length * 2;
-
-  // todo/perf: make position oob handling optional (via pref or fast variant?)
-  const len: i32 = this.length;
-  if (position > 0) {
-    if (position > len) position = len;
-  } else position = 0;
-
-  // longer search than rest: negative end would saturate (i32) and scan all memory
-  if (searchString.length > len) return -1;
-
-  const thisPtrEnd: i32 = thisPtr + (len * 2) - searchLenX2;
-
-  thisPtr += position * 2;
-
-  while (thisPtr <= thisPtrEnd) {
+  const last: i32 = strPtr + str.length * 2 - searchLenX2;
+  for (let ptr: i32 = strPtr + pos * 2; ptr <= last; ptr += 2) {
     let match: boolean = true;
     for (let i: i32 = 0; i < searchLenX2; i += 2) {
-      let chr: i32 = Porffor.IR.loadU16(thisPtr + i, 4);
-      let expected: i32 = Porffor.IR.loadU16(searchPtr + i, 4);
-
-      if (chr != expected) {
+      if (Porffor.IR.loadU16(ptr + i, 4) != Porffor.IR.loadU16(searchPtr + i, 4)) {
         match = false;
         break;
       }
     }
 
-    if (match) return (thisPtr - Porffor.IR.ptr(this)) / 2;
-
-    thisPtr += 2;
+    if (match) return (ptr - strPtr) / 2;
   }
-
   return -1;
 };
 
-// index of the first match from pos, else -1
+export const __String_prototype_indexOf = function (this: string, searchString: any, position: any = 0) {
+  searchString = ecma262.ToString(searchString);
+  return __Porffor_string_search(this, searchString, __Porffor_string_clampPos(position, this.length));
+};
+
 export const __Porffor_bytestring_search = (str: any, search: any, pos: i32): i32 => {
   const len: i32 = str.length;
   const searchLen: i32 = search.length;
@@ -600,47 +581,7 @@ export const __ByteString_prototype_lastIndexOf = function (this: bytestring, se
 
 export const __String_prototype_includes = function (this: string, searchString: any, position: any = undefined) {
   searchString = __Porffor_string_searchArg(searchString);
-  position = __Porffor_string_clampPos(position, this.length);
-  if (Porffor.type(searchString) == Porffor.TYPES.bytestring) {
-    searchString = Porffor.bytestringToString(searchString);
-  }
-
-  let thisPtr: i32 = Porffor.IR.ptr(this);
-  const searchPtr: i32 = Porffor.IR.ptr(searchString);
-
-  const searchLenX2: i32 = searchString.length * 2;
-
-  // todo/perf: make position oob handling optional (via pref or fast variant?)
-  const len: i32 = this.length;
-  if (position > 0) {
-    if (position > len) position = len;
-  } else position = 0;
-
-  // longer search than rest: negative end would saturate (i32) and scan all memory
-  if (searchString.length > len) return false;
-
-  const thisPtrEnd: i32 = thisPtr + (len * 2) - searchLenX2;
-
-  thisPtr += position * 2;
-
-  while (thisPtr <= thisPtrEnd) {
-    let match: boolean = true;
-    for (let i: i32 = 0; i < searchLenX2; i += 2) {
-      let chr: i32 = Porffor.IR.loadU16(thisPtr + i, 4);
-      let expected: i32 = Porffor.IR.loadU16(searchPtr + i, 4);
-
-      if (chr != expected) {
-        match = false;
-        break;
-      }
-    }
-
-    if (match) return true;
-
-    thisPtr += 2;
-  }
-
-  return false;
+  return __Porffor_string_search(this, searchString, __Porffor_string_clampPos(position, this.length)) != -1;
 };
 
 export const __ByteString_prototype_includes = function (this: bytestring, searchString: any, position: any = undefined) {
