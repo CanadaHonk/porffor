@@ -150,6 +150,11 @@ const recordStorageWrite = (target, value) => {
     if (!variable) return;
 
     if (!target._param) variable.paramWrites?.push(value);
+    // to the loops around it in the variable's function
+    const func = scopes[scopes.lastFuncs.at(-1)];
+    for (let i = scopes.indexOf(variable.func) + 1; i < scopes.length; i++) {
+      if (isLoopScope(scopes[i])) (scopes[i]._loopWrites ??= []).push([ variable.node, variable.func === func ? value : null ]);
+    }
     if (variable.node._storageType === null) return;
     if (storageExpressionType(value) !== TYPES.number) {
       variable.node._storageType = null;

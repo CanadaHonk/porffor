@@ -4340,9 +4340,27 @@ const generateConditional = (scope, decl) => {
   return resType === T.f64 ? valNumber(res) : res;
 };
 
+// types from before a loop only hold in it while its writes keep them
+const inferLoopWrites = (scope, loop) => {
+  let changed;
+  do {
+    changed = false;
+    for (const [ node, value ] of loop._loopWrites ?? []) {
+      const name = node.name ?? node.id.name;
+      for (const tree of scope.topLevel ? [ ...scope.inferTree, globalInfer ] : scope.inferTree) {
+        if (tree[name] == null || (value && getNodeType(scope, value) === tree[name])) continue;
+        tree[name] = null;
+        changed = true;
+      }
+    }
+  } while (changed);
+};
+
 const genLoop = (scope, decl, type) => {
   if (type === 'for' && decl.init) genStmt(scope, decl.init);
 
+  scope.inferTree ??= [ Object.create(null) ];
+  inferLoopWrites(scope, decl);
   let cond = null;
   const condStmts = [];
   if (decl.test) {
@@ -4351,7 +4369,11 @@ const genLoop = (scope, decl, type) => {
     finally { scope.blockStack.pop(); }
   }
 
+  inferLoopWrites(scope, decl);
+  // may not run
+  scope.inferTree.push(Object.create(null));
   const updateStmts = type === 'for' && decl.update ? collect(scope, () => genStmt(scope, decl.update)) : [];
+  scope.inferTree.pop();
   const testInBody = condStmts.length > 0 || type === 'dowhile';
   const updateInClause = type === 'for' && (updateStmts.length === 0 || (updateStmts.length === 1 &&
     (nKind(updateStmts[0]) === K.Assign || nType(updateStmts[0]) !== T.none)));
