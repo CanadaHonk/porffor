@@ -97,7 +97,10 @@ class SecureServerSocket extends http._ServerSocket {
     sync = false;
   }
 }
-for (const name of [ 'getPeerCertificate', 'getProtocol', 'getCipher', '_getServername' ]) SecureServerSocket.prototype[name] = tls.TLSSocket.prototype[name];
+SecureServerSocket.prototype.getPeerCertificate = tls.TLSSocket.prototype.getPeerCertificate;
+SecureServerSocket.prototype.getProtocol = tls.TLSSocket.prototype.getProtocol;
+SecureServerSocket.prototype.getCipher = tls.TLSSocket.prototype.getCipher;
+SecureServerSocket.prototype._getServername = tls.TLSSocket.prototype._getServername;
 
 // http's server over tls: node makes it a tls.Server with http.Server's methods
 export function Server(options, requestListener) {
@@ -119,9 +122,11 @@ export function Server(options, requestListener) {
 Object.setPrototypeOf(Server.prototype, tls.Server.prototype);
 Object.setPrototypeOf(Server, tls.Server);
 
-for (const name of Object.getOwnPropertyNames(http.Server.prototype)) {
-  if (name !== 'constructor') Object.defineProperty(Server.prototype, name, Object.getOwnPropertyDescriptor(http.Server.prototype, name));
-}
+const httpMethods = () => {
+  const { constructor, ...methods } = Object.getOwnPropertyDescriptors(http.Server.prototype);
+  return methods;
+};
+Object.defineProperties(Server.prototype, /* @__PURE__ */ httpMethods());
 
 // the handshake is done by a connection's first request
 Server.prototype._uwsRequest = function (socket, ...args) {

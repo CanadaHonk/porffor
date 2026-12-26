@@ -1054,11 +1054,15 @@ export class _ServerSocket extends EventEmitter {
     if (this._held !== null) for (const callback of this._held) nextTick(callback, errStreamDestroyed('write'));
     this._held = null;
   }
-}
 
-const K = _ServerSocket.prototype;
-K.destroySoon = K.end;
-for (const name of [ 'setNoDelay', 'setKeepAlive', 'ref', 'unref', 'cork', 'uncork' ]) K[name] = function () { return this; };
+  setNoDelay() { return this; }
+  setKeepAlive() { return this; }
+  ref() { return this; }
+  unref() { return this; }
+  cork() { return this; }
+  uncork() { return this; }
+}
+_ServerSocket.prototype.destroySoon = _ServerSocket.prototype.end;
 
 const setOwn = (obj, name, value) => Object.defineProperty(obj, name, { value, writable: true, enumerable: true, configurable: true });
 
@@ -1076,10 +1080,10 @@ Object.defineProperty(I, '_readableState', {
   configurable: true
 });
 
-// uWebSockets versions of the response methods, installed on ServerResponse.prototype below
+// uWebSockets versions of the response methods, for responses with a slot
 const U = {};
 
-U._uwsData = function (chunk, last) {
+R._uwsData = function (chunk, last) {
   const req = this.req;
   if (chunk.length > 0 && !req.push(Object.setPrototypeOf(chunk, Buffer.prototype))) uws.pause(this._slot, 1);
   if (last) {
@@ -1091,14 +1095,14 @@ U._uwsData = function (chunk, last) {
   }
 };
 
-U._uwsTrailers = function (text) {
+R._uwsTrailers = function (text) {
   const raw = [], err = parseTrailers(text, raw);
   if (err) return clientError(this._server, this.socket, err);
   setTrailers(this.req, raw);
 };
 
 // the connection closed (and closes the socket next)
-U._uwsAborted = function () {
+R._uwsAborted = function () {
   this._requestDone = this._responseDone = true;
   this.socket._forget();
   const req = this.req;
@@ -1112,7 +1116,7 @@ U._uwsAborted = function () {
   uws.release(this._slot);
 };
 
-U._uwsWritable = function () {
+R._uwsWritable = function () {
   if (this._needDrain && !this.finished) {
     this._needDrain = false;
     this.emit('drain');
@@ -1120,7 +1124,7 @@ U._uwsWritable = function () {
 };
 
 // the slot is reused once both sides are done with it, the connection waits for its next request
-U._maybeRelease = function () {
+R._maybeRelease = function () {
   if (!this._requestDone || !this._responseDone) return;
   const socket = this.socket;
   socket._httpMessage = null;
@@ -1257,7 +1261,7 @@ U.end = function (chunk, encoding, callback) {
 };
 
 // the response is out or its connection closed
-U._sent = function (err) {
+R._sent = function (err) {
   if (!err) {
     this.emit('prefinish');
     this._finishEmitted = true;
@@ -1281,14 +1285,22 @@ U.destroy = function (err) {
   return this;
 };
 
-U.cork = U.uncork = function () {};
+U.cork = function () {};
+U.uncork = function () {};
 
-for (const name of [ '_uwsData', '_uwsTrailers', '_uwsAborted', '_uwsWritable', '_maybeRelease', '_sent' ]) R[name] = U[name];
 // responses made outside a server keep the net versions
-for (const name of [ '_storeHeader', 'flushHeaders', 'write', 'end', 'writeContinue', 'destroy', 'cork', 'uncork' ]) {
+const either = name => {
   const net = R[name], uw = U[name];
-  R[name] = function (a, b, c) { return this._slot === undefined ? net.call(this, a, b, c) : uw.call(this, a, b, c); };
-}
+  return function (a, b, c) { return this._slot === undefined ? net.call(this, a, b, c) : uw.call(this, a, b, c); };
+};
+R._storeHeader = /* @__PURE__ */ either('_storeHeader');
+R.flushHeaders = /* @__PURE__ */ either('flushHeaders');
+R.write = /* @__PURE__ */ either('write');
+R.end = /* @__PURE__ */ either('end');
+R.writeContinue = /* @__PURE__ */ either('writeContinue');
+R.destroy = /* @__PURE__ */ either('destroy');
+R.cork = /* @__PURE__ */ either('cork');
+R.uncork = /* @__PURE__ */ either('uncork');
 
 export const createServer = (options, requestListener) => new Server(options, requestListener);
 

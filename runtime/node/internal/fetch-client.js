@@ -1,6 +1,6 @@
 // fetch() over node:http and node:https
-import http from '../http.js';
-import https from '../https.js';
+import { request as httpRequest } from '../http.js';
+import { request as httpsRequest } from '../https.js';
 import { Buffer } from '../buffer.js';
 import { hash } from '../crypto.js';
 import { URL } from '../url.js';
@@ -143,7 +143,7 @@ const send = (request, url, redirects, resolve, reject) => {
 
   const signal = request._signal;
   let source = null;
-  const req = (url.protocol === 'https:' ? https : http).request(url, { ...route, method: request.method, headers: { ...headers, ...route?.headers } }, res => {
+  const req = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, { ...route, method: request.method, headers: { ...headers, ...route?.headers } }, res => {
     const status = res.statusCode;
     if (redirectStatuses.includes(status) && res.headers.location !== undefined && request.redirect !== 'manual') {
       res.resume();

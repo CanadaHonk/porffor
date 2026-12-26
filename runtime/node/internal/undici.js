@@ -2,8 +2,8 @@
 import { EventEmitter } from '../events.js';
 import { Buffer } from '../buffer.js';
 import process from '../process.js';
-import * as http from '../http.js';
-import * as https from '../https.js';
+import { Agent as HttpAgent, request } from '../http.js';
+import { Agent as HttpsAgent } from '../https.js';
 import * as net from '../net.js';
 import * as tls from '../tls.js';
 import { URL } from '../url.js';
@@ -97,7 +97,7 @@ class OriginDispatcher extends Dispatcher {
     const { connect, connectTimeout, pipelining, keepAliveTimeout = 4000, keepAliveMaxTimeout = 600000 } = this.options;
     this.origin = name;
     this._active = 0;
-    const agent = this._agent = new (secure ? https : http).Agent({ keepAlive: pipelining !== 0, maxSockets, timeout: Math.min(keepAliveTimeout, keepAliveMaxTimeout) });
+    const agent = this._agent = new (secure ? HttpsAgent : HttpAgent)({ keepAlive: pipelining !== 0, maxSockets, timeout: Math.min(keepAliveTimeout, keepAliveMaxTimeout) });
     agent.createConnection = (options, callback) => connectSocket(secure, options, connect, connectTimeout, callback);
     const { addRequest } = agent;
     agent.addRequest = (req, options) => {
@@ -201,7 +201,7 @@ export class ProxyAgent extends Dispatcher {
 
   _tunnel({ host, port, protocol, servername }, requestTls, callback) {
     const target = `${net.isIPv6(host) ? `[${host}]` : host}:${port}`;
-    const req = http.request({ ...this._client._route(this._proxy), method: 'CONNECT', path: target, headers: { host: target, ...this._headers } });
+    const req = request({ ...this._client._route(this._proxy), method: 'CONNECT', path: target, headers: { host: target, ...this._headers } });
     req.on('error', callback);
     req.on('connect', (res, socket) => {
       if (res.statusCode !== 200) {
