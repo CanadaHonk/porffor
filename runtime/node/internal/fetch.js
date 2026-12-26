@@ -357,8 +357,8 @@ export class Request {
       if (type !== null && !this.headers._has('content-type')) this.headers._entries().push('content-type', type);
       this._signal = init.signal;
       this._redirect = init.redirect ?? 'follow';
-      this._integrity = init.integrity ?? '';
-      this._dispatcher = init.dispatcher;
+      if (init.integrity !== undefined) this._integrity = init.integrity;
+      if (init.dispatcher !== undefined) this._dispatcher = init.dispatcher;
     }
     if (init.method !== undefined) this._method = String(init.method).toUpperCase();
     if (this._body !== null && (this.method === 'GET' || this.method === 'HEAD')) throw new TypeError('Request with GET/HEAD method cannot have body');
@@ -379,7 +379,7 @@ export class Request {
   }
 
   get integrity() {
-    return this._integrity;
+    return this._integrity ?? '';
   }
 
   // a stream of a kept body, made when first read as one
@@ -403,7 +403,6 @@ export const incomingRequest = (method, url, raw, body) => {
   request._body = body;
   request._signal = undefined;
   request._redirect = 'follow';
-  request._integrity = '';
   request.bodyUsed = false;
   return request;
 };
