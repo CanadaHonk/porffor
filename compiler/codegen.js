@@ -2373,7 +2373,7 @@ const generateCall = (scope, decl) => {
 
       // don't duplicate arguments in typeSwitch
       const once = targetKnownType == null && runs && !spreads;
-      if (once && calleeMember) emitIf(scope, nullish(scope, targetTmp), () => internalThrow(scope, 'TypeError', propertyErrorMessage('read', 'null or undefined', calleeMember)));
+      if (calleeMember && targetKnownType == null && (spreads ? !decl._sharedDispatch : runs)) emitIf(scope, nullish(scope, targetTmp), () => internalThrow(scope, 'TypeError', propertyErrorMessage('read', 'null or undefined', calleeMember)));
       const argIdent = (value, type) => ({ type: 'Identifier', name: reuseNamed(scope, value)[N_A], _type: type });
       const args = once ? generateArgs(scope, decl.arguments).map((x, i) => argIdent(nType(x) === T.f64 ? x : coerceValue(x, T.jsval), getNodeType(scope, decl.arguments[i])))
         : decl.arguments.map(x => isFuncType(x.type) ? argIdent(generate(scope, x), TYPES.function) : x);
