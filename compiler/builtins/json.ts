@@ -173,6 +173,9 @@ export const __Porffor_json_getValue = (holder: any, key: any, value: any, repla
   if (Porffor.type(value) == Porffor.TYPES.booleanobject) return Porffor.callThis(__Boolean_prototype_valueOf, value);
 
   if (Porffor.type(value) == Porffor.TYPES.bigint) throw new TypeError('Cannot serialize BigInts');
+  if (Porffor.comptime.flag`hasFunc.Proxy`) {
+    if (Porffor.type(value) == Porffor.TYPES.proxy) if (__Porffor_proxy_isCallable(value)) return undefined;
+  }
   if (__Porffor_json_isPlain(value) || Porffor.type(value) > Porffor.TYPES.function) return value;
   return undefined;
 };
