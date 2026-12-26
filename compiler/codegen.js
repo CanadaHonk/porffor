@@ -1,5 +1,5 @@
 import {
-  K, T, FX, nKind, nType, nFx, isIrNode, N_A, N_B, N_C, resetIrCaches,
+  K, T, FX, nKind, nType, nFx, isIrNode, N_A, N_B, N_C, N_D, resetIrCaches,
   Const, JvConst, DataRef, Local, Global, Assign,
   Bin, Un, Select, Convert, CONVERT_SIGNED, StrJoin, CONVERT_RANGE_KNOWN, CONVERT_CHECKED,
   Box, JvType, JvNum, JvPtr, JvBits, JvIsNum, Eq, Add, Cmp, JvTruthy, JvFalsy, JvNullish,
@@ -1181,7 +1181,11 @@ const nullish = (scope, node, type = null) => {
 
 // exact f64 integer arithmetic (< 2^53) wraps the same in u32: [ u32 value, magnitude bits ]
 const exactUint32 = d => {
-  if (nKind(d) === K.Convert && (nType(d[N_B]) === T.i32 || nType(d[N_B]) === T.u32)) return [ Convert(T.u32, d[N_B], 0), 32 ];
+  if (nKind(d) === K.Convert && (nType(d[N_B]) === T.i32 || nType(d[N_B]) === T.u32)) {
+    // a u32 load has an i32 type but stays unsigned in c
+    const v = nKind(d[N_B]) === K.Load && d[N_B][N_A] === 'u32' ? Load('i32', d[N_B][N_B], d[N_B][N_C], d[N_B][N_D]) : d[N_B];
+    return [ Convert(T.u32, v, 0), 32 ];
+  }
   if (nKind(d) === K.Const && nType(d) === T.f64 && Number.isInteger(d[N_A]) && Math.abs(d[N_A]) < 2 ** 32) return [ Const(T.u32, d[N_A] >>> 0), Math.max(1, Math.ceil(Math.log2(Math.abs(d[N_A]) + 1))) ];
   if (nKind(d) !== K.Bin || nType(d) !== T.f64 || (d[N_A] !== '+' && d[N_A] !== '-' && d[N_A] !== '*')) return null;
   const l = exactUint32(d[N_B]), r = l && exactUint32(d[N_C]);
