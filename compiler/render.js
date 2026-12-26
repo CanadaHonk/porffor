@@ -2771,23 +2771,19 @@ static u64 porf_gc_young_survived = 0;
 static int porf_gc_minor_mode = 0;
 static int porf_gc_scan_young_seen = 0;
 
-static u32* porf_gc_touched = NULL;
-static i32 porf_gc_touched_len = 0;
-static i32 porf_gc_touched_cap = 0;
-
-struct porf_gc_weak_list {
+struct porf_gc_list {
   u32* items;
   i32 len, cap;
 };
 // dead registries can still have callbacks to run
-static struct porf_gc_weak_list porf_gc_weakmaps = {0}, porf_gc_weakrefs = {0}, porf_gc_registries = {0}, porf_gc_dead_registries = {0};
-static void porf_gc_weak_push(struct porf_gc_weak_list* list, u32 body) {
+static struct porf_gc_list porf_gc_touched = {0}, porf_gc_weakmaps = {0}, porf_gc_weakrefs = {0}, porf_gc_registries = {0}, porf_gc_dead_registries = {0};
+static void porf_gc_push(struct porf_gc_list* list, u32 item) {
   if (list->len == list->cap) {
     list->cap = list->cap == 0 ? 64 : list->cap * 2;
     list->items = realloc(list->items, (size_t)list->cap * sizeof(u32));
     if (!list->items) abort();
   }
-  list->items[list->len++] = body;
+  list->items[list->len++] = item;
 }
 
 struct porf_gc_mark_item { u32 body; i32 type; };
@@ -2964,14 +2960,7 @@ static inline int porf_gc_has_marked_type(i32 body, i32 type) {
 static void porf_gc_touch_list(u32 pg) {
   if ((porf_gc_pages[pg].flags & PORF_GC_PF_TOUCHED) != 0u) return;
   porf_gc_pages[pg].flags |= PORF_GC_PF_TOUCHED;
-  if (porf_gc_touched_len == porf_gc_touched_cap) {
-    const i32 nc = porf_gc_touched_cap == 0 ? 1024 : porf_gc_touched_cap * 2;
-    u32* grown = realloc(porf_gc_touched, (size_t)nc * sizeof(u32));
-    if (!grown) abort();
-    porf_gc_touched = grown;
-    porf_gc_touched_cap = nc;
-  }
-  porf_gc_touched[porf_gc_touched_len++] = pg;
+  porf_gc_push(&porf_gc_touched, pg);
 }
 
 static inline void porf_gc_free_page_release(u32 pg) {
@@ -3818,14 +3807,14 @@ static void porf_gc_scan_body(i32 body, i32 type) {
       const i32 keys = *(u32*)(MEM + body);
       const i32 vals = *(u32*)(MEM + body + 4);
       const i32 buckets = *(u32*)(MEM + body + 8);
-      porf_gc_weak_push(&porf_gc_weakmaps, (u32)body);
+      porf_gc_push(&porf_gc_weakmaps, (u32)body);
       porf_gc_mark_weak_array(keys);
       porf_gc_mark_weak_array(vals);
       if (buckets != 0) porf_gc_mark_body(buckets);
       break;
     }
     case ${TYPES.weakref}:
-      porf_gc_weak_push(&porf_gc_weakrefs, (u32)body);
+      porf_gc_push(&porf_gc_weakrefs, (u32)body);
       break;
     case ${TYPES.finalizationregistry}:
       porf_gc_scan_registry(body);
@@ -4389,7 +4378,7 @@ static void porf_gc_scan_registry(i32 body) {
   const jsbits* const entries = (const jsbits*)(MEM + porf_gc_array_entries_shallow(cells, &len));
   porf_gc_mark_jsbits(entries[0]);
   for (u32 i = porf_gc_registry_from(body); i < len; i += 3u) porf_gc_mark_jsbits(entries[i + 1u]);
-  porf_gc_weak_push(&porf_gc_registries, (u32)body);
+  porf_gc_push(&porf_gc_registries, (u32)body);
 }
 static void porf_gc_sweep_registries(void) {
   for (i32 r = 0; r < porf_gc_registries.len; r++) {
@@ -4404,7 +4393,7 @@ static void porf_gc_sweep_registries(void) {
       entries[i] = 0xffffffffffffffffull;
       dead = 1;
     }
-    if (dead) porf_gc_weak_push(&porf_gc_dead_registries, (u32)body);
+    if (dead) porf_gc_push(&porf_gc_dead_registries, (u32)body);
     *(u32*)(MEM + body + 4) = len;
   }
 }
@@ -4822,21 +4811,21 @@ ${st}void porf_gc_collect(int minor) {
 
   u64 promoted = 0, live_bytes = 0;
   if (minor) {
-    for (i32 i = 0; i < porf_gc_touched_len; i++) {
-      const u32 pg = porf_gc_touched[i];
+    for (i32 i = 0; i < porf_gc_touched.len; i++) {
+      const u32 pg = porf_gc_touched.items[i];
       const u8 k = porf_gc_page_kind[pg];
       if (k == PORF_GC_PK_SMALL) porf_gc_sweep_page_small(pg, 1, &promoted, &live_bytes);
       else if (k == PORF_GC_PK_SPAN) porf_gc_sweep_span(pg, 1, &promoted, &live_bytes);
       porf_gc_pages[pg].flags &= (u8)~PORF_GC_PF_TOUCHED;
     }
-    porf_gc_touched_len = 0;
+    porf_gc_touched.len = 0;
     porf_gc_promoted_since_full += (i64)promoted;
     porf_gc_retreat_heap_top();
     porf_gc_maybe_trim_memory();
   } else {
-    for (i32 i = 0; i < porf_gc_touched_len; i++)
-      porf_gc_pages[porf_gc_touched[i]].flags &= (u8)~PORF_GC_PF_TOUCHED;
-    porf_gc_touched_len = 0;
+    for (i32 i = 0; i < porf_gc_touched.len; i++)
+      porf_gc_pages[porf_gc_touched.items[i]].flags &= (u8)~PORF_GC_PF_TOUCHED;
+    porf_gc_touched.len = 0;
     for (i32 ci = 0; ci < PORF_GC_NCLASSES; ci++) {
       u32 pg1 = porf_gc_partial[ci];
       while (pg1 != 0) {
