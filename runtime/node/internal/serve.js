@@ -106,7 +106,7 @@ const pipeBody = async (exchange, reader) => {
   const { slot } = exchange;
   exchange.piping = true;
   exchange.onAborted = () => {
-    reader.cancel();
+    reader.cancel().catch(() => {});
     exchange.onWritable?.();
   };
   let failed = false;
