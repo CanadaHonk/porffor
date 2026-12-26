@@ -5056,9 +5056,12 @@ const staticArraySeg = (scope, items) => {
 
 // c compilers are quadratic on huge functions, split top-level code past this
 const INIT_SIZE = 32;
-// whether a top-level literal's items only use globals
-const splitsLiteral = (scope, items) => items.length > INIT_SIZE && scope.topLevel && !scope.loops && !scope.inEval && !scope.overrideThis && !globalThis.precompile &&
-  !findAny(items, n => n.type === 'Identifier' && (n.name in scope.locals || n._closureFunc?.type === 'Program'));
+const isData = node => node?.type === 'Literal' || (node?.type === 'UnaryExpression' && isData(node.argument)) || (node?.type === 'ArrayExpression' && node.elements.every(isData)) ||
+  (node?.type === 'ObjectExpression' && node.properties.every(x => !x.computed && isData(x.value)));
+// whether a literal's items only use globals, or for huge ones in functions, are all literals
+const splitsLiteral = (scope, items) => !scope.inEval && !globalThis.precompile && (scope.topLevel && !scope.loops ?
+  items.length > INIT_SIZE && !scope.overrideThis && !findAny(items, n => n.type === 'Identifier' && (n.name in scope.locals || n._closureFunc?.type === 'Program')) :
+  items.length > 1024 && items.every(x => isData(x?.type === 'Property' ? x.value : x)));
 // the first items stay in the literal, spread adds the rest
 const generateSplitLiteral = (scope, decl, key, spread) => {
   const items = decl[key];
