@@ -348,7 +348,7 @@ export const __Object_assign = (target: any, ...sources: any[]): any => {
       }
     }
 
-    if (__Porffor_object_isStringType(Porffor.type(src))) {
+    if (__Porffor_object_isStringType(Porffor.type(src)) || Porffor.fastAnd(Porffor.type(src) >= Porffor.TYPES.uint8clampedarray, Porffor.type(src) <= Porffor.TYPES.float64array)) {
       for (const key of __Porffor_object_ownKeys(src, 0b111)) target[key] = src[key];
       continue;
     }
@@ -1042,7 +1042,7 @@ export const __Porffor_object_spread = (dst: object, src: any): object => {
     }
   }
 
-  if (__Porffor_object_isStringType(Porffor.type(src))) {
+  if (__Porffor_object_isStringType(Porffor.type(src)) || Porffor.fastAnd(Porffor.type(src) >= Porffor.TYPES.uint8clampedarray, Porffor.type(src) <= Porffor.TYPES.float64array)) {
     for (const key of __Porffor_object_ownKeys(src, 0b111)) Porffor.object.expr.init(dst, key, src[key]);
     return dst;
   }
@@ -1084,7 +1084,7 @@ export const __Porffor_object_rest = (dst: object, src: any, ...blocklist: any[]
     }
   }
 
-  if (__Porffor_object_isStringType(Porffor.type(src))) {
+  if (__Porffor_object_isStringType(Porffor.type(src)) || Porffor.fastAnd(Porffor.type(src) >= Porffor.TYPES.uint8clampedarray, Porffor.type(src) <= Porffor.TYPES.float64array)) {
     for (const key of __Porffor_object_ownKeys(src, 0b111)) {
       if (!Porffor.callThis(__Array_prototype_includes, blocklist, key)) Porffor.object.expr.init(dst, key, src[key]);
     }
