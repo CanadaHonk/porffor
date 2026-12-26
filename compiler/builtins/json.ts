@@ -198,8 +198,14 @@ export const __Porffor_json_serialize = (_buffer: i32, value: any, replacer: any
 
   if ((Porffor.type(value) | 0b10000000) == Porffor.TYPES.bytestring) return __Porffor_json_writeQuoted(buffer, value);
   if (Porffor.type(value) == Porffor.TYPES.number) {
-    if (Number.isFinite(value)) return __Porffor_json_write(buffer, Porffor.callThis(__Number_prototype_toString, value, 10));
-    return __Porffor_json_write(buffer, 'null');
+    if (!Number.isFinite(value)) return __Porffor_json_write(buffer, 'null');
+    buffer = __Porffor_json_reserve(buffer, 25);
+    if (Porffor.IR.loadI32(buffer, 8)) return __Porffor_json_write(buffer, Porffor.callThis(__Number_prototype_toString, value, 10));
+
+    let used: i32 = Porffor.IR.loadI32(buffer, 0);
+    Porffor.c`${used} += (i32)porf_num_write((char*)MEM + ${buffer} + 12 + ${used}, ${value}.val);`;
+    Porffor.IR.storeI32(buffer, 0, used);
+    return buffer;
   }
   if (value === null) return __Porffor_json_write(buffer, 'null');
   if (value === true) return __Porffor_json_write(buffer, 'true');

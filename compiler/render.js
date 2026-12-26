@@ -6073,12 +6073,8 @@ static char* porf_num_write_exp(char* p, const char* digits, i32 k, i32 e) {
   return p + sprintf(p, "e%+d", e);
 }
 
-${st}jsval porf_num_to_str(f64 d) {
-  if (d != d) return porf_bstr_of("NaN", 3);
-  if (d == INFINITY) return porf_bstr_of("Infinity", 8);
-  if (d == -INFINITY) return porf_bstr_of("-Infinity", 9);
-
-  char buf[32];
+// a finite number in at most 25 chars
+${st}u32 porf_num_write(char* buf, f64 d) {
   char* p = buf;
   if (d < 0) {
     *p++ = '-';
@@ -6091,7 +6087,7 @@ ${st}jsval porf_num_to_str(f64 d) {
     u64 v = (u64)d;
     do tmp[n++] = (char)('0' + v % 10u); while (v /= 10u);
     while (n) *p++ = tmp[--n];
-    return porf_bstr_of(buf, (u32)(p - buf));
+    return (u32)(p - buf);
   }
 
   char digits[17];
@@ -6115,7 +6111,16 @@ ${st}jsval porf_num_to_str(f64 d) {
     memcpy(p, digits, (size_t)k);
     p += k;
   } else p = porf_num_write_exp(p, digits, k, n - 1);
-  return porf_bstr_of(buf, (u32)(p - buf));
+  return (u32)(p - buf);
+}
+
+${st}jsval porf_num_to_str(f64 d) {
+  if (d != d) return porf_bstr_of("NaN", 3);
+  if (d == INFINITY) return porf_bstr_of("Infinity", 8);
+  if (d == -INFINITY) return porf_bstr_of("-Infinity", 9);
+
+  char buf[32];
+  return porf_bstr_of(buf, porf_num_write(buf, d));
 }
 
 ${st}jsval porf_num_to_fixed(f64 d, i32 f) {
