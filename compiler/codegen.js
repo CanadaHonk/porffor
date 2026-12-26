@@ -1667,13 +1667,10 @@ const logicalChecks = { '||': falsy, '&&': truthy, '??': nullish };
 const generateLogicExp = (scope, decl, valueUnused = false) => {
   const check = logicalChecks[decl.operator];
   const res = tmp(scope, T.jsval, coerceValue(generate(scope, decl.left), T.jsval));
-  // the right may not run
-  inferBranchStart(scope);
   emitIf(scope, check(scope, res, getNodeType(scope, decl.left)), () => {
     if (valueUnused) exprStmt(scope, generate(scope, decl.right, undefined, true));
       else assign(scope, res, coerceValue(generate(scope, decl.right), T.jsval));
   });
-  inferBranchEnd(scope);
   return res;
 };
 
@@ -4320,29 +4317,15 @@ const generateIf = (scope, decl) => {
 
     inferBranchStart(scope);
     const then = collect(scope, () => genStmt(scope, decl.consequent));
-    let els = [];
-    if (decl.alternate) {
-      inferBranchElse(scope);
-      els = collect(scope, () => genStmt(scope, decl.alternate));
-      inferBranchEnd(scope);
-    } else inferBranchEnd(scope);
+    if (decl.alternate) inferBranchElse(scope);
+    const els = decl.alternate ? collect(scope, () => genStmt(scope, decl.alternate)) : [];
+    inferBranchEnd(scope);
 
     stmt(scope, { __porfComptimeFlag: [ kind, kind === 'hasType' ? TYPES[value] : value, then, els ] });
     return valUndefined();
   }
 
-  const cond = condOf(scope, decl.test);
-
-  inferBranchStart(scope);
-  const then = collect(scope, () => genStmt(scope, decl.consequent));
-  let els = null;
-  if (decl.alternate) {
-    inferBranchElse(scope);
-    els = collect(scope, () => genStmt(scope, decl.alternate));
-    inferBranchEnd(scope);
-  } else inferBranchEnd(scope);
-
-  stmt(scope, If(cond, then, els));
+  emitIf(scope, condOf(scope, decl.test), () => genStmt(scope, decl.consequent), decl.alternate && (() => genStmt(scope, decl.alternate)));
   return valUndefined();
 };
 
@@ -4351,13 +4334,9 @@ const generateConditional = (scope, decl) => {
   const resType = getNodeType(scope, decl) === TYPES.number ? T.f64 : T.jsval;
   const res = tmp(scope, resType);
 
-  inferBranchStart(scope);
-  const then = collect(scope, () => assign(scope, res, coerceValue(generate(scope, decl.consequent), resType)));
-  inferBranchElse(scope);
-  const els = collect(scope, () => assign(scope, res, coerceValue(generate(scope, decl.alternate), resType)));
-  inferBranchEnd(scope);
-
-  stmt(scope, If(cond, then, els));
+  emitIf(scope, cond,
+    () => assign(scope, res, coerceValue(generate(scope, decl.consequent), resType)),
+    () => assign(scope, res, coerceValue(generate(scope, decl.alternate), resType)));
   return resType === T.f64 ? valNumber(res) : res;
 };
 
