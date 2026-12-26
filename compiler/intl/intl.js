@@ -1345,19 +1345,11 @@ const I$isWellFormedUnit = u => {
   return I$isSanctionedUnit(u.slice(0, i)) && I$isSanctionedUnit(u.slice(i + 5));
 };
 const I$isWellFormedCurrency = c => c.length === 3 && I$allAlpha(c);
-const I$unitLocaleKey = dataLocale => {
-  const r = I$tagInfo(dataLocale);
-  return r.lang === 'zh' ? I$addLikely(r.lang, r.script, r.region)[1] === 'Hant' ? 'zh-Hant' : '' : r.lang;
-};
-// regional english spells some units differently
-const I$hasUnitNames = dataLocale => {
-  const key = I$unitLocaleKey(dataLocale);
-  return key === 'en' ? dataLocale === 'en' || dataLocale === 'en-US' : I$unitData()[key] !== undefined;
-};
 const I$unitPatternCache = I$objCreate(null);
 const I$unitPatternUncached = (unit, display, plural, dataLocale) => {
   const di = display === 'short' ? 0 : display === 'narrow' ? 1 : 2;
-  const key = I$unitLocaleKey(dataLocale || I$DEFAULT_LOCALE);
+  let r = I$tagInfo(dataLocale || I$DEFAULT_LOCALE), key = r.lang;
+  if (key === 'zh') key = I$addLikely(r.lang, r.script, r.region)[1] === 'Hant' ? 'zh-Hant' : '';
   const t = I$unitData()[key] !== undefined ? I$unitTable(key) : I$unitTable('en');
   let row = t[unit];
   if (row === undefined) {
@@ -1502,7 +1494,7 @@ const I$initializeNumberFormat = (locales, options) => {
   o.numberingSystem = r.nu;
   I$setNumberFormatUnitOptions(o, options);
   const style = o.style;
-  if (style === 'unit' ? !I$hasUnitNames(o.dataLocale) : o.currencyDisplay === 'name' && I$tagInfo(o.dataLocale).lang !== 'en') o.locale = o.dataLocale = I$DEFAULT_LOCALE;
+  if (o.currencyDisplay === 'name' && I$tagInfo(o.dataLocale).lang !== 'en') o.locale = o.dataLocale = I$DEFAULT_LOCALE;
   const notation = I$getOption(options, 'notation', 'string', [ 'standard', 'scientific', 'engineering', 'compact' ], 'standard');
   o.notation = notation;
   let mnfdDefault, mxfdDefault;
