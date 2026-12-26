@@ -1,0 +1,20 @@
+diff --git a/src/HttpParser.h b/src/HttpParser.h
+--- a/src/HttpParser.h
++++ b/src/HttpParser.h
+@@ -394,6 +394,16 @@
+         }
+         headers++;
+ 
++        /* A request without any headers */
++        if (postPaddedBuffer[0] == '\r') {
++            if (postPaddedBuffer[1] == '\n') {
++                headers->key = std::string_view(nullptr, 0);
++                return (unsigned int) ((postPaddedBuffer + 2) - start);
++            }
++            err = postPaddedBuffer + 1 < end ? HTTP_ERROR_400_BAD_REQUEST : 0;
++            return 0;
++        }
++
+         for (unsigned int i = 1; i < UWS_HTTP_MAX_HEADERS_COUNT - 1; i++) {
+             /* Lower case and consume the field name */
+             preliminaryKey = postPaddedBuffer;
