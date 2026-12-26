@@ -717,18 +717,23 @@ export const __Porffor_promise_awaitValue = (value: any): any => {
 
 export const __Porffor_promise_awaitSync = (value: any): any => {
   const promise: any = __Porffor_promise_awaitValue(value);
+  __Porffor_promise_setHandled(promise);
 
   // jobs queued before ours run first
-  const resumed: Promise = __Porffor_promise_create();
-  __Porffor_promise_setHandled(resumed);
-  __Porffor_then(promise, __Porffor_promise_newReaction(undefined, resumed, 0), __Porffor_promise_newReaction(undefined, resumed, 1));
-  while (__Porffor_promise_state(resumed) == 0) {
-    const reaction: i32 = __Porffor_promise_dequeueReaction();
-    if (reaction == 0) {
-      if (Porffor.type(idleHook) == Porffor.TYPES.function && idleHook()) continue;
-      throw new TypeError('Deadlock: awaited pending promise with no pending jobs');
+  let queued: i32 = 0;
+  Porffor.c`${queued} = (i32)porf_promise_job_len;`;
+  if (Porffor.fastOr(queued != 0, __Porffor_promise_state(promise) == 0)) {
+    const resumed: Promise = __Porffor_promise_create();
+    __Porffor_promise_setHandled(resumed);
+    __Porffor_then(promise, __Porffor_promise_newReaction(undefined, resumed, 0), __Porffor_promise_newReaction(undefined, resumed, 1));
+    while (__Porffor_promise_state(resumed) == 0) {
+      const reaction: i32 = __Porffor_promise_dequeueReaction();
+      if (reaction == 0) {
+        if (Porffor.type(idleHook) == Porffor.TYPES.function && idleHook()) continue;
+        throw new TypeError('Deadlock: awaited pending promise with no pending jobs');
+      }
+      __Porffor_promise_runOne(reaction);
     }
-    __Porffor_promise_runOne(reaction);
   }
 
   const result: any = __Porffor_promise_result(promise);
