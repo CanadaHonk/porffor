@@ -62,7 +62,8 @@ class InflateAny extends Transform {
   }
 
   _flush(callback) {
-    if (this._inflate === null) return callback();
+    // bytes after the end of the data already ended it
+    if (this._inflate === null || this._inflate.readableEnded) return callback();
     this._inflate.on('end', callback).end();
   }
 
