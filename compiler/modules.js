@@ -2387,6 +2387,16 @@ export default (entrySource, entryFile, opts = {}) => {
     const decl = declName(x, src);
     if (decl?.includes('#m') && !liveIds.has(decl)) return wait(waitingIds, decl, { node: x, unit, stmt: true });
 
+    // runtime const P = X.prototype waits for P or X
+    const proto = runtimeUnits.has(unit) && x.type === 'VariableDeclaration' && x.declarations.length === 1 ? protoOf(x.declarations[0].init) : null;
+    if (proto) {
+      const names = [ x.declarations[0].id.name, proto.object.name ];
+      if (!names.some(n => liveIds.has(n))) {
+        for (const n of names) wait(waitingIds, n, { node: x, unit, stmt: true });
+        return;
+      }
+    }
+
     // runtime setup of a member (X.y = f) waits for y to be read, of a binding (Object.defineProperty(X, ...)) for X
     const e = runtimeUnits.has(unit) && x.type === 'ExpressionStatement' ? x.expression : null;
     // the node globals prelude installs each x (defineProperty(globalThis, 'x', ...), globalThis.x = ...) once x is read
