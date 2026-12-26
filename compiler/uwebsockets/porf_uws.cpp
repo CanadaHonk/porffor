@@ -296,7 +296,9 @@ void on_request(int app, uWS::HttpResponse<SSL> *res, uWS::HttpRequest *req) {
     }
   }
 
-  res->onData([slot](std::string_view chunk, bool last) {
+  res->onData([captured = slot](std::string_view chunk, bool last) {
+    // js closing the connection frees this closure
+    const int slot = captured;
     if (slots[slot].aborted) return;
     const std::string_view trailers = last ? std::exchange(uWS::httpTrailers, {}) : std::string_view();
     // without the empty line
