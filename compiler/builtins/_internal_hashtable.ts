@@ -118,6 +118,7 @@ export const __Porffor_hashtableCompact = (container: any): void => {
   // no iterator is past the entry just added
   keys[len - 1] = outKeys;
   Porffor.IR.storeI32(container, 0, outKeys);
+  Porffor.IR.gcBarrier(container, Porffor.type(container));
   if (vals != 0) {
     const valsArr: any[] = vals;
     valsArr.length = out;
