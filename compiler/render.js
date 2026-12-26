@@ -2775,15 +2775,12 @@ static u32* porf_gc_touched = NULL;
 static i32 porf_gc_touched_len = 0;
 static i32 porf_gc_touched_cap = 0;
 
-static u32* porf_gc_weakmaps = NULL;
-static i32 porf_gc_weakmaps_len = 0;
-static i32 porf_gc_weakmaps_cap = 0;
 struct porf_gc_weak_list {
   u32* items;
   i32 len, cap;
 };
 // dead registries can still have callbacks to run
-static struct porf_gc_weak_list porf_gc_weakrefs = {0}, porf_gc_registries = {0}, porf_gc_dead_registries = {0};
+static struct porf_gc_weak_list porf_gc_weakmaps = {0}, porf_gc_weakrefs = {0}, porf_gc_registries = {0}, porf_gc_dead_registries = {0};
 static void porf_gc_weak_push(struct porf_gc_weak_list* list, u32 body) {
   if (list->len == list->cap) {
     list->cap = list->cap == 0 ? 64 : list->cap * 2;
@@ -3818,24 +3815,13 @@ static void porf_gc_scan_body(i32 body, i32 type) {
     }
     case ${TYPES.weakmap}:
     case ${TYPES.weakset}: {
-      for (i32 i = 0; i < porf_gc_weakmaps_len; i++) if (porf_gc_weakmaps[i] == (u32)body) goto weakmap_seen;
-      if (porf_gc_weakmaps_len == porf_gc_weakmaps_cap) {
-        const i32 new_cap = porf_gc_weakmaps_cap == 0 ? 64 : porf_gc_weakmaps_cap * 2;
-        u32* grown = realloc(porf_gc_weakmaps, (size_t)new_cap * sizeof(*grown));
-        if (!grown) abort();
-        porf_gc_weakmaps = grown;
-        porf_gc_weakmaps_cap = new_cap;
-      }
-      porf_gc_weakmaps[porf_gc_weakmaps_len++] = (u32)body;
-weakmap_seen:
-      {
-        const i32 keys = *(u32*)(MEM + body);
-        const i32 vals = *(u32*)(MEM + body + 4);
-        const i32 buckets = *(u32*)(MEM + body + 8);
-        porf_gc_mark_weak_array(keys);
-        porf_gc_mark_weak_array(vals);
-        if (buckets != 0) porf_gc_mark_body(buckets);
-      }
+      const i32 keys = *(u32*)(MEM + body);
+      const i32 vals = *(u32*)(MEM + body + 4);
+      const i32 buckets = *(u32*)(MEM + body + 8);
+      porf_gc_weak_push(&porf_gc_weakmaps, (u32)body);
+      porf_gc_mark_weak_array(keys);
+      porf_gc_mark_weak_array(vals);
+      if (buckets != 0) porf_gc_mark_body(buckets);
       break;
     }
     case ${TYPES.weakref}:
@@ -4291,8 +4277,8 @@ static PORF_NOINLINE int porf_gc_weak_alive(jsval v) {
 
 static int porf_gc_mark_weakmap_values_once(void) {
   int changed = 0;
-  for (i32 w = 0; w < porf_gc_weakmaps_len; w++) {
-    const i32 body = (i32)porf_gc_weakmaps[w];
+  for (i32 w = 0; w < porf_gc_weakmaps.len; w++) {
+    const i32 body = (i32)porf_gc_weakmaps.items[w];
     if (!porf_gc_is_block_start(body)) continue;
     const i32 keys = *(u32*)(MEM + body);
     const i32 vals = *(u32*)(MEM + body + 4);
@@ -4319,8 +4305,8 @@ static int porf_gc_young_value(jsval v) {
   return (u32)body >= porf_heap_base && porf_gc_is_block_start(body) && porf_gc_bit(PORF_GC_B_YOUNG, porf_gc_gran(body)) != 0u;
 }
 static void porf_gc_sweep_weakmaps(void) {
-  for (i32 w = 0; w < porf_gc_weakmaps_len; w++) {
-    const i32 body = (i32)porf_gc_weakmaps[w];
+  for (i32 w = 0; w < porf_gc_weakmaps.len; w++) {
+    const i32 body = (i32)porf_gc_weakmaps.items[w];
     if (!porf_gc_is_block_start(body)) continue;
     const i32 keys = *(u32*)(MEM + body);
     const i32 vals = *(u32*)(MEM + body + 4);
@@ -4817,7 +4803,7 @@ ${st}void porf_gc_collect(int minor) {
   porf_gc_static_marks_len = 0;
   if (porf_gc_static_marks != NULL) memset(porf_gc_static_marks, 0, (size_t)porf_gc_static_marks_cap * sizeof(*porf_gc_static_marks));
   porf_gc_mark_queue_len = 0;
-  porf_gc_weakmaps_len = 0;
+  porf_gc_weakmaps.len = 0;
   porf_gc_weakrefs.len = 0;
   porf_gc_registries.len = 0;
   porf_gc_mark_native_roots();
