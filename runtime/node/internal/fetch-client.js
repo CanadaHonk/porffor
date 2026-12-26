@@ -72,17 +72,23 @@ class InflateAny extends Transform {
   }
 }
 
-const decoders = {
-  __proto__: null, gzip: () => createGunzip(lenient), 'x-gzip': () => createGunzip(lenient), deflate: () => new InflateAny(),
-  br: () => createBrotliDecompress(lenientBrotli), zstd: () => createZstdDecompress()
+// a table of functions only keeps the ones the program names
+const decoder = coding => {
+  switch (coding) {
+    case 'gzip': case 'x-gzip': return createGunzip(lenient);
+    case 'deflate': return new InflateAny();
+    case 'br': return createBrotliDecompress(lenientBrotli);
+    case 'zstd': return createZstdDecompress();
+  }
 };
+const supportedCodings = [ 'gzip', 'x-gzip', 'deflate', 'br', 'zstd' ];
 
 // unknown encodings pass through
 const decodeBody = (res, encoding) => {
   const codings = encoding === null ? [] : encoding.toLowerCase().split(',').map(x => x.trim());
   if (codings.length > 5) throw new Error(`too many content-encodings in response: ${codings.length}, maximum allowed is 5`);
-  if (codings.length === 0 || codings.some(x => !decoders[x])) return res;
-  return pipeline(res, ...codings.reverse().map(x => decoders[x]()), () => {});
+  if (codings.length === 0 || !codings.every(x => supportedCodings.includes(x))) return res;
+  return pipeline(res, ...codings.reverse().map(decoder), () => {});
 };
 
 // one of the strongest algorithm's hashes has to match
