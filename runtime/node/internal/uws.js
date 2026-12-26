@@ -22,6 +22,7 @@ void porf_uws_pause(int slot, int pause);
 int porf_uws_conn_write(int conn, const char *data, size_t len);
 double porf_uws_buffered(int conn);
 void porf_uws_conn_close(int conn, int end);
+int porf_uws_conn_of(int slot);
 int porf_uws_detach(int slot, const char **head, size_t *head_len, void **ssl);
 double porf_uws_receiving(int conn);
 size_t porf_uws_address(int id, int which, char *buf, size_t cap, int *port);
@@ -348,6 +349,12 @@ export const connClose = (conn, end) => {
   nested++;
   Porffor.c`porf_uws_conn_close((int)porf_jv_val(${conn}), (int)porf_jv_val(${end}));`;
   nested--;
+};
+
+export const connOf = slot => {
+  let conn = 0;
+  Porffor.c`${conn} = porf_uws_conn_of((int)porf_jv_val(${slot}));`;
+  return conn;
 };
 
 // takes the fd, bytes past the request and SSL (0 without tls)

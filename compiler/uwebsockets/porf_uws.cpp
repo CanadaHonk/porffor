@@ -679,6 +679,10 @@ void porf_uws_conn_close(int conn, int end) {
   conn_close<false>(conn, end);
 }
 
+int porf_uws_conn_of(int slot) {
+  return slots[slot].conn;
+}
+
 // ms since the connection's next request started arriving, or -1
 double porf_uws_receiving(int conn) {
   const Conn &c = conns[conn];

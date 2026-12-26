@@ -109,17 +109,16 @@ const pipeBody = async (exchange, reader) => {
     reader.cancel().catch(() => {});
     exchange.onWritable?.();
   };
-  let failed = false;
   try {
     for (let chunk; !exchange.aborted && !(chunk = await reader.read()).done;) {
       if (!uws.write(slot, chunk.value, -1)) await new Promise(resolve => exchange.onWritable = resolve);
     }
   } catch {
     // a body that errors cuts the response off
-    failed = true;
+    if (!exchange.aborted) uws.connClose(uws.connOf(slot), 0);
   }
   if (exchange.aborted) return;
-  uws.finish(slot, '', -1, failed);
+  uws.finish(slot, '', -1, false);
   exchange.responded();
 };
 
