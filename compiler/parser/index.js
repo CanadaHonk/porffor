@@ -4277,9 +4277,8 @@ const tsParseSubscript = (base, startPos, noCalls, optional, optionalChained) =>
     const typeParameters = tsTry(() => {
       if (tokKind === T_BINOP) {
         // f<<T>> lexed '<<', split into two '<'
-        tokStart++;
+        pos = tokStart + 1;
         finishToken(T_LT, '<', 8);
-        tokEnd = tokStart + 1;
       }
       const args = tsParseTypeArgs();
       if ((tokKind !== T_LPAREN || noCalls) && tokKind !== T_BACKQUOTE && (optional || !tsCanFollowTypeArgs())) unexpected();
