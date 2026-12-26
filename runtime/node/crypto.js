@@ -1305,6 +1305,13 @@ const privateHandle = key => {
   return handle;
 };
 
+// private keys hold their public one
+const publicHandle = key => {
+  const handle = keyHandle(key, false);
+  if (handle.type === 'secret') throw codedError(TypeError, 'ERR_CRYPTO_INVALID_KEY_OBJECT_TYPE', 'Invalid key object type secret, expected private or public.');
+  return handle;
+};
+
 // secret key bytes from a KeyObject or buffer source
 const secretBytes = (key, encoding) => {
   const handle = keyObjects.get(key);
@@ -1316,7 +1323,7 @@ const secretBytes = (key, encoding) => {
 export const createSecretKey = (key, encoding) => keyObject('secret', Buffer.from(bytesOf(key, 'key', encoding)));
 
 export const createPublicKey = key => {
-  const handle = keyHandle(key, false);
+  const handle = publicHandle(key);
   return keyObject('public', handle.type === 'public' ? handle.data : nativePublicDer(handle.data));
 };
 
@@ -1522,7 +1529,7 @@ const verifyData = (algorithm, hashed, data, key, signature, callback, queue) =>
   if (algorithm != null) validateString(algorithm, 'algorithm');
   data = bytesOf(data, 'data');
   signature = bytesOf(signature, 'signature');
-  const handle = keyHandle(key, false), size = p1363Size(handle, key);
+  const handle = publicHandle(key), size = p1363Size(handle, key);
   if (size) {
     signature = convertP1363(signature, size, 0);
     if (!signature) return callback === undefined ? false : nextTick(callback, null, false);
