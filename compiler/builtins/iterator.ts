@@ -518,9 +518,7 @@ export const __Porffor_MapIterator_new = (iter: any, kind: i32): __Porffor_MapIt
 export const __Porffor_SetIterator_new = (iter: any, kind: i32): __Porffor_SetIterator => Porffor.as(__Porffor_iterator_inPlaceRecord(iter, kind), Porffor.TYPES.__porffor_setiterator);
 export const __Porffor_StringIterator_new = (iter: any): __Porffor_StringIterator => Porffor.as(__Porffor_iterator_inPlaceRecord(iter, 0), Porffor.TYPES.__porffor_stringiterator);
 
-export const __Porffor_iterator_inPlaceNext = (iter: any, type: i32): object => {
-  if (Porffor.type(iter) != type) throw new TypeError('Iterator next called on incompatible receiver');
-  const rec: any[] = Porffor.as(iter, Porffor.TYPES.array);
+export const __Porffor_iterator_inPlaceValue = (rec: any[]): any => {
   const src: any = rec[0];
   const kind: i32 = rec[6];
 
@@ -543,22 +541,23 @@ export const __Porffor_iterator_inPlaceNext = (iter: any, type: i32): object => 
     }
   }
 
-  if (Porffor.fastAnd(kind != 0, !rec[2])) {
-    if (Porffor.type(src) == Porffor.TYPES.map) {
-      value = value[kind - 1];
-    } else {
-      const key: any = Porffor.type(src) == Porffor.TYPES.set ? value : rec[1] - 1;
-      if (kind == 1) {
-        value = key;
-      } else {
-        const entry: any[] = Porffor.array.new(2);
-        entry[0] = key;
-        entry[1] = value;
-        value = entry;
-      }
-    }
+  if (Porffor.fastAnd(kind != 0, t != Porffor.TYPES.map, !rec[2])) {
+    const key: any = t == Porffor.TYPES.set ? value : rec[1] - 1;
+    if (kind == 1) return key;
+
+    const entry: any[] = Porffor.array.new(2);
+    entry[0] = key;
+    entry[1] = value;
+    return entry;
   }
 
+  return value;
+};
+
+export const __Porffor_iterator_inPlaceNext = (iter: any, type: i32): object => {
+  if (Porffor.type(iter) != type) throw new TypeError('Iterator next called on incompatible receiver');
+  const rec: any[] = Porffor.as(iter, Porffor.TYPES.array);
+  const value: any = __Porffor_iterator_inPlaceValue(rec);
   return __Porffor_iterator_result(value, rec[2]);
 };
 
@@ -576,6 +575,20 @@ export const __Porffor_SetIterator_prototype_next = function (this: any): object
 
 export const __Porffor_StringIterator_prototype_next = function (this: any): object {
   return __Porffor_iterator_inPlaceNext(this, Porffor.TYPES.__porffor_stringiterator);
+};
+
+// an unpatched next, stepped without result objects
+export const __Porffor_iterator_isBuiltinNext = (type: i32, next: any): boolean => {
+  if (Porffor.comptime.flag`hasFunc.__Porffor_MapIterator_prototype_next`) {
+    if (type == Porffor.TYPES.__porffor_mapiterator) return next === __Porffor_MapIterator_prototype_next;
+  }
+  if (Porffor.comptime.flag`hasFunc.__Porffor_SetIterator_prototype_next`) {
+    if (type == Porffor.TYPES.__porffor_setiterator) return next === __Porffor_SetIterator_prototype_next;
+  }
+  if (Porffor.comptime.flag`hasFunc.__Porffor_ArrayIterator_prototype_next`) {
+    if (type == Porffor.TYPES.__porffor_arrayiterator) return next === __Porffor_ArrayIterator_prototype_next;
+  }
+  return false;
 };
 
 

@@ -27,13 +27,13 @@ export const __Porffor_Generator_prototype_throw = function (this: __Porffor_Gen
 };
 
 
-// [ iterator, next method or index, done, kind (0 in place, 1 sync, 2 async), prev, depth ]
+// [ iterator, next method or index, done, kind (0 in place, 1 sync, 2 async, 4 builtin iterator), prev, depth ]
 export const __Porffor_iterator_new = (iter: any, next: any, kind: i32): any[] => {
   const rec: any[] = Porffor.array.new(6);
   rec[0] = iter;
   rec[1] = next;
   rec[2] = false;
-  rec[3] = kind;
+  rec[3] = Porffor.fastAnd(kind == 1, __Porffor_iterator_isBuiltinNext(Porffor.type(iter), next)) ? 4 : kind;
   return rec;
 };
 
@@ -94,7 +94,15 @@ export const __Porffor_iterator_step = (rec: any[]): any => {
   if (rec[2]) return undefined;
 
   const iter: any = rec[0];
-  if (rec[3] != 0) {
+  const protocol: i32 = rec[3];
+  if (protocol == 4) {
+    rec[2] = true;
+    const builtin: any[] = Porffor.as(iter, Porffor.TYPES.array);
+    const value: any = __Porffor_iterator_inPlaceValue(builtin);
+    rec[2] = builtin[2];
+    return value;
+  }
+  if (protocol != 0) {
     const res: any = __Porffor_iterator_next(rec);
     if (rec[2]) return undefined;
 
@@ -129,7 +137,11 @@ export const __Porffor_iterator_step = (rec: any[]): any => {
     rec[1] = i + 1;
     if (t == Porffor.TYPES.set) return keys[i];
 
+    const kind: i32 = rec[6];
+    if (kind == 1) return keys[i];
+
     const vals: any[] = Porffor.IR.loadI32(iter, 4);
+    if (kind == 2) return vals[i];
     const entry: any[] = Porffor.array.new(2);
     entry[0] = keys[i];
     entry[1] = vals[i];
