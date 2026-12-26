@@ -5048,7 +5048,7 @@ const staticArraySeg = (scope, items) => {
 };
 
 // c compilers are quadratic on huge functions, split top-level code past this
-const INIT_SIZE = 128;
+const INIT_SIZE = 32;
 // whether a top-level literal's items only use globals
 const splitsLiteral = (scope, items) => items.length > INIT_SIZE && scope.topLevel && !scope.loops && !scope.inEval && !scope.overrideThis && !globalThis.precompile &&
   !findAny(items, n => n.type === 'Identifier' && (n.name in scope.locals || n._closureFunc?.type === 'Program'));
