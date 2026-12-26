@@ -448,88 +448,90 @@ for (let flag = 0; flag <= 5; flag++) {
 // rank of each flush flag, from no flush up to finish
 const flushiness = [ 0, 2, 3, 4, 5, 1 ];
 
-class ZlibBase extends Transform {
-  constructor(engine, mode, opts) {
-    if (opts?.maxOutputLength !== undefined) validateNumber(opts.maxOutputLength, 'options.maxOutputLength', 1);
-    if (opts?.rejectGarbageAfterEnd !== undefined) validateBoolean(opts.rejectGarbageAfterEnd, 'options.rejectGarbageAfterEnd');
-    const zlib = mode <= UNZIP, lastFlush = zlib ? 5 : mode === BROTLI_ENCODE || mode === BROTLI_DECODE ? 3 : 2;
-    const chunkSize = numberOption(opts, 'chunkSize', 64, undefined, 16384);
-    const flush = numberOption(opts, 'flush', 0, lastFlush, 0), finishFlush = numberOption(opts, 'finishFlush', 0, lastFlush, zlib ? Z_FINISH : 2);
-    const ctx = newContext(engine, mode, opts);
-    super({ autoDestroy: true, ...opts, encoding: null, objectMode: false, writableObjectMode: false, decodeStrings: true });
-    this.bytesWritten = 0;
-    // like node's native handle: minizlib swaps its close out around sync writes
-    this._handle = {
-      ctx,
-      close() {
-        if (this.ctx) closeContext(this.ctx);
-        this.ctx = 0;
-      }
-    };
-    this._params = opts?.params ?? {};
-    this._chunkSize = chunkSize;
-    this._outBuffer = Buffer.allocUnsafe(this._chunkSize);
-    this._outOffset = 0;
-    this._defaultFlushFlag = flush;
-    this._finishFlushFlag = finishFlush;
-    this._defaultFullFlushFlag = zlib ? Z_FULL_FLUSH : 1;
-    this._info = opts?.info;
-    this._maxOutputLength = opts?.maxOutputLength ?? Infinity;
-    this._rejectGarbageAfterEnd = opts?.rejectGarbageAfterEnd === true;
-    this._writing = false;
-    this._pendingClose = false;
-  }
-
-  reset() {
-    resetContext(this._handle.ctx);
-    applyParams(this._handle.ctx, this._params);
-  }
-
-  flush(kind, callback) {
-    if (typeof kind === 'function') {
-      callback = kind;
-      kind = undefined;
+function ZlibBase(engine, mode, opts) {
+  if (opts?.maxOutputLength !== undefined) validateNumber(opts.maxOutputLength, 'options.maxOutputLength', 1);
+  if (opts?.rejectGarbageAfterEnd !== undefined) validateBoolean(opts.rejectGarbageAfterEnd, 'options.rejectGarbageAfterEnd');
+  const zlib = mode <= UNZIP, lastFlush = zlib ? 5 : mode === BROTLI_ENCODE || mode === BROTLI_DECODE ? 3 : 2;
+  const chunkSize = numberOption(opts, 'chunkSize', 64, undefined, 16384);
+  const flush = numberOption(opts, 'flush', 0, lastFlush, 0), finishFlush = numberOption(opts, 'finishFlush', 0, lastFlush, zlib ? Z_FINISH : 2);
+  const ctx = newContext(engine, mode, opts);
+  Transform.call(this, { autoDestroy: true, ...opts, encoding: null, objectMode: false, writableObjectMode: false, decodeStrings: true });
+  this.bytesWritten = 0;
+  // like node's native handle: minizlib swaps its close out around sync writes
+  this._handle = {
+    ctx,
+    close() {
+      if (this.ctx) closeContext(this.ctx);
+      this.ctx = 0;
     }
-    kind ??= this._defaultFullFlushFlag;
-    if (this.writableFinished) {
-      if (callback) nextTick(callback);
-    } else if (this.writableEnded) {
-      if (callback) this.once('end', callback);
-    } else {
-      this.write(flushBuffers[kind], '', callback);
-    }
-  }
-
-  close(callback) {
-    if (callback) finished(this, callback);
-    this.destroy();
-  }
-
-  _destroy(err, callback) {
-    closeEngine(this);
-    callback(err);
-  }
-
-  _final(callback) {
-    callback();
-  }
-
-  _flush(callback) {
-    this._transform(Buffer.alloc(0), '', callback);
-  }
-
-  _transform(chunk, encoding, callback) {
-    let flushFlag = chunk[kFlushFlag] ?? this._defaultFlushFlag;
-    // the last chunk of an ended stream gets at least the finish flush
-    if (this.writableEnded && this.writableLength === chunk.byteLength && flushiness[this._finishFlushFlag] > flushiness[flushFlag]) flushFlag = this._finishFlushFlag;
-    processChunk(this, chunk, flushFlag, callback);
-  }
-
-  _processChunk(chunk, flushFlag, callback) {
-    if (typeof callback === 'function') processChunk(this, chunk, flushFlag, callback);
-      else return processChunkSync(this, chunk, flushFlag);
-  }
+  };
+  this._params = opts?.params ?? {};
+  this._chunkSize = chunkSize;
+  this._outBuffer = Buffer.allocUnsafe(this._chunkSize);
+  this._outOffset = 0;
+  this._defaultFlushFlag = flush;
+  this._finishFlushFlag = finishFlush;
+  this._defaultFullFlushFlag = zlib ? Z_FULL_FLUSH : 1;
+  this._info = opts?.info;
+  this._maxOutputLength = opts?.maxOutputLength ?? Infinity;
+  this._rejectGarbageAfterEnd = opts?.rejectGarbageAfterEnd === true;
+  this._writing = false;
+  this._pendingClose = false;
 }
+Object.setPrototypeOf(ZlibBase.prototype, Transform.prototype);
+Object.setPrototypeOf(ZlibBase, Transform);
+
+const Z = ZlibBase.prototype;
+
+Z.reset = function () {
+  resetContext(this._handle.ctx);
+  applyParams(this._handle.ctx, this._params);
+};
+
+Z.flush = function (kind, callback) {
+  if (typeof kind === 'function') {
+    callback = kind;
+    kind = undefined;
+  }
+  kind ??= this._defaultFullFlushFlag;
+  if (this.writableFinished) {
+    if (callback) nextTick(callback);
+  } else if (this.writableEnded) {
+    if (callback) this.once('end', callback);
+  } else {
+    this.write(flushBuffers[kind], '', callback);
+  }
+};
+
+Z.close = function (callback) {
+  if (callback) finished(this, callback);
+  this.destroy();
+};
+
+Z._destroy = function (err, callback) {
+  closeEngine(this);
+  callback(err);
+};
+
+Z._final = function (callback) {
+  callback();
+};
+
+Z._flush = function (callback) {
+  this._transform(Buffer.alloc(0), '', callback);
+};
+
+Z._transform = function (chunk, encoding, callback) {
+  let flushFlag = chunk[kFlushFlag] ?? this._defaultFlushFlag;
+  // the last chunk of an ended stream gets at least the finish flush
+  if (this.writableEnded && this.writableLength === chunk.byteLength && flushiness[this._finishFlushFlag] > flushiness[flushFlag]) flushFlag = this._finishFlushFlag;
+  processChunk(this, chunk, flushFlag, callback);
+};
+
+Z._processChunk = function (chunk, flushFlag, callback) {
+  if (typeof callback === 'function') processChunk(this, chunk, flushFlag, callback);
+    else return processChunkSync(this, chunk, flushFlag);
+};
 
 const closeEngine = self => {
   if (self._writing) {
@@ -680,59 +682,69 @@ const zstdDecoder = () => {
   return p;
 };
 
-export class Deflate extends ZlibBase {
-  constructor(opts) {
-    super(zlibEngine(), DEFLATE, opts);
-  }
+// like node, only the zstd ones need new
+export function Deflate(opts) {
+  if (!(this instanceof Deflate)) return new Deflate(opts);
+  ZlibBase.call(this, zlibEngine(), DEFLATE, opts);
 }
+Object.setPrototypeOf(Deflate.prototype, ZlibBase.prototype);
+Object.setPrototypeOf(Deflate, ZlibBase);
 
-export class Inflate extends ZlibBase {
-  constructor(opts) {
-    super(zlibEngine(), INFLATE, opts);
-  }
+export function Inflate(opts) {
+  if (!(this instanceof Inflate)) return new Inflate(opts);
+  ZlibBase.call(this, zlibEngine(), INFLATE, opts);
 }
+Object.setPrototypeOf(Inflate.prototype, ZlibBase.prototype);
+Object.setPrototypeOf(Inflate, ZlibBase);
 
-export class Gzip extends ZlibBase {
-  constructor(opts) {
-    super(zlibEngine(), GZIP, opts);
-  }
+export function Gzip(opts) {
+  if (!(this instanceof Gzip)) return new Gzip(opts);
+  ZlibBase.call(this, zlibEngine(), GZIP, opts);
 }
+Object.setPrototypeOf(Gzip.prototype, ZlibBase.prototype);
+Object.setPrototypeOf(Gzip, ZlibBase);
 
-export class Gunzip extends ZlibBase {
-  constructor(opts) {
-    super(zlibEngine(), GUNZIP, opts);
-  }
+export function Gunzip(opts) {
+  if (!(this instanceof Gunzip)) return new Gunzip(opts);
+  ZlibBase.call(this, zlibEngine(), GUNZIP, opts);
 }
+Object.setPrototypeOf(Gunzip.prototype, ZlibBase.prototype);
+Object.setPrototypeOf(Gunzip, ZlibBase);
 
-export class DeflateRaw extends ZlibBase {
-  constructor(opts) {
-    super(zlibEngine(), DEFLATERAW, opts);
-  }
+export function DeflateRaw(opts) {
+  if (!(this instanceof DeflateRaw)) return new DeflateRaw(opts);
+  ZlibBase.call(this, zlibEngine(), DEFLATERAW, opts);
 }
+Object.setPrototypeOf(DeflateRaw.prototype, ZlibBase.prototype);
+Object.setPrototypeOf(DeflateRaw, ZlibBase);
 
-export class InflateRaw extends ZlibBase {
-  constructor(opts) {
-    super(zlibEngine(), INFLATERAW, opts);
-  }
+export function InflateRaw(opts) {
+  if (!(this instanceof InflateRaw)) return new InflateRaw(opts);
+  ZlibBase.call(this, zlibEngine(), INFLATERAW, opts);
 }
+Object.setPrototypeOf(InflateRaw.prototype, ZlibBase.prototype);
+Object.setPrototypeOf(InflateRaw, ZlibBase);
 
-export class Unzip extends ZlibBase {
-  constructor(opts) {
-    super(zlibEngine(), UNZIP, opts);
-  }
+export function Unzip(opts) {
+  if (!(this instanceof Unzip)) return new Unzip(opts);
+  ZlibBase.call(this, zlibEngine(), UNZIP, opts);
 }
+Object.setPrototypeOf(Unzip.prototype, ZlibBase.prototype);
+Object.setPrototypeOf(Unzip, ZlibBase);
 
-export class BrotliCompress extends ZlibBase {
-  constructor(opts) {
-    super(brotliEncoder(), BROTLI_ENCODE, opts);
-  }
+export function BrotliCompress(opts) {
+  if (!(this instanceof BrotliCompress)) return new BrotliCompress(opts);
+  ZlibBase.call(this, brotliEncoder(), BROTLI_ENCODE, opts);
 }
+Object.setPrototypeOf(BrotliCompress.prototype, ZlibBase.prototype);
+Object.setPrototypeOf(BrotliCompress, ZlibBase);
 
-export class BrotliDecompress extends ZlibBase {
-  constructor(opts) {
-    super(brotliDecoder(), BROTLI_DECODE, opts);
-  }
+export function BrotliDecompress(opts) {
+  if (!(this instanceof BrotliDecompress)) return new BrotliDecompress(opts);
+  ZlibBase.call(this, brotliDecoder(), BROTLI_DECODE, opts);
 }
+Object.setPrototypeOf(BrotliDecompress.prototype, ZlibBase.prototype);
+Object.setPrototypeOf(BrotliDecompress, ZlibBase);
 
 export class ZstdCompress extends ZlibBase {
   constructor(opts) {
