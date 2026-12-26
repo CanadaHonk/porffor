@@ -4567,13 +4567,11 @@ const generateForOf = (scope, decl) => {
 };
 
 const generateForIn = (scope, decl) => {
-  const objName = tmp(scope, T.jsval)[N_A];
-  setLocalWithType(scope, objName, false, decl.right);
+  const obj = tmp(scope, T.jsval, coerceValue(generate(scope, decl.right), T.jsval));
 
   if (decl.left.type === 'Identifier' && !isIdentAssignable(scope, decl.left.name))
     return internalThrow(scope, 'ReferenceError', `${decl.left.name} is not defined`);
 
-  const obj = Local(objName, T.jsval);
   const objKnown = knownType(scope, getNodeType(scope, decl.right));
   const mayBeObject = objKnown == null || objKnown === TYPES.object;
   // shape is listed when walking a list of keys
