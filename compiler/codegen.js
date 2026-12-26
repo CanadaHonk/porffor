@@ -16,7 +16,7 @@ import { patternNames } from './modules.js';
 import temporalPolyfillSource from './intl/temporal.js';
 import intlPolyfillSource from './intl/intl.js';
 import tzSource from './intl/tz.js';
-import desugarUsing from './using.js';
+import desugarUsing, { desugarTopLevelUsing } from './using.js';
 import { sawUsing } from './parser/index.js';
 import './prefs.js';
 
@@ -7308,6 +7308,7 @@ export default (program, opts = {}) => {
   program = objectHack(program);
   hackScopeStack = null;
   if (Prefs.closures) program = semantic(program);
+  if (sawUsing()) program.body = desugarTopLevelUsing(program.body);
   // module classes are declared before their unit runs, their hidden bindings with them
   for (const x of program.body) if (x._unit != null && x._home && x.type === 'ClassDeclaration') {
     moduleVars.add(x._home.name);

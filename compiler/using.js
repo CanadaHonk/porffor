@@ -107,6 +107,27 @@ const walk = node => {
   }
 };
 
+// after names are resolved, so the module's declarations keep their scope
+export const desugarTopLevelUsing = body => {
+  const out = [];
+  while (body.length > 0) {
+    const unit = body[0]._unit;
+    let end = body.findIndex(x => isUsing(x) || x._unit !== unit);
+    if (end === -1) end = body.length;
+    for (const x of body.splice(0, end)) out.push(x);
+    if (!isUsing(body[0])) continue;
+
+    end = body.findIndex(x => x._unit !== unit);
+    const rest = body.splice(0, end === -1 ? body.length : end);
+    for (const x of rest) if (x.type === 'FunctionDeclaration') out.push(x);
+    for (const x of wrap(rest.filter(x => x.type !== 'FunctionDeclaration'), rest.some(x => isUsing(x) && x.kind === 'await using'))) {
+      x._unit = unit;
+      out.push(x);
+    }
+  }
+  return out;
+};
+
 export default program => {
   walk(program);
   return program;
