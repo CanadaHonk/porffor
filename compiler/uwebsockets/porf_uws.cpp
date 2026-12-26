@@ -29,6 +29,7 @@ extern int us_listen_backlog, us_listen_ipv6_only, us_listen_fd;
 #ifdef PORF_UWS_SSL
 // uSockets' crypto/openssl.c
 extern void (*us_ssl_on_cert_wait)(us_socket_t *s);
+extern int us_ssl_handshake_failed;
 struct us_internal_ssl_socket_t *ssl_on_data(struct us_internal_ssl_socket_t *s, void *data, int length);
 #endif
 }
@@ -368,7 +369,11 @@ void on_connection(int app, uWS::HttpResponse<SSL> *res, int opened) {
   if (slot >= 0 && slots[slot].conn == conn && slots[slot].res && !slots[slot].aborted) abort_slot(slot);
   conns[conn].s = nullptr;
   free_conns.push_back(conn);
-  porf_uws_on_event(CLOSE, conn, nullptr, 0, 0);
+  int handshake_failed = 0;
+#ifdef PORF_UWS_SSL
+  if (SSL) handshake_failed = us_ssl_handshake_failed;
+#endif
+  porf_uws_on_event(CLOSE, conn, nullptr, 0, handshake_failed);
 }
 
 // before a read is parsed: reads between requests start the next one (headersTimeout)

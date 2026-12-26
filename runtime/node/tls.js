@@ -107,6 +107,15 @@ ${reason} = porf_bstr_of(porf_tls_reason, strlen(porf_tls_reason));`;
   return err;
 };
 
+// a failed https handshake's, whose peer may just have left
+export const _handshakeError = () => {
+  let queued = 0;
+  Porffor.c`${queued} = ERR_peek_error() != 0;`;
+  if (queued === 0) return codedError(Error, 'ECONNRESET', 'socket hang up');
+  Porffor.c`porf_tls_take_error();`;
+  return sslError();
+};
+
 const toBuffer = (p, n) => Object.setPrototypeOf(adoptBytes(p, n), Buffer.prototype);
 
 const pemOf = x => typeof x === 'string' ? Buffer.from(x) : x;

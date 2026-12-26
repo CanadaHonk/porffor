@@ -133,7 +133,7 @@ const DATA = 1, ABORTED = 2, WRITABLE = 3, OPEN = 4, CLOSE = 5, CLIENT_ERROR = 6
 const apps = [], contexts = [];
 // per slot: the response, with _uwsData(chunk, last), _uwsTrailers(text), _uwsAborted() and _uwsWritable()
 const owners = [];
-// per connection: its socket, with _uwsClose(), _uwsWritable() and _uwsClientError(err)
+// per connection: its socket, with _uwsClose(handshakeFailed), _uwsWritable() and _uwsClientError(err)
 const conns = [];
 
 // js calling in can have uWebSockets call back (a connection closing): the outer js drains after
@@ -157,7 +157,7 @@ const onEvent = (kind, id, ptr, length, extra) => {
       else if (kind === CLOSE) {
         const socket = conns[id];
         conns[id] = undefined;
-        socket._uwsClose();
+        socket._uwsClose(extra === 1);
       } else if (kind === CLIENT_ERROR) conns[id]._uwsClientError(extra);
       else if (kind === WRITABLE) {
         conns[id]._uwsWritable();

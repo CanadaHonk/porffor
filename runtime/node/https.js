@@ -66,6 +66,12 @@ class SecureServerSocket extends http._ServerSocket {
     this.servername = null;
     this._secureEstablished = false;
     this._ssl = 0;
+    this._sniError = null;
+  }
+
+  _uwsClose(handshakeFailed) {
+    super._uwsClose();
+    if (handshakeFailed) this.server.emit('tlsClientError', this._sniError ?? tls._handshakeError(), this);
   }
 
   _forget() {
@@ -79,7 +85,7 @@ class SecureServerSocket extends http._ServerSocket {
     tls._callSni(this, this.server._SNICallback, err => {
       if (this.destroyed) return;
       if (err) {
-        this.server.emit('tlsClientError', err, this);
+        this._sniError = err;
         return this.destroy();
       }
       uwsSsl.sniSelected(this._conn);

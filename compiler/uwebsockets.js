@@ -14,6 +14,7 @@ import listenOptions from './uwebsockets/0007-listen-options.patch' with { type:
 import requestTrailers from './uwebsockets/0008-request-trailers.patch' with { type: 'text' };
 import ownHeaders from './uwebsockets/0009-own-headers.patch' with { type: 'text' };
 import pausedReads from './uwebsockets/0010-paused-reads.patch' with { type: 'text' };
+import sslHandshakeFailures from './uwebsockets/0011-ssl-handshake-failures.patch' with { type: 'text' };
 import uwsShim from './uwebsockets/porf_uws.cpp' with { type: 'text' };
 
 export { uwsShim };
@@ -27,7 +28,7 @@ const run = (cmd, args, opts = {}) => execFileSync(cmd, args, {
   ...opts
 });
 
-const patches = [ removeDefault404, shortenErrors, nodeHttpServer, sslWriteInsideRead, flushHead, sslCertWait, listenOptions, requestTrailers, ownHeaders, pausedReads ];
+const patches = [ removeDefault404, shortenErrors, nodeHttpServer, sslWriteInsideRead, flushHead, sslCertWait, listenOptions, requestTrailers, ownHeaders, pausedReads, sslHandshakeFailures ];
 
 const cacheRoot = path.join(os.homedir(), '.cache', 'porffor', 'deps');
 

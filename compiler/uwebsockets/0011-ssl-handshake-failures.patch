@@ -1,0 +1,30 @@
+diff --git a/uSockets/src/crypto/openssl.c b/uSockets/src/crypto/openssl.c
+--- a/uSockets/src/crypto/openssl.c
++++ b/uSockets/src/crypto/openssl.c
+@@ -90,6 +90,9 @@
+ /* Called when a handshake stops at a certificate callback, ssl_on_data without data resumes it */
+ void (*us_ssl_on_cert_wait)(struct us_socket_t *s) = NULL;
+ 
++/* Whether the connection closing never finished its handshake, any error of it stays queued */
++int us_ssl_handshake_failed = 0;
++
+ int passphrase_cb(char *buf, int size, int rwflag, void *u) {
+     const char *passphrase = (const char *) u;
+     size_t passphrase_length = strlen(passphrase);
+@@ -182,6 +185,7 @@
+ struct us_internal_ssl_socket_t *ssl_on_close(struct us_internal_ssl_socket_t *s, int code, void *reason) {
+     struct us_internal_ssl_socket_context_t *context = (struct us_internal_ssl_socket_context_t *) us_socket_context(0, &s->s);
+ 
++    us_ssl_handshake_failed = !SSL_is_init_finished(s->ssl);
+     SSL_free(s->ssl);
+ 
+     return context->on_close(s, code, reason);
+@@ -253,7 +257,7 @@
+             if (err != SSL_ERROR_WANT_READ && err != SSL_ERROR_WANT_WRITE) {
+ 
+                 // clear per thread error queue if it may contain something
+-                if (err == SSL_ERROR_SSL || err == SSL_ERROR_SYSCALL) {
++                if ((err == SSL_ERROR_SSL || err == SSL_ERROR_SYSCALL) && SSL_is_init_finished(s->ssl)) {
+                     ERR_clear_error();
+                 }
+ 
