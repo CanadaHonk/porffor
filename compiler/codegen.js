@@ -1979,13 +1979,6 @@ const getObjProp = (obj, prop) => objectHack(memberNode(
   identNode(obj), identNode(prop), false, { optional: false }
 ));
 
-const setObjProp = (obj, prop, value) => objectHack({
-  type: 'AssignmentExpression',
-  operator: '=',
-  left: memberNode(identNode(obj), identNode(prop), false, { optional: false }),
-  right: value
-});
-
 const protoOwnerOf = name => name.slice(2, name.indexOf('_prototype'));
 const ERROR_TYPES = Object.values(TYPES).filter(x => x >= TYPES.error && x <= TYPES.suppressederror);
 const iteratorProtoTypes = [ TYPES.object, TYPES.__porffor_generator, ...ITERATOR_TYPES ];
