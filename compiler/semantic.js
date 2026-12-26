@@ -878,7 +878,7 @@ const annotate = (node, parent = null, key = null) => {
         if (!variable.node._objEscapes && variable.kind === 'const' && !(parent?.type === 'VariableDeclarator' && key === 'id') && constObjectKeys(variable) &&
           !(parent?.type === 'MemberExpression' && key === 'object' && !parent.computed && parent.property.type === 'Identifier' && !node._withs && variable.node._constObj.has(parent.property.name)))
           variable.node._objEscapes = true;
-        if (boxRefs !== null && (variable.loopBody ??= variable.kind !== 'var' && !!(variable.node._declarator || variable.node.decorators?.length) && !isLoopScope(variable.scope) && bindingHasLoopScope(variable)))
+        if (boxRefs !== null && (variable.inLoop ??= variable.kind !== 'var' && (variable.node.type === 'Identifier' ? name[0] !== '#' : variable.node.decorators?.length > 0) && bindingHasLoopScope(variable)))
           (variable.refs ??= []).push([ node, parent, key ]);
         // reads from other funcs or before the dominating init can see undefined
         if (variable.func !== currentFunc || !variable.node._storageInitSeen) {
@@ -920,6 +920,7 @@ const annotate = (node, parent = null, key = null) => {
             node._closureFunc = variable.func;
             // each class in a loop keeps its iteration's binding
             if (variable.kind !== 'var' && bindingHasLoopScope(variable)) node._perIteration = { func: variable.func, kind: variable.kind, node: variable.node, perIteration: true };
+            if (boxRefs !== null && variable.inLoop) boxRefs.add(variable);
 
             variable.func._capturedVars ??= Object.create(null);
             variable.func._capturedVars[node.name] = {
@@ -945,7 +946,7 @@ const annotate = (node, parent = null, key = null) => {
               };
 
               markClosurePassThrough(currentFunc, variable.func);
-              if (boxRefs !== null && variable.loopBody) {
+              if (boxRefs !== null && variable.inLoop) {
                 boxRefs.add(variable);
                 if (node.start < (variable.node._declarator ?? variable.node).end) variable.capturedEarly = true;
               }
@@ -1200,13 +1201,16 @@ const evalVarNames = (node, out = [], top = true) => {
   return out;
 };
 
-// captures are snapshots: captured loop body bindings written after capture live in a per-iteration { v } box
+// captures are snapshots, loop bindings written after it live in a per-iteration { v } box
 let boxRefs = null;
 const boxLoopBindings = variables => {
   for (const variable of variables) {
     const node = variable.node;
     if (!(node._writes && variable.kind === 'let') && !(variable.capturedEarly && !node._writes)) continue;
     if (variable.refs.some(([ ref ]) => ref._withs)) continue;
+    // the update runs on the next iteration's copy
+    const loop = variable.scope.type === 'ForStatement' ? variable.scope : null;
+    if (loop?.update && !node._foreignWrite && node._writeAt?.every(x => x >= loop.update.start && x < loop.update.end)) continue;
 
     node._boxed = true;
     node._writes = 0;
@@ -1220,6 +1224,15 @@ const boxLoopBindings = variables => {
       if (parent.type === 'Property') parent.shorthand = false;
       if (Array.isArray(parent[key])) parent[key][parent[key].indexOf(ref)] = out;
         else parent[key] = out;
+    }
+
+    if (loop) {
+      const value = { type: 'MemberExpression', object: { ...node, _binding: false }, property: { type: 'Identifier', name: 'v' }, computed: false, optional: false };
+      const init = { type: 'ObjectExpression', properties: [ { type: 'Property', kind: 'init', key: value.property, value, computed: false, method: false, shorthand: false } ] };
+      loop.update = { type: 'BlockStatement', start: loop.update?.start, end: loop.update?.end, body: [
+        { type: 'VariableDeclaration', kind: 'let', declarations: [ { type: 'VariableDeclarator', id: { ...node, _boxed: false }, init } ] },
+        ...(loop.update ? [ { type: 'ExpressionStatement', expression: loop.update } ] : [])
+      ] };
     }
   }
 };

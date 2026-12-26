@@ -3168,6 +3168,19 @@ const generateVarDstr = (scope, kind, pattern, init, defaultValue, global) => {
   const topLevel = scope.topLevel;
   if (pattern.type === 'Identifier') {
     const name = pattern.name;
+    if (pattern._boxed) {
+      // the box exists before the initializer runs, closures in it snapshot the box too
+      generateVarDstr(scope, kind, { ...pattern, _boxed: false }, { type: 'ObjectExpression', properties: [] }, undefined, global);
+      const value = memberNode(pattern, identNode('v'));
+      const write = x => {
+        if (isFuncType(x.type)) setDefaultFuncName(x, name);
+        genStmt(scope, { type: 'AssignmentExpression', operator: '=', left: value, right: x });
+      };
+      if (init) write(init);
+      if (defaultValue) emitIf(scope, Bin('==', T.jsval, generate(scope, value), valUndefined()), () => write(defaultValue));
+      return valUndefined();
+    }
+
     // redeclarations share the last one's writes
     const binding = pattern._variable?.node ?? pattern;
 
@@ -3374,16 +3387,6 @@ const generateVar = (scope, decl) => {
 
   for (const x of decl.declarations) {
     const m = mark(scope);
-    if (x.id._boxed) {
-      // the box exists before the initializer runs, closures in it snapshot the box too
-      generateVarDstr(scope, decl.kind, x.id, { type: 'ObjectExpression', properties: [] }, undefined, global);
-      if (x.init) {
-        if (isFuncType(x.init.type)) setDefaultFuncName(x.init, x.id.name);
-        genStmt(scope, { type: 'AssignmentExpression', operator: '=', left: memberNode(x.id, { type: 'Identifier', name: 'v' }), right: x.init });
-      }
-      release(scope, m);
-      continue;
-    }
     // var initializers inside with statements assign through them
     generateVarDstr(scope, decl.kind, x.id, x.id._withs ? undefined : x.init, undefined, global);
     if (x.id._withs && x.init) genStmt(scope, { type: 'AssignmentExpression', operator: '=', left: x.id, right: x.init });
