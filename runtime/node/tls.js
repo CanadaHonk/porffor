@@ -56,6 +56,16 @@ static inline i32 porf_tls_alpn_select(SSL *ssl, const unsigned char **out, unsi
   return SSL_select_next_proto((unsigned char**)out, outlen, t->alpn, t->alpn_len, in, inlen) == OPENSSL_NPN_NEGOTIATED ? SSL_TLSEXT_ERR_OK : SSL_TLSEXT_ERR_ALERT_FATAL;
 }
 
+static inline porf_tls *porf_tls_new(SSL *ssl) {
+  porf_tls *t = calloc(1, sizeof(porf_tls));
+  t->ssl = ssl;
+  t->rbio = BIO_new(BIO_s_mem());
+  t->wbio = BIO_new(BIO_s_mem());
+  SSL_set_app_data(ssl, t);
+  SSL_set_bio(ssl, t->rbio, t->wbio);
+  return t;
+}
+
 static inline i32 porf_tls_cert_wait(SSL *ssl, void *arg) {
   porf_tls *t = arg;
   return t->sni && SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name) ? -1 : 1;
@@ -342,12 +352,7 @@ const alpnWire = protocols => Buffer.concat(protocols.map(x => Buffer.concat([ B
 const connNew = (ctx, server, requestCert, rejectUnauthorized, servername, alpn, sni) => {
   let conn = 0;
   Porffor.c`{
-  porf_tls *t = calloc(1, sizeof(porf_tls));
-  t->ssl = SSL_new((SSL_CTX*)(u64)porf_jv_val(${ctx}));
-  SSL_set_app_data(t->ssl, t);
-  t->rbio = BIO_new(BIO_s_mem());
-  t->wbio = BIO_new(BIO_s_mem());
-  SSL_set_bio(t->ssl, t->rbio, t->wbio);
+  porf_tls *t = porf_tls_new(SSL_new((SSL_CTX*)(u64)porf_jv_val(${ctx})));
   // clients always verify, servers only when asked to
   const i32 mode = !porf_jv_val(${server}) ? SSL_VERIFY_PEER : porf_jv_val(${requestCert}) ? SSL_VERIFY_PEER | (porf_jv_val(${rejectUnauthorized}) ? SSL_VERIFY_FAIL_IF_NO_PEER_CERT : 0) : SSL_VERIFY_NONE;
   SSL_set_verify(t->ssl, mode, porf_tls_verify);
@@ -377,15 +382,7 @@ const connNew = (ctx, server, requestCert, rejectUnauthorized, servername, alpn,
 // a connection over an existing SSL
 const connAdopt = ssl => {
   let conn = 0;
-  Porffor.c`{
-  porf_tls *t = calloc(1, sizeof(porf_tls));
-  t->ssl = (SSL*)(u64)porf_jv_val(${ssl});
-  SSL_set_app_data(t->ssl, t);
-  t->rbio = BIO_new(BIO_s_mem());
-  t->wbio = BIO_new(BIO_s_mem());
-  SSL_set_bio(t->ssl, t->rbio, t->wbio);
-  ${conn} = (f64)(u64)t;
-}`;
+  Porffor.c`${conn} = (f64)(u64)porf_tls_new((SSL*)(u64)porf_jv_val(${ssl}));`;
   return conn;
 };
 
