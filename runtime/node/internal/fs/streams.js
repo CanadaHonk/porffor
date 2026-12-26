@@ -138,6 +138,10 @@ WriteStream.prototype._write = function (data, encoding, cb) {
   writeFrom(0);
 };
 
+WriteStream.prototype._writev = function (chunks, cb) {
+  WriteStream.prototype._write.call(this, Buffer.concat(chunks.map(x => x.chunk)), undefined, cb);
+};
+
 WriteStream.prototype.close = function (cb) {
   if (cb) {
     if (this.closed) return nextTick(cb);
