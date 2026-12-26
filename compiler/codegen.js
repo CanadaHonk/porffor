@@ -2378,8 +2378,8 @@ const generateCall = (scope, decl) => {
         calleeMember = { ...calleeMember, optional: false };
       }
 
-      // look the method up before running the arguments
-      if (decl.optional && targetKnownType == null && calleeMember) return generate(scope, { ...decl, callee: { ...calleeMember, object: targetIdent }, _protoInternalCall: true });
+      // look the method up before running the arguments, builtins cannot tell if it is replaced
+      if (decl.optional && (runs || spreads || globalThis.precompile) && targetKnownType == null && calleeMember) return generate(scope, { ...decl, callee: { ...calleeMember, object: targetIdent }, _protoInternalCall: true });
 
       // don't duplicate arguments in typeSwitch
       const once = targetKnownType == null && runs && !spreads;
@@ -2451,7 +2451,7 @@ const generateCall = (scope, decl) => {
 
       const dispatch = () => {
         // dispatch on an unknown receiver is shared per method and argument count
-        if (targetKnownType == null && calleeMember && !calleeMember.computed && !decl._sharedDispatch && !globalThis.precompile && (spreads || Object.keys(protoBC).length > 1)) {
+        if (targetKnownType == null && calleeMember && !calleeMember.computed && !decl.optional && !decl._sharedDispatch && !globalThis.precompile && (spreads || Object.keys(protoBC).length > 1)) {
           if (spreads) {
             const func = sharedFunc(`((r, a) => r.${protoName}(...a))`);
             return Call(func.index, [ targetTmp, generate(scope, { type: 'ArrayExpression', elements: args, _doNotMarkTypeUsed: true }) ], func.retType);
