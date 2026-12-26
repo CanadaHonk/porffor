@@ -74,16 +74,21 @@ class MessagePort extends EventEmitter {
     if (!this._started || this._scheduled || this._queue.length === 0) return;
     this._scheduled = true;
     setImmediate(() => {
-      while (this._started && this._queueHead < this._queue.length) {
-        const value = this._queue[this._queueHead];
-        this._queue[this._queueHead++] = undefined;
-        this.emit('message', value);
+      try {
+        while (this._started && this._queueHead < this._queue.length) {
+          const value = this._queue[this._queueHead];
+          this._queue[this._queueHead++] = undefined;
+          this.emit('message', value);
+        }
+      } finally {
+        if (this._queueHead === this._queue.length) {
+          this._queue = [];
+          this._queueHead = 0;
+        }
+        this._scheduled = false;
+        // what a throwing listener left
+        this._schedule();
       }
-      if (this._queueHead === this._queue.length) {
-        this._queue = [];
-        this._queueHead = 0;
-      }
-      this._scheduled = false;
     });
   }
 
