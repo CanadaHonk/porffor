@@ -3652,21 +3652,14 @@ static void porf_gc_mark_promise_body(i32 body) {
   porf_gc_mark_jsbits(*(jsbits*)(MEM + body + PORF_PROMISE_PAYLOAD));
 }
 
-static int porf_gc_has_marked_array_like_type(i32 body) {
-  return porf_gc_has_marked_type(body, ${TYPES.array});
-}
-static int porf_gc_has_marked_type_simple(i32 body, i32 type) {
-  return porf_gc_has_marked_type(body, type);
-}
-
 static int porf_gc_should_rescan_marked_body(i32 body, i32 type) {
   switch (type) {
     case ${TYPES.object}:
       return !porf_gc_has_marked_type(body, type) && porf_gc_object_shape_valid(body);
     case ${TYPES.array}:
-      return !porf_gc_has_marked_array_like_type(body) && porf_gc_array_like_shape_valid(body);
+      return !porf_gc_has_marked_type(body, type) && porf_gc_array_like_shape_valid(body);
     case ${TYPES.promise}:
-      return !porf_gc_has_marked_type_simple(body, type);
+      return !porf_gc_has_marked_type(body, type);
     case ${TYPES.__porffor_closureenv}:
     case ${TYPES.function}:
     case ${TYPES.map}:
