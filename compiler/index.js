@@ -448,7 +448,8 @@ export default (code, module = Prefs.module, opts = {}) => {
       // uws shim is c++: compiled with the units, linked with c++
       const uws = linkLibs.includes('uws') ? uwebsockets.uwsBuild(compiler.join(' '), cxx.join(' '), libs.cflags, linkLibs.includes('uws-ssl'), ccVersion + cxxVersion) : null;
       const linker = uws || adaLib ? cxx : compiler;
-      const cxxUnits = uws ? [ ...cxx, '-c', ...uws.cxxflags, ...compileOnlyArgs ].join(' ') : ccUnits;
+      // apple clang's outliner overwrites an argument with the return address in it
+      const cxxUnits = uws ? [ ...cxx, '-c', ...uws.cxxflags, ...compileOnlyArgs, ...(isClang && process.arch === 'arm64' ? [ '-mno-outline' ] : []) ].join(' ') : ccUnits;
       // the shim is the same for every program, cached per compiler and flags
       const shimObj = uws ? path.join(path.dirname(uws.archive), `porf_uws-${hashId([ cxxUnits, cxxVersion, uws.unit.c ].join('\n'))}.o`) : null;
       const shimCached = !!shimObj && fs.existsSync(shimObj);
