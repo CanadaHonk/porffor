@@ -109,8 +109,8 @@ const removeOldBuilds = root => {
       if (!isOld(dir)) continue;
       running ??= execSync('ps -axo comm=,args=', { encoding: 'utf8', maxBuffer: 1 << 28 });
       if (running.includes(`${dir}/`)) continue;
-      const lock = lockDir(dir, false);
-      if (isOld(dir)) {
+      const locked = fs.existsSync(`${dir}/.lock`), lock = lockDir(dir, false);
+      if (!locked || isOld(dir)) {
         // move it away at once for new builds
         fs.renameSync(dir, `${dir}.old`);
         fs.rmSync(`${dir}.old`, { recursive: true, force: true });
