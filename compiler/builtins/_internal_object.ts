@@ -1099,6 +1099,15 @@ export const __Porffor_object_isInextensible = (obj: any): boolean => {
   return (Porffor.IR.loadU8(obj, 4) & 0b0001) != 0;
 };
 
+// assignments to objects inheriting from a string look for its chars as properties
+export const __Porffor_string_toPrototype = (str: string): void => {
+  const len: i32 = str.length;
+  const props: any = __Porffor_object_underlying(str);
+  if (Porffor.fastOr(len == 0, __Porffor_object_find(props, '0', __Porffor_object_hash('0')) != 0)) return;
+  for (let i: i32 = 0; i < len; i++) __Porffor_object_fastAdd(props, Porffor.callThis(__Number_prototype_toString, i), str[i], 0b0100);
+  __Porffor_object_markAllSetKeys(props);
+};
+
 export const __Porffor_object_setPrototype = (obj: any, proto: any): void => {
   if (Porffor.comptime.flag`hasFunc.Proxy`) {
     if (Porffor.type(obj) == Porffor.TYPES.proxy) {
@@ -1116,6 +1125,7 @@ export const __Porffor_object_setPrototype = (obj: any, proto: any): void => {
     if (Porffor.IR.loadU8(obj, 4) & 0b0010) {
       if (Porffor.fastAnd(Porffor.IR.ptr(obj) != Porffor.IR.ptr(__Object_prototype), Porffor.IR.ptr(proto) != Porffor.IR.ptr(__Object_prototype))) indexKeysUsed = 1;
     }
+    if (Porffor.type(proto) == Porffor.TYPES.stringobject) __Porffor_string_toPrototype(proto);
     __Porffor_object_icInvalidate(obj);
     const old: i32 = Porffor.IR.loadU16(obj, 6);
     if (old != 0) {

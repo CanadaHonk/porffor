@@ -75,6 +75,7 @@ export const __Porffor_object_ownKeys = (_obj: any, kind: i32): any[] => {
 
         const index: i32 = __Porffor_array_propertyKeyIndex(key);
         if (index != -1) {
+          if (Porffor.fastAnd(taType == Porffor.TYPES.stringobject, index < denseLen)) continue;
           if (index < last) sorted = false;
           last = index;
           indices[indicesLen++] = index;
