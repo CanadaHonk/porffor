@@ -59,6 +59,9 @@ export const __ecma262_OrdinaryToPrimitive = (input: any, hint: bytestring): any
 export const __Porffor_add = (a: any, b: any): any => {
   a = __ecma262_ToPrimitive(a, 'default');
   b = __ecma262_ToPrimitive(b, 'default');
+  if (Porffor.comptime.flag`hasType.symbol`) {
+    if (Porffor.fastOr(Porffor.type(a) == Porffor.TYPES.symbol, Porffor.type(b) == Porffor.TYPES.symbol)) throw new TypeError('Cannot convert a Symbol value to a string or number');
+  }
   return a + b;
 };
 
