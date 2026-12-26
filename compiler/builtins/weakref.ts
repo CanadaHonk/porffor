@@ -52,6 +52,8 @@ export const __FinalizationRegistry_prototype_register = function (this: any, ta
   }
 
   const cells: any[] = Porffor.IR.loadI32(this, 0);
+  // the gc only sees whole cells
+  __Porffor_array_ensure(cells, cells.length + 3);
   Porffor.array.fastPush(cells, target);
   Porffor.array.fastPush(cells, heldValue);
   Porffor.array.fastPush(cells, unregisterToken);
