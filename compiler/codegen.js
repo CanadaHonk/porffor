@@ -1953,14 +1953,14 @@ const generateSequence = (scope, decl) => {
   return generate(scope, exprs[exprs.length - 1]);
 };
 
-const generateChain = (scope, decl) => {
+const generateChain = (scope, decl, expr = x => generate(scope, x)) => {
   const label = fresh(scope);
   const res = tmp(scope, T.jsval);
   const prevLabel = scope.chainLabel, prevRes = scope.chainRes;
   scope.chainLabel = label;
   scope.chainRes = res;
 
-  const body = collect(scope, () => assign(scope, res, generate(scope, decl.expression)));
+  const body = collect(scope, () => assign(scope, res, expr(decl.expression)));
 
   scope.chainLabel = prevLabel;
   scope.chainRes = prevRes;
@@ -2345,7 +2345,7 @@ const generateCall = (scope, decl) => {
     }
   }
 
-  const member = decl.callee.expression ?? decl.callee;
+  const member = decl.callee;
   if (!decl._new && !name && member.type === 'MemberExpression' && member.object.type !== 'Super' && member.property.type !== 'PrivateIdentifier') {
     protoName = member.computed ? null : member.property.name;
     target = member.object;
@@ -2363,7 +2363,7 @@ const generateCall = (scope, decl) => {
       const targetTmp = reuseNamed(scope, runs && !unwrittenIn(target, decl.arguments[0].start, decl.arguments.at(-1).end) ? snapshot(scope, targetVal) : targetVal);
       const targetIdent = { type: 'Identifier', name: targetTmp[N_A] };
 
-      let calleeMember = (decl.callee.expression ?? decl.callee).type === 'MemberExpression' ? (decl.callee.expression ?? decl.callee) : null;
+      let calleeMember = decl.callee.type === 'MemberExpression' ? decl.callee : null;
       if (calleeMember?.optional) {
         emitIf(scope, nullish(scope, targetTmp, targetKnownType), () => {
           assign(scope, scope.chainRes, valUndefined());
@@ -2390,8 +2390,7 @@ const generateCall = (scope, decl) => {
 
       // the target is already evaluated (targetTmp), so the generic call must not evaluate it again
       const fallbackCall = !calleeMember ? { ...decl, _protoInternalCall: true }
-        : decl.callee.type === 'MemberExpression' ? { ...decl, callee: { ...calleeMember, object: targetIdent }, arguments: args, _protoInternalCall: true }
-        : { ...decl, callee: { ...decl.callee, expression: { ...calleeMember, object: targetIdent } }, arguments: args, _protoInternalCall: true };
+        : { ...decl, callee: { ...calleeMember, object: targetIdent }, arguments: args, _protoInternalCall: true };
 
       const protoBC = {};
       let typedArrayCall;
@@ -2592,13 +2591,20 @@ const generateCall = (scope, decl) => {
   }
 
   let calleeVal, thisVal = null;
-  const callee = decl.callee.expression ?? decl.callee;
+  const callee = decl.callee;
   if (!decl._new && callee.type === 'MemberExpression' && callee.object.type === 'Super') {
     thisVal = reuse(scope, generate(scope, callee.object._this));
     calleeVal = generateSuperMember(scope, callee, thisVal);
   } else if (!decl._new && callee.type === 'MemberExpression') {
     thisVal = reuseBefore(scope, generate(scope, callee.object), decl.arguments);
     calleeVal = generateMember(scope, callee, thisVal);
+  } else if (callee.type === 'ChainExpression' && callee.expression.type === 'MemberExpression') {
+    // (a?.b)() still calls with a as this
+    thisVal = tmp(scope, T.jsval);
+    calleeVal = generateChain(scope, callee, member => {
+      assign(scope, thisVal, coerceValue(generate(scope, member.object), T.jsval));
+      return generateMember(scope, member, thisVal);
+    });
   } else {
     calleeVal = generate(scope, decl.callee);
     if (!decl._new) thisVal = decl._thisArg ? reuse(scope, generate(scope, decl._thisArg)) : createThisArg(scope, decl);
