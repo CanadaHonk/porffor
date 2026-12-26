@@ -699,7 +699,7 @@ S.setTimeout = function (ms, callback) {
 S.close = function (callback) {
   if (!this._listen) {
     if (typeof callback === 'function') this.once('close', () => callback(errServerNotRunning()));
-    this.emit('close');
+    nextTick(() => this.emit('close'));
     return this;
   }
   if (typeof callback === 'function') this.once('close', callback);
