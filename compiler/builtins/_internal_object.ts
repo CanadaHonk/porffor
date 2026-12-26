@@ -751,7 +751,6 @@ let underlyingBucketsCap: i32 = 0;
 
 export const __Porffor_underlyingInsertEntry = (base: i32, index: i32): void => {
   let hash: i32 = Porffor.IR.ptr(Porffor.IR.loadJv(base, 0));
-  hash = hash >>> 3;
   hash ^= hash >>> 16;
   hash *= 0x7feb352d;
   hash ^= hash >>> 15;
@@ -797,7 +796,6 @@ export const __Porffor_object_underlyingPtr = (_obj: any): i32 => {
   if (underlyingBuckets == 0) __Porffor_underlyingRebuild();
 
   let lookupHash: i32 = Porffor.IR.ptr(_obj);
-  lookupHash = lookupHash >>> 3;
   lookupHash ^= lookupHash >>> 16;
   lookupHash *= 0x7feb352d;
   lookupHash ^= lookupHash >>> 15;
@@ -901,7 +899,6 @@ export const __Porffor_object_underlying = (_obj: any): any => {
 
     if (underlyingBuckets != 0) {
       let lookupHash: i32 = Porffor.IR.ptr(_obj);
-      lookupHash = lookupHash >>> 3;
       lookupHash ^= lookupHash >>> 16;
       lookupHash *= 0x7feb352d;
       lookupHash ^= lookupHash >>> 15;
