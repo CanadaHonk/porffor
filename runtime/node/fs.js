@@ -539,7 +539,12 @@ const copySteps = function* (src, dest, options, top) {
   }
   if (isDir && !options.recursive) throw cpError('ERR_FS_EISDIR', 'Path is a directory', EISDIR, `${src} is a directory (not copied)`, src);
   if (top) {
-    if (isDir && `${resolve(dest)}/`.startsWith(`${resolve(src)}/`)) throw cpError('ERR_FS_CP_EINVAL', 'Invalid src or dest', EINVAL, `cannot copy ${src} to a subdirectory of self ${dest}`, dest);
+    // src can be a parent of dest through links
+    for (let dir = resolve(dest); isDir && dir !== '/';) {
+      dir = dirname(dir);
+      const parent = yield cb => binding.tryStat(dir, false, cb);
+      if (parent?.ino === srcStat.ino && parent.dev === srcStat.dev) throw cpError('ERR_FS_CP_EINVAL', 'Invalid src or dest', EINVAL, `cannot copy ${src} to a subdirectory of self ${dest}`, dest);
+    }
     if (!destStat) yield cb => binding.mkdir(dirname(dest), undefined, true, cb);
   }
 
