@@ -816,16 +816,22 @@ export const __Porffor_object_forInKeys = (obj: any): any[] => {
   const out: any[] = __Object_keys(obj);
   if (!__Porffor_object_hasInheritedEnumerable(obj)) return out;
 
-  const seen: any[] = __Porffor_object_ownKeys(obj, 0b001);
+  const seen: object = {};
+  for (const key of __Porffor_object_ownKeys(obj, 0b001)) __Porffor_object_add(seen, key, __Porffor_object_hash(key), 0b1110);
   let proto: any = Porffor.object.getPrototypeWithHidden(obj, Porffor.type(obj));
   while (proto != null) {
     const keys: any[] = __Porffor_object_ownKeys(proto, 0b001);
     const enumerable: any[] = __Porffor_object_ownKeys(proto, 0b101);
+    // enumerable ones are in the same order
+    let next: i32 = 0;
     for (let i: i32 = 0; i < keys.length; i++) {
       const key: any = keys[i];
-      if (seen.includes(key)) continue;
-      Porffor.array.fastPush(seen, key);
-      if (enumerable.includes(key)) Porffor.array.fastPush(out, key);
+      const visit: boolean = next < enumerable.length && enumerable[next] === key;
+      if (visit) next++;
+      const hash: i32 = __Porffor_object_hash(key);
+      if (__Porffor_object_find(seen, key, hash) != 0) continue;
+      __Porffor_object_add(seen, key, hash, 0b1110);
+      if (visit) Porffor.array.fastPush(out, key);
     }
     proto = Porffor.object.getPrototypeWithHidden(proto, Porffor.type(proto));
   }
