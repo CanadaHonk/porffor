@@ -2569,16 +2569,24 @@ export const __Porffor_object_defineAccessor = (obj: any, key: any, get: any, se
   Porffor.IR.gcBarrierValue(obj, Porffor.TYPES.object, set);
 };
 
-export const __Porffor_object_delete = (obj: any, key: any): boolean => {
+export const __Porffor_object_deleteWith = (obj: any, key: any, strict: i32): boolean => {
   if (Porffor.IR.ptr(obj) == 0) throw new TypeError('Cannot delete property of null');
 
   const trueType: i32 = Porffor.type(obj);
   if (Porffor.comptime.flag`hasFunc.Proxy`) {
-    if (trueType == Porffor.TYPES.proxy) return __Porffor_proxy_delete(obj, ecma262.ToPropertyKey(key));
+    if (trueType == Porffor.TYPES.proxy) {
+      if (__Porffor_proxy_delete(obj, ecma262.ToPropertyKey(key))) return true;
+      if (strict) throw new TypeError('Cannot delete proxy property');
+      return false;
+    }
   }
   if (Porffor.fastAnd(trueType >= Porffor.TYPES.uint8clampedarray, trueType <= Porffor.TYPES.float64array)) {
     const n: any = __Porffor_typedArray_numericKey(ecma262.ToPropertyKey(key));
-    if (Porffor.type(n) == Porffor.TYPES.number) return !__Porffor_typedArray_validIndex(obj, n);
+    if (Porffor.type(n) == Porffor.TYPES.number) {
+      if (!__Porffor_typedArray_validIndex(obj, n)) return true;
+      if (strict) throw new TypeError('Cannot delete typed array element');
+      return false;
+    }
   }
 
   if (trueType == Porffor.TYPES.array) {
@@ -2595,7 +2603,10 @@ export const __Porffor_object_delete = (obj: any, key: any): boolean => {
   }
 
   if (Porffor.type(obj) != Porffor.TYPES.object) {
-    if (__Porffor_object_isStringType(trueType)) if (__Porffor_string_ownGet(obj, key) !== undefined) return false;
+    if (__Porffor_object_isStringType(trueType)) if (__Porffor_string_ownGet(obj, key) !== undefined) {
+      if (strict) throw new TypeError('Cannot delete non-configurable property of object');
+      return false;
+    }
     obj = __Porffor_object_underlying(obj);
     if (Porffor.type(obj) != Porffor.TYPES.object) return true;
   }
@@ -2609,6 +2620,7 @@ export const __Porffor_object_delete = (obj: any, key: any): boolean => {
   const tail: i32 = Porffor.IR.loadU16(entryPtr, 16);
   if (!(tail & 0b0010)) {
     // not configurable
+    if (strict) throw new TypeError('Cannot delete non-configurable property of object');
     return false;
   }
 
@@ -2616,58 +2628,8 @@ export const __Porffor_object_delete = (obj: any, key: any): boolean => {
   return true;
 };
 
-export const __Porffor_object_deleteStrict = (obj: any, key: any): boolean => {
-  if (Porffor.IR.ptr(obj) == 0) throw new TypeError('Cannot delete property of null');
-  if (Porffor.comptime.flag`hasFunc.Proxy`) {
-    if (Porffor.type(obj) == Porffor.TYPES.proxy) {
-      if (!__Porffor_proxy_delete(obj, ecma262.ToPropertyKey(key))) throw new TypeError('Cannot delete proxy property');
-      return true;
-    }
-  }
-
-  const trueType: i32 = Porffor.type(obj);
-  if (Porffor.fastAnd(trueType >= Porffor.TYPES.uint8clampedarray, trueType <= Porffor.TYPES.float64array)) {
-    const n: any = __Porffor_typedArray_numericKey(ecma262.ToPropertyKey(key));
-    if (Porffor.type(n) == Porffor.TYPES.number) {
-      if (!__Porffor_typedArray_validIndex(obj, n)) return true;
-      throw new TypeError('Cannot delete typed array element');
-    }
-  }
-
-  if (trueType == Porffor.TYPES.array) {
-    key = ecma262.ToPropertyKey(key);
-    const index: i32 = __Porffor_array_propertyKeyIndex(key);
-    if (index != -1) {
-      if (__Porffor_array_has(obj as any[], index)) {
-        __Porffor_array_delete(obj as any[], index);
-        return true;
-      }
-
-      if (__Porffor_object_underlyingPtr(obj) == 0) return true;
-    }
-  }
-
-  if (Porffor.type(obj) != Porffor.TYPES.object) {
-    if (__Porffor_object_isStringType(trueType)) if (__Porffor_string_ownGet(obj, key) !== undefined) throw new TypeError('Cannot delete non-configurable property of object');
-    obj = __Porffor_object_underlying(obj);
-    if (Porffor.type(obj) != Porffor.TYPES.object) return true;
-  }
-
-  const entryPtr: i32 = __Porffor_object_lookup(obj, key, __Porffor_object_hash(key));
-  if (entryPtr == 0) {
-    // not found, stop
-    return true;
-  }
-
-  const tail: i32 = Porffor.IR.loadU16(entryPtr, 16);
-  if (!(tail & 0b0010)) {
-    // not configurable
-    throw new TypeError('Cannot delete non-configurable property of object');
-  }
-
-  __Porffor_object_removeEntry(obj, entryPtr);
-  return true;
-};
+export const __Porffor_object_delete = (obj: any, key: any): boolean => __Porffor_object_deleteWith(obj, key, 0);
+export const __Porffor_object_deleteStrict = (obj: any, key: any): boolean => __Porffor_object_deleteWith(obj, key, 1);
 
 // for..in only looks for deleted keys once this changes
 let deleteCount: i32 = 0;
