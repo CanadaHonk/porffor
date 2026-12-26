@@ -2256,7 +2256,9 @@ export default (entrySource, entryFile, opts = {}) => {
       if (id.name?.startsWith('default#m') && init?.type === 'ObjectExpression') for (const p of init.properties) p._binding = p.value?.type === 'Identifier';
     }
   }
-  const isCode = x => isFunc(x) || codeIds.has(x.name) || (x.type === 'ObjectExpression' && x.properties.length > 0 && x.properties.every(shakeable));
+  // accessor descriptors are code too
+  const descriptorFlags = new Set([ 'enumerable', 'configurable' ]);
+  const isCode = x => isFunc(x) || codeIds.has(x.name) || (x.type === 'ObjectExpression' && x.properties.some(shakeable) && x.properties.every(p => shakeable(p) || descriptorFlags.has(p.key?.name)));
   const shakeable = x => x.key && !x.computed && !x.decorators?.length && (x.type === 'MethodDefinition' ? x.kind !== 'constructor' : x.type === 'Property' && (x._binding || isCode(x.value)));
   // C.prototype: defining members on it makes no instances of C, reading them or passing it on may
   const protoOf = x => x?.type === 'MemberExpression' && !x.computed && x.property.name === 'prototype' && x.object.type === 'Identifier' ? x : null;
