@@ -3735,7 +3735,8 @@ const generateAssign = (scope, decl, valueUnused = false) => {
       return newVal;
     };
 
-    if (known != null && (known & TYPE_FLAGS.length) !== 0) {
+    // only array lengths are writable, builtins write others directly
+    if (globalThis.precompile ? known != null && (known & TYPE_FLAGS.length) !== 0 : known === TYPES.array) {
       const v = storeLength(JvPtr(generate(scope, decl.left.object)), known === TYPES.array);
       return valueUnused ? valUndefined() : v;
     }
@@ -3747,8 +3748,9 @@ const generateAssign = (scope, decl, valueUnused = false) => {
       return generateAssign(scope, { ...decl, operator: '=', right: identNode(tmp(scope, T.jsval, coerceValue(generate(scope, value), T.jsval))[N_A]) }, valueUnused);
     }
     const res = tmp(scope, T.jsval);
-    emitIf(scope, Bin('!=', T.i32, Bin('&', T.i32, JvType(obj), Const(T.i32, TYPE_FLAGS.length)), Const(T.i32, 0)),
-      () => assign(scope, res, coerceValue(storeLength(JvPtr(obj), Bin('==', T.i32, JvType(obj), Const(T.i32, TYPES.array))), T.jsval)),
+    const isArray = Bin('==', T.i32, JvType(obj), Const(T.i32, TYPES.array));
+    emitIf(scope, globalThis.precompile ? Bin('!=', T.i32, Bin('&', T.i32, JvType(obj), Const(T.i32, TYPE_FLAGS.length)), Const(T.i32, 0)) : isArray,
+      () => assign(scope, res, coerceValue(storeLength(JvPtr(obj), !globalThis.precompile || isArray), T.jsval)),
       () => assign(scope, res, generate(scope, { ...decl, _internalAssign: true })));
     return valueUnused ? valUndefined() : res;
   }
