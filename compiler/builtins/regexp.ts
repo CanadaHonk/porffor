@@ -2488,8 +2488,8 @@ export const __Porffor_regex_emitNode = (node: i32, bwd: i32): void => {
   const capCount: i32 = packed >>> 16;
   const exit: i32 = __Porffor_regex_eLabel();
 
-  // max 1 is a plain fork, unless an empty-matchable optional body sets captures (needs the loop's empty check)
-  if (max == 1) if (!(min == 0 && capCount > 0 && __Porffor_regex_minLenPass(child) == 0)) {
+  // max 1 is a plain fork, unless an optional body can match empty
+  if (max == 1) if (!(min == 0 && __Porffor_regex_minLenPass(child) == 0)) {
     if (min == 0) {
       __Porffor_regex_e8(0x0b); // fork
       if (greedy == 1) {
@@ -2515,7 +2515,7 @@ export const __Porffor_regex_emitNode = (node: i32, bwd: i32): void => {
   const slot: i32 = __Porffor_regex_eCounters;
   __Porffor_regex_eCounters += 1;
   if (slot > 0xFFFF) __Porffor_regex_err('Regex parse: too many loops');
-  const useCounter: boolean = min > 0 || max != -1;
+  const useCounter: boolean = max != 1 && (min > 0 || max != -1);
   const l0: i32 = __Porffor_regex_eLabel();
 
   if (useCounter) {
@@ -2560,7 +2560,7 @@ export const __Porffor_regex_emitNode = (node: i32, bwd: i32): void => {
   } else {
     __Porffor_regex_e8(0x0e); // loopEnd: loop back unless empty
     __Porffor_regex_e16(slot);
-    __Porffor_regex_eRef(l0);
+    __Porffor_regex_eRef(max == 1 ? exit : l0);
   }
   __Porffor_regex_eBind(exit);
 };
