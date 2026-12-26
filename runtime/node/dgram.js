@@ -8,19 +8,13 @@ import {
 } from './internal/errors.js';
 import { validateFunction, validateNumber, validateObject, validateString, validateUint32 } from './internal/validators.js';
 import { isIP } from './internal/ip.js';
-import { BlockList } from './internal/blocklist.js';
+import { validateBlockList } from './internal/blocklist.js';
 import * as uv from './internal/uv.js';
 
 const UNBOUND = 0, BINDING = 1, BOUND = 2;
 const DISCONNECTED = 0, CONNECTING = 1, CONNECTED = 2;
 
 const bufferTypes = 'of type string or an instance of Buffer, TypedArray, or DataView';
-
-const validateBlockList = (options, name) => {
-  const list = options[name];
-  if (list && !(list instanceof BlockList)) throw errInvalidArgType(`options.${name}`, 'net.BlockList', list);
-  return list;
-};
 
 // literal ips of the socket's family skip dns
 const defaultLookup = (address, family, callback) => {
@@ -41,8 +35,8 @@ export function Socket(type, listener) {
   this.type = options.type;
   this._family = options.type === 'udp4' ? 4 : 6;
   this._lookup = options.lookup ?? defaultLookup;
-  this._receiveBlockList = validateBlockList(options, 'receiveBlockList');
-  this._sendBlockList = validateBlockList(options, 'sendBlockList');
+  this._receiveBlockList = validateBlockList(options.receiveBlockList, 'options.receiveBlockList');
+  this._sendBlockList = validateBlockList(options.sendBlockList, 'options.sendBlockList');
   this._handle = uv.udpNew(uv.register((kind, status, data, rinfo) => {
     if (kind !== uv.RECV || !this._handle) return;
     if (status < 0) this.emit('error', uv.uvException(status, 'recvmsg'));

@@ -164,3 +164,8 @@ export class BlockList {
     return `BlockList ${inspect({ rules: this.rules }, options)}`;
   }
 }
+
+export const validateBlockList = (list, name) => {
+  if (list && !(list instanceof BlockList)) throw errInvalidArgType(name, 'net.BlockList', list);
+  return list;
+};

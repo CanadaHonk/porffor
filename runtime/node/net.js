@@ -10,7 +10,7 @@ import {
 } from './internal/errors.js';
 import { validateNumber, validateInteger, validateInt32, validateString, validateFunction, validateAbortSignal } from './internal/validators.js';
 import { isIP, isIPv4, isIPv6 } from './internal/ip.js';
-import { SocketAddress, BlockList } from './internal/blocklist.js';
+import { SocketAddress, BlockList, validateBlockList } from './internal/blocklist.js';
 import * as uv from './internal/uv.js';
 
 export { isIP, isIPv4, isIPv6, SocketAddress, BlockList };
@@ -39,11 +39,6 @@ const openHandle = (owner, pipe, ttyFd = -1) => {
   });
   handle = ttyFd !== -1 ? uv.ttyNew(id, ttyFd) : pipe ? uv.pipeNew(id, 0) : uv.tcpNew(id);
   return handle;
-};
-
-const validateBlockList = options => {
-  if (options.blockList && !(options.blockList instanceof BlockList)) throw errInvalidArgType('options.blockList', 'net.BlockList', options.blockList);
-  return options.blockList;
 };
 
 // node's ExceptionWithHostPort
@@ -88,7 +83,7 @@ export function Socket(options) {
   this.timeout = undefined;
   this.server = null;
   this._server = null;
-  this.blockList = validateBlockList(options);
+  this.blockList = validateBlockList(options.blockList, 'options.blockList');
 
   Duplex.call(this, { ...options, allowHalfOpen: !!options.allowHalfOpen, emitClose: false, autoDestroy: true, decodeStrings: false });
 
@@ -579,7 +574,7 @@ export function Server(options, listener) {
   this.keepAlive = !!options.keepAlive;
   this.keepAliveInitialDelay = options.keepAliveInitialDelay > 0 ? ~~(options.keepAliveInitialDelay / 1000) : 0;
   this.highWaterMark = options.highWaterMark;
-  this.blockList = validateBlockList(options);
+  this.blockList = validateBlockList(options.blockList, 'options.blockList');
 }
 Object.setPrototypeOf(Server.prototype, EventEmitter.prototype);
 Object.setPrototypeOf(Server, EventEmitter);
