@@ -806,7 +806,7 @@ const writeFilePromise = async (path, data, options) => {
   return promise(cb => writeFile(fdOf(path), data, options, cb));
 };
 
-export const promises = {
+export const promises = /* @__PURE__ */ (() => ({
   access: promisify(access),
   appendFile: (path, data, options) => writeFilePromise(path, data, appendOptions(options)),
   chmod: promisify(chmod),
@@ -844,7 +844,7 @@ export const promises = {
   lutimes: promisify(lutimes),
   utimes: promisify(utimes),
   writeFile: writeFilePromise
-};
+}))();
 
 export default {
   access, accessSync, appendFile, appendFileSync, chmod, chmodSync, chown, chownSync, close, closeSync, constants, copyFile, copyFileSync, cp, cpSync,
