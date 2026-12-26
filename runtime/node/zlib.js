@@ -236,11 +236,14 @@ static const porf_z_engine porf_z_zstd_enc = { porf_z_zstd_enc_start, porf_z_zst
 static void porf_z_zstd_dec_start(porf_z *s) {
   s->state = ZSTD_createDCtx();
   ZSTD_DCtx_loadDictionary(s->state, s->dict, s->dict_len);
+  // no input isn't a finished frame
+  s->result = 1;
 }
 
 static void porf_z_zstd_dec_reset(porf_z *s) {
   ZSTD_DCtx_reset(s->state, ZSTD_reset_session_only);
   s->ended = 0;
+  s->result = 1;
 }
 
 static void porf_z_zstd_dec_run(porf_z *s) {
