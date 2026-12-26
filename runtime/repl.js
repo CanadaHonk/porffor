@@ -81,7 +81,8 @@ ${current}` : current;
 };
 
 // readline over node:repl so the selfhosted binary has it too, history newest first like node's
-const historyFile = `${process.env.HOME}/.cache/porffor/repl_history`;
+const cacheDir = `${process.env.HOME}/.cache/porffor`, historyFile = `${cacheDir}/repl_history`;
+fs.mkdirSync(cacheDir, { recursive: true });
 const rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: '> ', historySize: 1000 });
 rl.history = fs.existsSync(historyFile) ? fs.readFileSync(historyFile, 'utf8').split('\n').filter(Boolean) : [];
 rl.on('line', line => {
