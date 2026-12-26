@@ -323,7 +323,7 @@ if (process.env.PORFFOR_WORKER) {
   const channel = setupChannel(parent, handle, 'json');
 
   parentPort = new MessagePort();
-  parentPort._peer = { post: (value, ports) => link.send('NODE_WORKER_MSG', value, ports), close: () => {} };
+  parentPort._peer = { post: (value, ports) => link.send('NODE_WORKER_MSG', value, ports), close: () => channel.unref() };
   parentPort.on('newListener', name => {
     if (name === 'message') channel.refCounted();
   });
