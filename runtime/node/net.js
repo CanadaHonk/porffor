@@ -295,7 +295,7 @@ const connectAll = (socket, addresses, port, localAddress, localPort, attemptTim
     }
     if (attempt) {
       uv.close(socket._handle);
-      socket._handle = null;
+      socket._handle = socket._connectAttempt = null;
     }
     const { address, family } = addresses[errors.length];
     if (socket.blockList?.check(address, `ipv${family}`)) {
