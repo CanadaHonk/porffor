@@ -14,6 +14,8 @@ export const __WeakMap_prototype_get = function (this: WeakMap, key: any) {
 export const __WeakMap_prototype_set = function (this: WeakMap, key: any, value: any) {
   if (!Porffor.object.isObjectOrSymbol(key)) throw new TypeError('Value in WeakMap needs to be an object or symbol');
 
+  // growing can collect
+  Porffor.IR.gcBarrier(this, Porffor.TYPES.weakmap);
   __Porffor_hashtableSet(this, key, value);
   // minor gcs rescan from the lowest written entry
   const index: i32 = __Porffor_hashtableLookup(this, key);

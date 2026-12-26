@@ -7,6 +7,8 @@ export const __WeakSet_prototype_has = function (this: WeakSet, value: any) {
 export const __WeakSet_prototype_add = function (this: WeakSet, value: any) {
   if (!Porffor.object.isObjectOrSymbol(value)) throw new TypeError('Value in WeakSet needs to be an object or symbol');
 
+  // growing can collect
+  Porffor.IR.gcBarrier(this, Porffor.TYPES.weakset);
   __Porffor_hashtableSet(this, value, undefined);
   // minor gcs rescan from the lowest written entry
   const index: i32 = __Porffor_hashtableLookup(this, value);
