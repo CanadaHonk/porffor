@@ -282,6 +282,8 @@ const bodyBytes = body => body === null ? new Uint8Array(0) : typeof body === 's
 // the whole body once, a stream read to its end first
 // a fetched body read whole skips the web stream
 const readSource = (source, toError) => new Promise((resolve, reject) => {
+  // failed before it was read
+  if (source.destroyed) return reject(toError(source.errored));
   const chunks = [];
   source.on('data', chunk => chunks.push(chunk));
   source.on('end', () => resolve(concatBytes(chunks)));
