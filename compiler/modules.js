@@ -2394,7 +2394,7 @@ export default (entrySource, entryFile, opts = {}) => {
       if (root.type === 'Identifier' && !e.left.computed && !isLiveName(e.left.property.name)) return wait(waitingNames, e.left.property.name, { node: x, unit });
     }
     const target = e?.type === 'CallExpression' && e.callee.type === 'MemberExpression' && e.callee.object.name === 'Object' &&
-      [ 'defineProperty', 'defineProperties', 'setPrototypeOf', 'assign' ].includes(e.callee.property.name) && e.arguments.every(a => pure(a, src)) ? (protoOf(e.arguments[0])?.object ?? e.arguments[0])?.name : null;
+      [ 'defineProperty', 'defineProperties', 'setPrototypeOf', 'assign' ].includes(e.callee.property.name) && e.arguments.every(a => pure(a, src) || protoOf(a)) ? (protoOf(e.arguments[0])?.object ?? e.arguments[0])?.name : null;
     if (target?.includes('#m') && !liveIds.has(target)) return wait(waitingIds, target, { node: x, unit });
 
     x._dead = false;
