@@ -278,13 +278,18 @@ export const __JSON_stringify = (value: any, replacer: any, space: any) => {
   if (Porffor.type(replacer) != Porffor.TYPES.function) {
     if (Array.isArray(replacer)) {
       keys = Porffor.array.new(0);
+      const seen: object = {};
       const len: number = __Porffor_array_lengthOf(replacer);
       for (let i: number = 0; i < len; i++) {
         const x: any = __Porffor_array_get(replacer, i);
         let k: any = undefined;
         if (Porffor.fastOr((Porffor.type(x) | 0b10000000) == Porffor.TYPES.bytestring, Porffor.type(x) == Porffor.TYPES.number,
           Porffor.type(x) == Porffor.TYPES.stringobject, Porffor.type(x) == Porffor.TYPES.numberobject)) k = ecma262.ToString(x);
-        if (k !== undefined && !keys.includes(k)) Porffor.array.fastPush(keys, k);
+        if (k === undefined) continue;
+        const hash: i32 = __Porffor_object_hash(k);
+        if (__Porffor_object_find(seen, k, hash) != 0) continue;
+        __Porffor_object_add(seen, k, hash, 0b1110);
+        Porffor.array.fastPush(keys, k);
       }
     }
     replacer = undefined;
