@@ -1353,7 +1353,6 @@ export default (entrySource, entryFile, opts = {}) => {
   const rename = (mod, map, imported) => {
     const scopes = [];
     const shadowed = name => scopes.some(s => s.has(name));
-    const firstRef = new Map();
     // what an esm module imports, which stays evaluated before it even if it also requires it
     const importDeps = mod.esm ? new Set(mod.deps) : null;
     // cjs using node's module system (past its module/exports decls) requires through it
@@ -1453,7 +1452,6 @@ export default (entrySource, entryFile, opts = {}) => {
           }
           const to = map.get(node.name);
           if (to === undefined) return node;
-          if (node.start < (firstRef.get(node.name) ?? Infinity)) firstRef.set(node.name, node.start);
           if (typeof to === 'string') { node.name = to; return node; }
           if (to.ns) { node.name = nsName(to.ns); return node; }
           return to;
@@ -1632,7 +1630,6 @@ export default (entrySource, entryFile, opts = {}) => {
           return walkKeys(node);
       }
     };
-    const classes = mod.body.filter(x => x.type === 'ClassDeclaration').map(x => [ x, x.id.name ]);
     const createRequire = new Set(mod.imports.filter(isCreateRequire).map(x => x.local));
     const dynamicRequire = mod.esm && mod.imports.some(x => x.spec === 'module' || x.spec === 'node:module') && requiresDynamically(mod.body, createdRequires(mod.body, createRequire, new Set()));
     for (let i = 0; i < mod.body.length; i++) mod.body[i] = walk(mod.body[i]);
@@ -1640,14 +1637,6 @@ export default (entrySource, entryFile, opts = {}) => {
     if (mod.requireUsed || dynamicRequire) {
       for (const x of askedBuiltins(mod.body, runtime)) dep(mod, { source: literal(x) }, true, 'required');
       requireCandidates(mod);
-    }
-
-    // classes used before their declaration become hoisted vars
-    for (const [ decl, name ] of classes) {
-      if (!(firstRef.get(name) < decl.start)) continue;
-      const x = varDecl('var', decl.id.name, { ...decl, type: 'ClassExpression' });
-      x._class = true;
-      mod.body[mod.body.indexOf(decl)] = x;
     }
   };
 
@@ -2036,7 +2025,7 @@ export default (entrySource, entryFile, opts = {}) => {
       if (!changed.has(x.id.name)) { settled.add(x.id.name); classes.add(x.id.name); }
       return true;
     }
-    if (x.type !== 'VariableDeclaration' || x.kind !== 'const' && x.kind !== 'let' && !x._class) return false;
+    if (x.type !== 'VariableDeclaration' || x.kind !== 'const' && x.kind !== 'let') return false;
     for (const d of x.declarations) if (d.id.type !== 'Identifier' || !d.init || !settles(d.init)) return false;
     if (x.kind !== 'let') for (const d of x.declarations) if (!changed.has(d.id.name)) {
       settled.add(d.id.name);

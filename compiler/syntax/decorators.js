@@ -34,6 +34,7 @@ function $$apply(decorators, kind, value, name, access, metadata, extra, place) 
       if (set !== undefined) value.set = $$fn(set);
       if (init !== undefined) inits.unshift($$fn(init));
     } else if (kind === 'field') inits.unshift($$fn(r));
+      else if (kind === 'class') { if (!__ecma262_IsConstructor(r)) throw new TypeError('Class decorators must return a constructor'); value = r; }
       else value = $$fn(r);
   }
   return kind === 'field' || accessor ? inits : value;
@@ -156,7 +157,7 @@ const lower = node => {
     ...block(`${md} = $$metadata(this); ${xs} = []; ${xi} = []; ${xc} = [];`),
     ...(cd && waiting.length ? waiting.map(expression => ({ type: 'ExpressionStatement', expression })) : waiting.map(expression => ({ type: 'ExpressionStatement', expression }))),
     ...groups.flat(),
-    ...(cd ? block(`const c = $$apply(${cd}, 'class', this, ${name}, null, ${md}, ${xc}, 0); if (!c.prototype && !Object.hasOwn(c, 'prototype')) throw new TypeError('Class decorators must return a constructor'); $$meta(c, ${md}); return c;`) : block(`$$meta(this, ${md}); return this;`))
+    ...(cd ? block(`const c = $$apply(${cd}, 'class', this, ${name}, null, ${md}, ${xc}, 0); $$meta(c, ${md}); return c;`) : block(`$$meta(this, ${md}); return this;`))
   ];
   node.body.body = [ ...(any ? first : []), ...out, ...(cd ? [ { type: 'RunBlock', static: true, body: block(`$$extra(${xc}, this);`) } ] : []) ];
   node.decorators = [];
