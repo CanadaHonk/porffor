@@ -1,9 +1,11 @@
 export const TYPE_FLAGS = {
+  __proto__: null,
   parity:    0b10000000,
   length:    0b01000000,
 };
 
 export const TYPES = {
+  __proto__: null,
   undefined: 0x00,
   number: 0x01,
   boolean: 0x02,
@@ -15,6 +17,7 @@ export const TYPES = {
 };
 
 export const TYPE_NAMES = {
+  __proto__: null,
   [TYPES.number]: 'Number',
   [TYPES.boolean]: 'Boolean',
   [TYPES.string]: 'String',
@@ -85,3 +88,6 @@ export const ITERATOR_TYPES = [ 'IteratorHelper', 'WrapForValidIterator', 'Array
 
 // a string built by obj[key] += s, held only by dictionary objects (see porf_rope_append)
 registerInternalType('__Porffor_Rope');
+
+// laid out at compile time (see emit/layout.js)
+registerInternalType('__Porffor_Typed');

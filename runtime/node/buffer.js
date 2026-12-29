@@ -37,6 +37,7 @@ const encodingOps = {
 };
 
 const getEncodingOps = encoding => {
+  if (encoding === 'utf8') return encodingOps.utf8;
   encoding += '';
   return encoding === '' ? undefined : encodingOps[normalizeEncoding(encoding)];
 };

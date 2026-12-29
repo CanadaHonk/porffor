@@ -568,7 +568,7 @@ const compileSelfhost = async opts => {
     const profdata = llvmProfdataCommand(cc);
     await runCompileStep('merged PGO profile', profdata[0], [ ...profdata.slice(1), 'merge', '-o', pgoProfile, pgoRaw ]);
     await runCompileStep('compiled selfhost binary (pgo)', nodePorf[0],
-      nativeArgs(porf, opts.O, true), { env: ccEnv([ `-fprofile-instr-use=${pgoProfile}`, '-mllvm', '-force-attribute=porf_strict_eq:noinline' ]) });
+      [ ...nativeArgs(porf, opts.O, true), `--pgo-use=${pgoProfile}` ], { env: ccEnv([ '-mllvm', '-force-attribute=porf_strict_eq:noinline' ]) });
   } else {
     await runCompileStep('compiled selfhost binary', nodePorf[0], nativeArgs(porf, opts.O, false), { env: ccEnv([]) });
   }
@@ -728,7 +728,7 @@ const ratioColor = ratio => ratio <= 1 ? green : ratio <= 1.5 ? yellow : red;
 const benchRatio = ratio => ratio == null ? dim('–') : ratioColor(ratio)(`${ratio.toFixed(2)}×`);
 const compilerProfilePhases = [
   [ 'parsed', 'parse' ],
-  [ 'generated IR', 'codegen' ],
+  [ 'compiled JS', 'codegen' ],
   [ 'rendered C', 'render' ]
 ];
 const spinnerFrames = [ '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏' ];

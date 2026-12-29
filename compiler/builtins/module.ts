@@ -1,5 +1,3 @@
-// @porf --closures
-
 // non-extensible mirror of the exports so proxy invariants hold
 export const __Porffor_module_namespace = (names: any[], getters: object, evaluate: any): any => {
   const deferred: boolean = evaluate !== undefined;
@@ -77,7 +75,13 @@ export const __Porffor_module_namespace = (names: any[], getters: object, evalua
     return out;
   };
 
-  return new Proxy(target, handler);
+  const proxy: any = new Proxy(target, handler);
+  if (!deferred) {
+    __Porffor_object_setPrototype(getters, null);
+    const record: any[] = Porffor.as(proxy, Porffor.TYPES.array);
+    Porffor.array.fastPush(record, getters);
+  }
+  return proxy;
 };
 
 export const __Porffor_module_resolve = (dir: any, spec: any): any => {

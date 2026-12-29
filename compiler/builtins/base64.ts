@@ -64,11 +64,11 @@ export const atob = (input: bytestring): bytestring => {
 
     Porffor.IR.storeU8(j++, 4, chr1);
 
-    if (enc3 != 64) {
+    if (Porffor.fastAnd(enc3 != 64, enc3 != -1)) {
       Porffor.IR.storeU8(j++, 4, chr2);
     }
 
-    if (enc4 != 64) {
+    if (Porffor.fastAnd(enc4 != 64, enc4 != -1)) {
       Porffor.IR.storeU8(j++, 4, chr3);
     }
   }

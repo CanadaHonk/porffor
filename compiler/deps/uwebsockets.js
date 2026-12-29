@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { hashId } from './modules.js';
+import { hashId } from '../modules.js';
 // embedded, the selfhosted compiler has no source tree to read them from
 import removeDefault404 from './uwebsockets/0001-remove-default-404.patch' with { type: 'text' };
 import shortenErrors from './uwebsockets/0002-shorten-uws-errors.patch' with { type: 'text' };
@@ -36,7 +36,8 @@ const cacheRoot = path.join(os.homedir(), '.cache', 'porffor', 'deps');
 // fetched once into the cache: filled aside, then moved in
 export const cachedDep = (name, files, fill) => {
   const dir = path.join(cacheRoot, name);
-  if (files.every(x => fs.existsSync(path.join(dir, x)))) return dir;
+  const there = () => files.every(x => fs.existsSync(path.join(dir, x)));
+  if (there()) return dir;
 
   fs.mkdirSync(cacheRoot, { recursive: true });
   const tempDir = `${dir}.${process.pid}`;
@@ -44,8 +45,13 @@ export const cachedDep = (name, files, fill) => {
   fs.mkdirSync(tempDir, { recursive: true });
   try {
     fill(tempDir);
+    // another build filled it meanwhile
+    if (there()) { fs.rmSync(tempDir, { recursive: true, force: true }); return dir; }
     fs.rmSync(dir, { recursive: true, force: true });
-    fs.renameSync(tempDir, dir);
+    try { fs.renameSync(tempDir, dir); } catch (error) {
+      if (!there()) throw error;
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   } catch (error) {
     fs.rmSync(tempDir, { recursive: true, force: true });
     throw new Error(error?.stderr?.toString?.().trim?.() || error?.stdout?.toString?.().trim?.() || `failed to fetch ${name}`);

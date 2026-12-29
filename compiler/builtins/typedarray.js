@@ -1,4 +1,4 @@
-export default async () => {
+export default () => {
   // typedarray layout: length (i32, -1 if dynamic), dataPtr (i32, buffer + 4 + byteOffset), byteOffset (i32), fixed length (i32, -1 if length-tracking)
 
   const ctors = [ 'Uint8Clamped', 'Uint8', 'Int8', 'Uint16', 'Int16', 'Uint32', 'Int32', 'BigUint64', 'BigInt64', 'Float16', 'Float32', 'Float64' ];
@@ -78,10 +78,64 @@ export const __Porffor_typedArray_validIndex = (ta: any, n: number): boolean => 
   return Porffor.fastAnd(n >= 0, n < __Porffor_typedArray_length(ta));
 };
 
-export const __Porffor_typedArray_getIndex = (ta: any, n: number): any => ta[n];
+// length -1: length-tracking
+export const __Porffor_typedArray_getIndex = (ta: any, n: number): any => {
+  const i: i32 = n;
+  let len: i32 = Porffor.IR.loadI32(ta, 0);
+  if (len == -1) len = __Porffor_typedArray_length(ta);
+  if (Porffor.fastOr(i < 0, i >= len, n !== i)) return undefined;
+  const data: i32 = Porffor.IR.loadI32(ta, 4);
+  switch (Porffor.type(ta)) {
+    case Porffor.TYPES.uint8array: return Porffor.IR.loadU8(data + i, 4);
+    case Porffor.TYPES.uint8clampedarray: return Porffor.IR.loadU8(data + i, 4);
+    case Porffor.TYPES.int8array: return Porffor.IR.loadI8(data + i, 4);
+    case Porffor.TYPES.uint16array: return Porffor.IR.loadU16(data + i * 2, 4);
+    case Porffor.TYPES.int16array: return Porffor.IR.loadI16(data + i * 2, 4);
+    case Porffor.TYPES.uint32array: return Porffor.IR.loadU32(data + i * 4, 4) as u32;
+    case Porffor.TYPES.int32array: return Porffor.IR.loadI32(data + i * 4, 4);
+    case Porffor.TYPES.float16array: return __Porffor_dataview_f16ToF64(Porffor.IR.loadU16(data + i * 2, 4));
+    case Porffor.TYPES.float32array: return Porffor.IR.loadF32(data + i * 4, 4);
+    case Porffor.TYPES.float64array: return Porffor.IR.loadF64(data + i * 8, 4);
+    case Porffor.TYPES.bigint64array: return __Porffor_bigint_fromS64(Porffor.IR.loadI64(data + i * 8, 4));
+    case Porffor.TYPES.biguint64array: return __Porffor_bigint_fromU64(Porffor.IR.loadU64(data + i * 8, 4));
+  }
+};
 
 export const __Porffor_typedArray_setIndex = (ta: any, n: number, value: any): any => {
-  ta[n] = value;
+  const type: i32 = Porffor.type(ta);
+  // converting can run anything
+  let num: f64 = 0;
+  let big: any = undefined;
+  let isBig: boolean = false;
+  if (Porffor.comptime.flag\`hasType.bigint64array\`) if (type == Porffor.TYPES.bigint64array) isBig = true;
+  if (Porffor.comptime.flag\`hasType.biguint64array\`) if (type == Porffor.TYPES.biguint64array) isBig = true;
+  if (isBig) big = __ecma262_ToBigInt(value);
+    else num = __ecma262_ToNumber(value);
+
+  const i: i32 = n;
+  let len: i32 = Porffor.IR.loadI32(ta, 0);
+  if (len == -1) len = __Porffor_typedArray_writeLength(ta);
+  if (Porffor.fastOr(i < 0, i >= len, n !== i)) return value;
+  const data: i32 = Porffor.IR.loadI32(ta, 4);
+  switch (Porffor.type(ta)) {
+    case Porffor.TYPES.uint8array: Porffor.IR.storeI8(data + i, 4, num | 0); break;
+    case Porffor.TYPES.uint8clampedarray:
+      if (num > 255) num = 255;
+      if (!(num > 0)) num = 0;
+      Porffor.c\`\${num} = nearbyint(\${num});\`;
+      Porffor.IR.storeI8(data + i, 4, num);
+      break;
+    case Porffor.TYPES.int8array: Porffor.IR.storeI8(data + i, 4, num | 0); break;
+    case Porffor.TYPES.uint16array: Porffor.IR.storeI16(data + i * 2, 4, num | 0); break;
+    case Porffor.TYPES.int16array: Porffor.IR.storeI16(data + i * 2, 4, num | 0); break;
+    case Porffor.TYPES.uint32array: Porffor.IR.storeI32(data + i * 4, 4, num | 0); break;
+    case Porffor.TYPES.int32array: Porffor.IR.storeI32(data + i * 4, 4, num | 0); break;
+    case Porffor.TYPES.float16array: Porffor.IR.storeI16(data + i * 2, 4, __Porffor_dataview_f64ToF16(num)); break;
+    case Porffor.TYPES.float32array: Porffor.IR.storeF32(data + i * 4, 4, num); break;
+    case Porffor.TYPES.float64array: Porffor.IR.storeF64(data + i * 8, 4, num); break;
+    case Porffor.TYPES.bigint64array: Porffor.IR.storeI64(data + i * 8, 4, __Porffor_bigint_toI64(big)); break;
+    case Porffor.TYPES.biguint64array: Porffor.IR.storeI64(data + i * 8, 4, __Porffor_bigint_toI64(big)); break;
+  }
   return value;
 };
 
@@ -272,19 +326,23 @@ export const __Porffor_typedArray_isIntrinsic = (t: i32, C: any): boolean => {`;
   return false;
 };
 
-// types whose species is their intrinsic constructor, valid for one ic epoch
-let speciesTypes: i32 = 0;
-let speciesEpoch: i32 = -1;
 // set by the intrinsic @@species getter, other getters and data properties are never cached
 let speciesIntrinsic: boolean = false;
 
+export const __Porffor_typedArray_view = (t: i32, bufferPtr: i32, offset: i32, length: i32): any => {
+  let ta: i32 = 0;
+  Porffor.c\`\${ta} = (i32)porf_alloc(16, (u32)\${t});\`;
+  Porffor.IR.storeI32(ta, 0, length);
+  Porffor.IR.storeI32(ta, 4, bufferPtr + 4 + offset);
+  Porffor.IR.storeI32(ta, 8, offset);
+  Porffor.IR.storeI32(ta, 12, length);
+  return Porffor.as(ta, t);
+};
+
 export const __Porffor_typedArray_speciesCreate = (exemplar: any, a: any, b: any, c: any): any => {
   const t: i32 = Porffor.type(exemplar);
-  const bit: i32 = 1 << (t - Porffor.TYPES.uint8clampedarray);
   const plain: boolean = __Porffor_object_underlyingPtr(exemplar) == 0;
-  // the epoch misses plain writes to constructor, so that is still read
-  if (Porffor.fastAnd(plain, speciesEpoch == __Porffor_object_icEpoch(), (speciesTypes & bit) != 0))
-    if (__Porffor_typedArray_isIntrinsic(t, exemplar.constructor)) return __Porffor_typedArray_construct(t, a, b, c);
+  if (Porffor.fastAnd(plain, __Porffor_object_speciesKnown(t))) return __Porffor_typedArray_construct(t, a, b, c);
 
   const C: any = exemplar.constructor;
   let S: any = undefined;
@@ -299,9 +357,7 @@ export const __Porffor_typedArray_speciesCreate = (exemplar: any, a: any, b: any
     __Porffor_object_icFlagProto(__Porffor_object_getHiddenPrototype(t));
     __Porffor_object_icFlagProto(__Porffor_object_underlying(C));
     __Porffor_object_icFlagProto(__Porffor_object_underlying(TypedArray));
-    if (speciesEpoch != __Porffor_object_icEpoch()) speciesTypes = 0;
-    speciesTypes |= bit;
-    speciesEpoch = __Porffor_object_icEpoch();
+    __Porffor_object_speciesStore(t, C);
     return __Porffor_typedArray_construct(t, a, b, c);
   }
   if (!ecma262.IsConstructor(S)) throw new TypeError('Typed array species is not a constructor');
@@ -319,13 +375,13 @@ export const __Porffor_typedArray_speciesCreate = (exemplar: any, a: any, b: any
 
 // 23.2.1.1 %TypedArray% ()
 // https://tc39.es/ecma262/#sec-%typedarray%
-export const TypedArray = function () {
+export const TypedArray = function (): never {
   throw new TypeError('Abstract class TypedArray not directly constructable');
 };
 
 // 23.2.2.1 %TypedArray%.from (source [, mapfn [, thisArg]])
 // https://tc39.es/ecma262/#sec-%typedarray%.from
-export const __TypedArray_from = function (this: any, source: any, mapFn: any = undefined, thisArg: any = undefined) {
+export const __TypedArray_from = function (this: any, source: any, mapFn: any = undefined, thisArg: any = undefined): object {
   const C: any = this;
   if (!ecma262.IsConstructor(C)) throw new TypeError('TypedArray.from called on non-constructor');
 
@@ -356,7 +412,7 @@ export const __TypedArray_Symbol_species$get = function (this: any): any {
 
 // 23.2.2.2 %TypedArray%.of (...items)
 // https://tc39.es/ecma262/#sec-%typedarray%.of
-export const __TypedArray_of = function (this: any, ...items: any[]) {
+export const __TypedArray_of = function (this: any, ...items: any[]): object {
   const C: any = this;
   if (!ecma262.IsConstructor(C)) throw new TypeError('TypedArray.of called on non-constructor');
 
@@ -381,29 +437,29 @@ export const __TypedArray_prototype_buffer$get = function (this: any): ArrayBuff
   return buffer as ArrayBuffer;
 };
 
-export const __TypedArray_prototype_byteLength$get = function (this: any) {
+export const __TypedArray_prototype_byteLength$get = function (this: any): u31 {
   __Porffor_typedArray_check(this);
   return __Porffor_typedArray_length(this) * __Porffor_typedArray_bpe(Porffor.type(this));
 };
 
-export const __TypedArray_prototype_byteOffset$get = function (this: any) {
+export const __TypedArray_prototype_byteOffset$get = function (this: any): u31 {
   __Porffor_typedArray_check(this);
   if (__Porffor_typedArray_lengthOrOOB(this) < 0) return 0;
   return Porffor.IR.loadI32(this, 8);
 };
 
-export const __TypedArray_prototype_length$get = function (this: any) {
+export const __TypedArray_prototype_length$get = function (this: any): u31 {
   __Porffor_typedArray_check(this);
   return __Porffor_typedArray_length(this);
 };
 
-export const __TypedArray_prototype_Symbol_toStringTag$get = function (this: any): any {
+export const __TypedArray_prototype_Symbol_toStringTag$get = function (this: any): undefined | ${ctors.map(x => `'${x}Array'`).join(' | ')} {
   const t: i32 = Porffor.type(this);
   if (Porffor.fastOr(t < Porffor.TYPES.uint8clampedarray, t > Porffor.TYPES.float64array)) return undefined;
   return Porffor.typeName(t);
 };
 
-export const __TypedArray_prototype_at = function (this: any, index: any) {
+export const __TypedArray_prototype_at = function (this: any, index: any): this[number] | undefined {
   const len: i32 = __Porffor_typedArray_validate(this);
   const rel: number = ecma262.ToIntegerOrInfinity(index);
   const k: number = rel >= 0 ? rel : len + rel;
@@ -414,7 +470,7 @@ export const __TypedArray_prototype_at = function (this: any, index: any) {
   return this[i];
 };
 
-export const __TypedArray_prototype_copyWithin = function (this: any, target: any, start: any, end: any = undefined) {
+export const __TypedArray_prototype_copyWithin = function (this: any, target: any, start: any, end: any = undefined): this {
   const len: i32 = __Porffor_typedArray_validateWrite(this);
   const to: i32 = __Porffor_typedArray_relIndex(target, len);
   const from: i32 = __Porffor_typedArray_relIndex(start, len);
@@ -438,12 +494,12 @@ export const __TypedArray_prototype_copyWithin = function (this: any, target: an
   return this;
 };
 
-export const __TypedArray_prototype_entries = function (this: any) {
+export const __TypedArray_prototype_entries = function (this: any): __Porffor_ArrayIterator {
   __Porffor_typedArray_validate(this);
   return __Porffor_ArrayIterator_new(this, 3);
 };
 
-export const __TypedArray_prototype_every = function (this: any, callbackFn: any, thisArg: any = undefined) {
+export const __TypedArray_prototype_every = function (this: any, callbackFn: any, thisArg: any = undefined): boolean {
   const len: i32 = __Porffor_typedArray_validate(this);
   if (Porffor.type(callbackFn) != Porffor.TYPES.function) throw new TypeError('Callback must be a function');
 
@@ -454,7 +510,7 @@ export const __TypedArray_prototype_every = function (this: any, callbackFn: any
   return true;
 };
 
-export const __TypedArray_prototype_fill = function (this: any, value: any, start: any = undefined, end: any = undefined) {
+export const __TypedArray_prototype_fill = function (this: any, value: any, start: any = undefined, end: any = undefined): this {
   const len: i32 = __Porffor_typedArray_validateWrite(this);
   const v: any = __Porffor_typedArray_coerce(Porffor.type(this), value);
   const k: i32 = __Porffor_typedArray_relIndex(start, len);
@@ -477,7 +533,7 @@ export const __TypedArray_prototype_fill = function (this: any, value: any, star
   return this;
 };
 
-export const __TypedArray_prototype_filter = function (this: any, callbackFn: any, thisArg: any = undefined) {
+export const __TypedArray_prototype_filter = function (this: any, callbackFn: any, thisArg: any = undefined): object {
   const len: i32 = __Porffor_typedArray_validate(this);
   if (Porffor.type(callbackFn) != Porffor.TYPES.function) throw new TypeError('Callback must be a function');
 
@@ -493,7 +549,7 @@ export const __TypedArray_prototype_filter = function (this: any, callbackFn: an
   return A;
 };
 
-export const __TypedArray_prototype_find = function (this: any, callbackFn: any, thisArg: any = undefined) {
+export const __TypedArray_prototype_find = function (this: any, callbackFn: any, thisArg: any = undefined): this[number] | undefined {
   const len: i32 = __Porffor_typedArray_validate(this);
   if (Porffor.type(callbackFn) != Porffor.TYPES.function) throw new TypeError('Callback must be a function');
 
@@ -503,7 +559,7 @@ export const __TypedArray_prototype_find = function (this: any, callbackFn: any,
   }
 };
 
-export const __TypedArray_prototype_findIndex = function (this: any, callbackFn: any, thisArg: any = undefined) {
+export const __TypedArray_prototype_findIndex = function (this: any, callbackFn: any, thisArg: any = undefined): -1 | u31 {
   const len: i32 = __Porffor_typedArray_validate(this);
   if (Porffor.type(callbackFn) != Porffor.TYPES.function) throw new TypeError('Callback must be a function');
 
@@ -514,7 +570,7 @@ export const __TypedArray_prototype_findIndex = function (this: any, callbackFn:
   return -1;
 };
 
-export const __TypedArray_prototype_findLast = function (this: any, callbackFn: any, thisArg: any = undefined) {
+export const __TypedArray_prototype_findLast = function (this: any, callbackFn: any, thisArg: any = undefined): this[number] | undefined {
   const len: i32 = __Porffor_typedArray_validate(this);
   if (Porffor.type(callbackFn) != Porffor.TYPES.function) throw new TypeError('Callback must be a function');
 
@@ -525,7 +581,7 @@ export const __TypedArray_prototype_findLast = function (this: any, callbackFn: 
   }
 };
 
-export const __TypedArray_prototype_findLastIndex = function (this: any, callbackFn: any, thisArg: any = undefined) {
+export const __TypedArray_prototype_findLastIndex = function (this: any, callbackFn: any, thisArg: any = undefined): -1 | u31 {
   const len: i32 = __Porffor_typedArray_validate(this);
   if (Porffor.type(callbackFn) != Porffor.TYPES.function) throw new TypeError('Callback must be a function');
 
@@ -537,14 +593,14 @@ export const __TypedArray_prototype_findLastIndex = function (this: any, callbac
   return -1;
 };
 
-export const __TypedArray_prototype_forEach = function (this: any, callbackFn: any, thisArg: any = undefined) {
+export const __TypedArray_prototype_forEach = function (this: any, callbackFn: any, thisArg: any = undefined): void {
   const len: i32 = __Porffor_typedArray_validate(this);
   if (Porffor.type(callbackFn) != Porffor.TYPES.function) throw new TypeError('Callback must be a function');
 
   for (let k: i32 = 0; k < len; k++) Porffor.callThis(callbackFn, thisArg, this[k], k, this);
 };
 
-export const __TypedArray_prototype_includes = function (this: any, searchElement: any, fromIndex: any = undefined) {
+export const __TypedArray_prototype_includes = function (this: any, searchElement: any, fromIndex: any = undefined): boolean {
   const len: i32 = __Porffor_typedArray_validate(this);
   if (len == 0) return false;
 
@@ -565,7 +621,7 @@ export const __TypedArray_prototype_includes = function (this: any, searchElemen
   return false;
 };
 
-export const __TypedArray_prototype_indexOf = function (this: any, searchElement: any, fromIndex: any = undefined) {
+export const __TypedArray_prototype_indexOf = function (this: any, searchElement: any, fromIndex: any = undefined): -1 | u31 {
   const len: i32 = __Porffor_typedArray_validate(this);
   if (len == 0) return -1;
 
@@ -585,7 +641,7 @@ export const __TypedArray_prototype_indexOf = function (this: any, searchElement
   return -1;
 };
 
-export const __TypedArray_prototype_join = function (this: any, separator: any) {
+export const __TypedArray_prototype_join = function (this: any, separator: any): string | bytestring {
   const len: i32 = __Porffor_typedArray_validate(this);
   let sep: any = ',';
   if (Porffor.type(separator) != Porffor.TYPES.undefined) sep = ecma262.ToString(separator);
@@ -599,12 +655,12 @@ export const __TypedArray_prototype_join = function (this: any, separator: any) 
   return Porffor.callThis(__Array_prototype_join, out, sep);
 };
 
-export const __TypedArray_prototype_keys = function (this: any) {
+export const __TypedArray_prototype_keys = function (this: any): __Porffor_ArrayIterator {
   __Porffor_typedArray_validate(this);
   return __Porffor_ArrayIterator_new(this, 1);
 };
 
-export const __TypedArray_prototype_lastIndexOf = function (this: any, _argc: i32, searchElement: any, fromIndex: any = undefined) {
+export const __TypedArray_prototype_lastIndexOf = function (this: any, _argc: i32, searchElement: any, fromIndex: any = undefined): -1 | u31 {
   const len: i32 = __Porffor_typedArray_validate(this);
   if (len == 0) return -1;
 
@@ -627,7 +683,7 @@ export const __TypedArray_prototype_lastIndexOf = function (this: any, _argc: i3
   return -1;
 };
 
-export const __TypedArray_prototype_map = function (this: any, callbackFn: any, thisArg: any = undefined) {
+export const __TypedArray_prototype_map = function (this: any, callbackFn: any, thisArg: any = undefined): object {
   const len: i32 = __Porffor_typedArray_validate(this);
   if (Porffor.type(callbackFn) != Porffor.TYPES.function) throw new TypeError('Callback must be a function');
 
@@ -642,7 +698,7 @@ export const __TypedArray_prototype_map = function (this: any, callbackFn: any, 
   return A;
 };
 
-export const __TypedArray_prototype_reduce = function (this: any, _argc: i32, callbackFn: any, initialValue: any = undefined) {
+export const __TypedArray_prototype_reduce = function (this: any, _argc: i32, callbackFn: any, initialValue: any = undefined): any {
   const len: i32 = __Porffor_typedArray_validate(this);
   if (Porffor.type(callbackFn) != Porffor.TYPES.function) throw new TypeError('Callback must be a function');
 
@@ -658,7 +714,7 @@ export const __TypedArray_prototype_reduce = function (this: any, _argc: i32, ca
   return acc;
 };
 
-export const __TypedArray_prototype_reduceRight = function (this: any, _argc: i32, callbackFn: any, initialValue: any = undefined) {
+export const __TypedArray_prototype_reduceRight = function (this: any, _argc: i32, callbackFn: any, initialValue: any = undefined): any {
   const len: i32 = __Porffor_typedArray_validate(this);
   if (Porffor.type(callbackFn) != Porffor.TYPES.function) throw new TypeError('Callback must be a function');
 
@@ -673,7 +729,7 @@ export const __TypedArray_prototype_reduceRight = function (this: any, _argc: i3
   return acc;
 };
 
-export const __TypedArray_prototype_reverse = function (this: any) {
+export const __TypedArray_prototype_reverse = function (this: any): this {
   const len: i32 = __Porffor_typedArray_validateWrite(this);
 
   let lower: i32 = 0;
@@ -687,14 +743,38 @@ export const __TypedArray_prototype_reverse = function (this: any) {
   return this;
 };
 
-export const __TypedArray_prototype_set = function (this: any, source: any, offset: any = undefined) {
-  __Porffor_typedArray_check(this);
-  if (__Porffor_typedArray_immutable(this)) throw new TypeError('Cannot write to an immutable ArrayBuffer');
+export const __TypedArray_prototype_set = function (this: any, source: any, offset: any = undefined): void {
+  const t: i32 = Porffor.type(this);
+  if (Porffor.fastAnd(t == Porffor.type(source), t >= Porffor.TYPES.uint8clampedarray, t <= Porffor.TYPES.float64array, Porffor.type(offset) <= Porffor.TYPES.number)) {
+    const self: any = this;
+    const copyBpe: i32 = __Porffor_typedArray_bpe(t);
+    Porffor.c\`{
+      const i32* const to = (const i32*)(MEM + (u32)\${self}.val);
+      const i32* const of = (const i32*)(MEM + (u32)\${source}.val);
+      const i32* const b = (const i32*)(MEM + (u32)(to[1] - to[2] - 4));
+      const f64 i = \${offset}.type == 0 ? 0 : \${offset}.val;
+      if (to[0] >= 0 && of[0] >= 0 && b[0] >= 0 && (b[1] & 0x7fffffff) != 0x7ffffffe && *(const i32*)(MEM + (u32)(of[1] - of[2] - 4)) >= 0 && i >= 0 && i + of[0] <= to[0]) {
+        u8* const at = MEM + (u32)to[1] + 4 + (size_t)i * (size_t)\${copyBpe};
+        const u8* const from = MEM + (u32)of[1] + 4;
+        const size_t n = (size_t)of[0] * (size_t)\${copyBpe};
+        // copes with overlap when small
+        if (n <= 32) porf_copy(at, from, n);
+          else memmove(at, from, n);
+        return JV_UNDEFINED;
+      }
+    }\`;
+  }
+  return __Porffor_typedArray_setSlow(this, source, offset);
+};
+
+export const __Porffor_typedArray_setSlow = (self: any, source: any, offset: any): any => {
+  __Porffor_typedArray_check(self);
+  if (__Porffor_typedArray_immutable(self)) throw new TypeError('Cannot write to an immutable ArrayBuffer');
   const targetOffsetNum: number = ecma262.ToIntegerOrInfinity(offset);
   if (targetOffsetNum < 0) throw new RangeError('Offset is out of bounds');
 
-  const targetLength: i32 = __Porffor_typedArray_validate(this);
-  const t: i32 = Porffor.type(this);
+  const targetLength: i32 = __Porffor_typedArray_validate(self);
+  const t: i32 = Porffor.type(self);
   const srcType: i32 = Porffor.type(source);
 
   if (Porffor.fastAnd(srcType >= Porffor.TYPES.uint8clampedarray, srcType <= Porffor.TYPES.float64array)) {
@@ -705,20 +785,20 @@ export const __TypedArray_prototype_set = function (this: any, source: any, offs
     const targetOffset: i32 = targetOffsetNum;
     if (srcType == t) {
       const bpe: i32 = __Porffor_typedArray_bpe(t);
-      Porffor.IR.copy(Porffor.IR.loadI32(this, 4) + 4 + targetOffset * bpe, Porffor.IR.loadI32(source, 4) + 4, srcLength * bpe);
+      Porffor.IR.copy(Porffor.IR.loadI32(self, 4) + 4 + targetOffset * bpe, Porffor.IR.loadI32(source, 4) + 4, srcLength * bpe);
       return;
     }
 
     // copy first if both share a buffer
     let src: any = source;
-    if (Porffor.IR.loadI32(this, 4) - Porffor.IR.loadI32(this, 8) == Porffor.IR.loadI32(source, 4) - Porffor.IR.loadI32(source, 8)) {
+    if (Porffor.IR.loadI32(self, 4) - Porffor.IR.loadI32(self, 8) == Porffor.IR.loadI32(source, 4) - Porffor.IR.loadI32(source, 8)) {
       const copy: any[] = Porffor.array.new(srcLength);
       copy.length = srcLength;
       for (let k: i32 = 0; k < srcLength; k++) copy[k] = source[k];
       src = copy;
     }
 
-    for (let k: i32 = 0; k < srcLength; k++) this[targetOffset + k] = src[k];
+    for (let k: i32 = 0; k < srcLength; k++) self[targetOffset + k] = src[k];
     return;
   }
 
@@ -740,11 +820,11 @@ export const __TypedArray_prototype_set = function (this: any, source: any, offs
   const big: boolean = __Porffor_typedArray_isBig(t);
   for (let k: i32 = 0; k < len; k++) {
     const v: any = source[k];
-    this[targetOffset + k] = Porffor.fastAnd(Porffor.type(v) == Porffor.TYPES.number, !big) ? v : __Porffor_typedArray_coerce(t, v);
+    self[targetOffset + k] = Porffor.fastAnd(Porffor.type(v) == Porffor.TYPES.number, !big) ? v : __Porffor_typedArray_coerce(t, v);
   }
 };
 
-export const __TypedArray_prototype_slice = function (this: any, start: any, end: any) {
+export const __TypedArray_prototype_slice = function (this: any, start: any, end: any): object {
   const len: i32 = __Porffor_typedArray_validate(this);
   const k: i32 = __Porffor_typedArray_relIndex(start, len);
   const final: i32 = Porffor.type(end) == Porffor.TYPES.undefined ? len : __Porffor_typedArray_relIndex(end, len);
@@ -779,7 +859,7 @@ export const __TypedArray_prototype_slice = function (this: any, start: any, end
   return A;
 };
 
-export const __TypedArray_prototype_some = function (this: any, callbackFn: any, thisArg: any = undefined) {
+export const __TypedArray_prototype_some = function (this: any, callbackFn: any, thisArg: any = undefined): boolean {
   const len: i32 = __Porffor_typedArray_validate(this);
   if (Porffor.type(callbackFn) != Porffor.TYPES.function) throw new TypeError('Callback must be a function');
 
@@ -790,7 +870,7 @@ export const __TypedArray_prototype_some = function (this: any, callbackFn: any,
   return false;
 };
 
-export const __TypedArray_prototype_sort = function (this: any, comparefn: any) {
+export const __TypedArray_prototype_sort = function (this: any, comparefn: any): this {
   if (Porffor.type(comparefn) != Porffor.TYPES.undefined) {
     if (Porffor.type(comparefn) != Porffor.TYPES.function) throw new TypeError('Comparator must be a function');
   } else {
@@ -809,10 +889,35 @@ export const __TypedArray_prototype_sort = function (this: any, comparefn: any) 
   return this;
 };
 
-export const __TypedArray_prototype_subarray = function (this: any, start: any, end: any) {
+export const __TypedArray_prototype_subarray = function (this: any, start: any, end: any): object {
   __Porffor_typedArray_check(this);
 
   const t: i32 = Porffor.type(this);
+  if (Porffor.fastAnd(Porffor.type(start) == Porffor.TYPES.number, Porffor.fastOr(Porffor.type(end) == Porffor.TYPES.number, Porffor.type(end) == Porffor.TYPES.undefined))) {
+    const viewFrom: f64 = start;
+    const viewTo: f64 = end;
+    const viewSelf: i32 = Porffor.IR.ptr(this);
+    const viewOpen: i32 = Porffor.type(end) == Porffor.TYPES.undefined ? 1 : 0;
+    const viewBpe: i32 = __Porffor_typedArray_bpe(t);
+    let viewLen: i32 = -1;
+    let viewAt: i32 = 0;
+    let viewBuffer: i32 = 0;
+    Porffor.c\`{
+      const i32* const ta = (const i32*)(MEM + (u32)\${viewSelf});
+      const i32 n = ta[0];
+      \${viewBuffer} = ta[1] - ta[2] - 4;
+      const i32* const b = (const i32*)(MEM + (u32)\${viewBuffer});
+      // not length-tracking, detached, resizable or immutable, and in bounds
+      const f64 last = \${viewOpen} ? (f64)n : \${viewTo};
+      if (n >= 0 && b[0] >= 0 && (b[1] & 0x7fffffff) == 0x7fffffff && \${viewFrom} >= 0 && \${viewFrom} <= last && last <= (f64)n) {
+        const i32 i = (i32)\${viewFrom};
+        \${viewLen} = (i32)last - i;
+        \${viewAt} = ta[2] + i * \${viewBpe};
+      }
+    }\`;
+    if (viewLen >= 0) if (Porffor.fastAnd(__Porffor_object_speciesKnown(t), __Porffor_object_underlyingPtr(this) == 0)) return __Porffor_typedArray_view(t, viewBuffer, viewAt, viewLen);
+  }
+
   const srcLength: i32 = __Porffor_typedArray_length(this);
   const beginIndex: i32 = __Porffor_typedArray_relIndex(start, srcLength);
   const endIndex: i32 = Porffor.type(end) == Porffor.TYPES.undefined ? srcLength : __Porffor_typedArray_relIndex(end, srcLength);
@@ -826,7 +931,7 @@ export const __TypedArray_prototype_subarray = function (this: any, start: any, 
   return __Porffor_typedArray_speciesCreate(this, buffer, beginByteOffset, tracking ? undefined : newLength);
 };
 
-export const __TypedArray_prototype_toLocaleString = function (this: any) {
+export const __TypedArray_prototype_toLocaleString = function (this: any): string | bytestring {
   const len: i32 = __Porffor_typedArray_validate(this);
 
   const out: any[] = Porffor.array.new(len);
@@ -846,7 +951,7 @@ export const __TypedArray_prototype_toLocaleString = function (this: any) {
   return Porffor.callThis(__Array_prototype_join, out, ',');
 };
 
-export const __TypedArray_prototype_toReversed = function (this: any) {
+export const __TypedArray_prototype_toReversed = function (this: any): object {
   const len: i32 = __Porffor_typedArray_validate(this);
   const A: any = __Porffor_typedArray_construct(Porffor.type(this), len, undefined, undefined);
   for (let k: i32 = 0; k < len; k++) A[k] = this[len - 1 - k];
@@ -854,7 +959,7 @@ export const __TypedArray_prototype_toReversed = function (this: any) {
   return A;
 };
 
-export const __TypedArray_prototype_toSorted = function (this: any, comparefn: any) {
+export const __TypedArray_prototype_toSorted = function (this: any, comparefn: any): object {
   if (Porffor.type(comparefn) != Porffor.TYPES.undefined) {
     if (Porffor.type(comparefn) != Porffor.TYPES.function) throw new TypeError('Comparator must be a function');
   }
@@ -867,21 +972,21 @@ export const __TypedArray_prototype_toSorted = function (this: any, comparefn: a
   return Porffor.callThis(__TypedArray_prototype_sort, A, comparefn);
 };
 
-export const __TypedArray_prototype_toString = function (this: any) {
+export const __TypedArray_prototype_toString = function (this: any): string | bytestring {
   return Porffor.callThis(__TypedArray_prototype_join, this, undefined);
 };
 
-export const __TypedArray_prototype_values = function (this: any) {
+export const __TypedArray_prototype_values = function (this: any): __Porffor_ArrayIterator {
   __Porffor_typedArray_validate(this);
   return __Porffor_ArrayIterator_new(this, 0);
 };
 
-export const __TypedArray_prototype_Symbol_iterator = function (this: any) {
+export const __TypedArray_prototype_Symbol_iterator = function (this: any): __Porffor_ArrayIterator {
   __Porffor_typedArray_validate(this);
   return __Porffor_ArrayIterator_new(this, 0);
 };
 
-export const __TypedArray_prototype_with = function (this: any, index: any, value: any) {
+export const __TypedArray_prototype_with = function (this: any, index: any, value: any): object {
   const len: i32 = __Porffor_typedArray_validate(this);
   const rel: number = ecma262.ToIntegerOrInfinity(index);
   const actualIndex: number = rel >= 0 ? rel : len + rel;

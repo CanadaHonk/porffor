@@ -1,5 +1,3 @@
-// @porf --closures
-
 // generators are stackless coroutines (runtime in render.js): yield/await suspend, the
 // generator value is the coroutine handle. C owns only the mechanism (Porffor.coroutine.*),
 // the iterator protocol and { value, done } results live here.
@@ -183,11 +181,6 @@ export const __Porffor_Generator_value = (gen: any): any => {
   return value;
 };
 
-export const __Porffor_iterator_skip = (rec: any[]): void => {
-  if (rec[3] == 0) __Porffor_iterator_step(rec);
-    else if (!rec[2]) __Porffor_iterator_next(rec);
-};
-
 export const __Porffor_iterator_rest = (rec: any[]): any[] => {
   const arr: any[] = Porffor.array.new(4);
   while (true) {
@@ -255,6 +248,27 @@ export const __Porffor_iterator_stepAsync = (rec: any[], res: any): any => {
   const value: any = res.value;
   rec[2] = false;
   return value;
+};
+
+export const __Porffor_iterator_awaitValue = (rec: any[], value: any, mode: i32): any => {
+  if (Porffor.fastOr(rec[2], mode == 2)) return __Porffor_promise_awaitValue(value);
+
+  const close = (): void => {
+    try {
+      __Porffor_iterator_close(rec);
+    } catch {}
+  };
+  let promise: any;
+  try {
+    promise = __Porffor_promise_awaitValue(value);
+  } catch (e) {
+    close();
+    throw e;
+  }
+
+  const after: Promise = __Porffor_promise_create();
+  __Porffor_then(promise, __Porffor_promise_newReaction(undefined, after, 0), __Porffor_promise_newReaction(close, after, 1));
+  return promise;
 };
 
 // unfinished results are passed through raw

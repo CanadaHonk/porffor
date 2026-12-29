@@ -8,31 +8,23 @@ import { ReadableStream } from './webstreams/readablestream.js';
 
 Porffor.c`#include <sys/random.h>`;
 
-// names are tokens: letters, digits and these
-const tokenPunctuation = "!#$%&'*+-.^_`|~";
+const token = /^[\w!#$%&'*+.^`|~-]+$/;
 const headerName = name => {
   name = `${name}`;
-  let valid = name.length > 0;
-  for (let i = 0; valid && i < name.length; i++) {
-    const c = name.charCodeAt(i);
-    valid = (c >= 97 && c <= 122) || c === 45 || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || tokenPunctuation.includes(name[i]);
-  }
-  if (!valid) throw new TypeError(`"${name}" is an invalid header name.`);
+  if (!token.test(name)) throw new TypeError(`"${name}" is an invalid header name.`);
   return name.toLowerCase();
 };
 
 // http whitespace is trimmed, and values can't hold nul, cr, lf or wide chars
 const httpSpace = c => c === 9 || c === 10 || c === 13 || c === 32;
+const invalidValue = /[\0\n\r\u0100-\uffff]/;
 const headerValue = value => {
   value = `${value}`;
   let start = 0, end = value.length;
   while (start < end && httpSpace(value.charCodeAt(start))) start++;
   while (end > start && httpSpace(value.charCodeAt(end - 1))) end--;
   if (start > 0 || end < value.length) value = value.slice(start, end);
-  for (let i = 0; i < value.length; i++) {
-    const c = value.charCodeAt(i);
-    if (c === 0 || c === 10 || c === 13 || c > 255) throw new TypeError(`"${value}" is an invalid header value.`);
-  }
+  if (invalidValue.test(value)) throw new TypeError(`"${value}" is an invalid header value.`);
   return value;
 };
 

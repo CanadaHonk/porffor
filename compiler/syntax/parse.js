@@ -1,6 +1,6 @@
-import './prefs.js';
-import parse from './parser/index.js';
-import link, { usedNames } from './modules.js';
+import '../prefs.js';
+import parse from '../parser/index.js';
+import link, { usedNames } from '../modules.js';
 import lowerTs from './typescript.js';
 
 const dynamicIntl = node => {
@@ -19,6 +19,7 @@ const dynamicIntl = node => {
 
 const INTL_SERVICES = [ 'NumberFormat', 'PluralRules', 'Collator', 'DateTimeFormat', 'RelativeTimeFormat', 'ListFormat', 'DisplayNames', 'Segmenter', 'DurationFormat' ];
 const INTL_HOOKS = {
+  __proto__: null,
   toLocaleString: [ 'number', 'bigint', 'date', 'temporal', 'array' ],
   toLocaleDateString: [ 'dateDate' ],
   toLocaleTimeString: [ 'dateTime' ],
@@ -56,16 +57,15 @@ const stripTsWrappers = node => {
 // entry: link options for a program entry ({ file? }), null for a lone source
 const parseProgram = (input, entry = null, evalContext = null) => {
   const types = Prefs.parseTypes || Prefs.t || globalThis.file?.endsWith('.ts');
-  globalThis.typedInput = types && Prefs.optTypes;
 
   const file = entry?.file ?? globalThis.file;
   // cjs links as modules with a cjs entry
-  const cjs = !!entry && !globalThis.precompile && !Prefs.module && (entry.cjs || /\.c[jt]s$/.test(file) || /\brequire\s*(?:[(.;,)\]}]|$)|\bmodule\.exports\b|\bexports\.[\w$]|\b__(?:file|dir)name\b/m.test(input) || (types && /\bexport\s*=(?!=)/.test(input)));
+  const cjs = !!entry && !Prefs.module && (entry.cjs || /\.c[jt]s$/.test(file) || /\brequire\s*(?:[(.;,)\]}]|$)|\bmodule\.exports\b|\bexports\.[\w$]|\b__(?:file|dir)name\b/m.test(input) || (types && /\bexport\s*=(?!=)/.test(input)));
   if (cjs) Prefs.module = true;
   // scripts only for what import() pulls in and runtime globals the linker provides (process, Buffer)
   const globals = entry?.runtimeGlobals;
   const usesGlobals = !!globals && new RegExp(`\\b(?:${Object.keys(globals).join('|').replaceAll('.', '\\.')})\\b`).test(input);
-  const linked = entry && !globalThis.precompile && (Prefs.module || usesGlobals || /\bimport\s*\(/.test(input));
+  const linked = entry && (Prefs.module || usesGlobals || /\bimport\s*\(/.test(input));
   let ast;
   try {
     ast = linked ? link(input, file[0] === '/' ? file : process.cwd() + '/' + file, { ts: types, script: !Prefs.module, cjs, runtimeImports: entry.runtimeImports, runtimeGlobals: globals }) : parse(input, { module: !!Prefs.module, ts: types, eval: evalContext });
@@ -75,12 +75,11 @@ const parseProgram = (input, entry = null, evalContext = null) => {
     return parseProgram(input, { ...entry, cjs: true }, evalContext);
   }
   if (types && !linked) lowerTs(ast);
-  if (ast._ts) globalThis.typedInput = Prefs.optTypes;
-  if (!globalThis.precompile && (ast._ts || types)) stripTsWrappers(ast);
+  if (ast._ts || types) stripTsWrappers(ast);
   const used = usedNames(ast, POLYFILL_NAMES);
   if (used.has('Temporal')) ast._usesTemporal = true;
   const usedHooks = Object.keys(INTL_HOOKS).filter(x => used.has(x) || used.has('.' + x));
-  if (!globalThis.precompile && (used.has('Intl') || usedHooks.length > 0)) {
+  if (used.has('Intl') || usedHooks.length > 0) {
     ast._usesIntl = dynamicIntl(ast) ? true : {
       services: new Set(INTL_SERVICES.filter(x => used.has('Intl.' + x))),
       hooks: new Set(usedHooks.flatMap(x => INTL_HOOKS[x]))

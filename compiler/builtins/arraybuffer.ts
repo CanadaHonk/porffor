@@ -68,12 +68,12 @@ export const ArrayBuffer = function (length: any, options: any = undefined): Arr
   return __Porffor_arraybuffer_alloc(byteLength, maxByteLength, false) as ArrayBuffer;
 };
 
-export const __ArrayBuffer_prototype_byteLength$get = function (this: ArrayBuffer) {
+export const __ArrayBuffer_prototype_byteLength$get = function (this: ArrayBuffer): u31 {
   const read: i32 = Porffor.IR.loadI32(this, 0);
   return read >= 0 ? read : 0;
 };
 
-export const __ArrayBuffer_prototype_maxByteLength$get = function (this: ArrayBuffer) {
+export const __ArrayBuffer_prototype_maxByteLength$get = function (this: ArrayBuffer): u31 {
   const read: i32 = Porffor.IR.loadI32(this, 0);
   if (read < 0) return 0;
 
@@ -81,19 +81,19 @@ export const __ArrayBuffer_prototype_maxByteLength$get = function (this: ArrayBu
   return max >= 0 ? max : read;
 };
 
-export const __ArrayBuffer_prototype_detached$get = function (this: ArrayBuffer) {
+export const __ArrayBuffer_prototype_detached$get = function (this: ArrayBuffer): boolean {
   return Porffor.IR.loadI32(this, 0) < 0;
 };
 
-export const __ArrayBuffer_prototype_resizable$get = function (this: ArrayBuffer) {
+export const __ArrayBuffer_prototype_resizable$get = function (this: ArrayBuffer): boolean {
   return __Porffor_arraybuffer_maxByteLength(Porffor.IR.ptr(this)) >= 0;
 };
 
-export const __ArrayBuffer_prototype_immutable$get = function (this: ArrayBuffer) {
+export const __ArrayBuffer_prototype_immutable$get = function (this: ArrayBuffer): boolean {
   return __Porffor_arraybuffer_isImmutable(Porffor.IR.ptr(this));
 };
 
-export const __ArrayBuffer_prototype_slice = function (this: ArrayBuffer, start: any, end: any) {
+export const __ArrayBuffer_prototype_slice = function (this: ArrayBuffer, start: any, end: any): ArrayBuffer {
   if (Porffor.IR.loadI32(this, 0) < 0) throw new TypeError('Called ArrayBuffer.prototype.slice on a detached ArrayBuffer');
 
   const len: i32 = Porffor.IR.loadI32(this, 0);
@@ -146,7 +146,7 @@ export const __ArrayBuffer_prototype_slice = function (this: ArrayBuffer, start:
   return out;
 };
 
-export const __ArrayBuffer_prototype_sliceToImmutable = function (this: ArrayBuffer, start: any, end: any) {
+export const __ArrayBuffer_prototype_sliceToImmutable = function (this: ArrayBuffer, start: any, end: any): ArrayBuffer {
   if (Porffor.IR.loadI32(this, 0) < 0) throw new TypeError('Called ArrayBuffer.prototype.sliceToImmutable on a detached ArrayBuffer');
 
   const len: i32 = Porffor.IR.loadI32(this, 0);
@@ -182,19 +182,19 @@ export const __Porffor_arraybuffer_copyAndDetach = (buffer: ArrayBuffer, newLeng
   return out;
 };
 
-export const __ArrayBuffer_prototype_transfer = function (this: ArrayBuffer, newLength: any) {
+export const __ArrayBuffer_prototype_transfer = function (this: ArrayBuffer, newLength: any): ArrayBuffer {
   return __Porffor_arraybuffer_copyAndDetach(this, newLength, __Porffor_arraybuffer_maxByteLength(Porffor.IR.ptr(this)));
 };
 
-export const __ArrayBuffer_prototype_transferToFixedLength = function (this: ArrayBuffer, newLength: any) {
+export const __ArrayBuffer_prototype_transferToFixedLength = function (this: ArrayBuffer, newLength: any): ArrayBuffer {
   return __Porffor_arraybuffer_copyAndDetach(this, newLength, -1);
 };
 
-export const __ArrayBuffer_prototype_transferToImmutable = function (this: ArrayBuffer, newLength: any = undefined) {
+export const __ArrayBuffer_prototype_transferToImmutable = function (this: ArrayBuffer, newLength: any = undefined): ArrayBuffer {
   return __Porffor_arraybuffer_copyAndDetach(this, newLength, -2);
 };
 
-export const __ArrayBuffer_prototype_resize = function (this: ArrayBuffer, newLength: any) {
+export const __ArrayBuffer_prototype_resize = function (this: ArrayBuffer, newLength: any): void {
   const max: i32 = __Porffor_arraybuffer_maxByteLength(Porffor.IR.ptr(this));
   if (max < 0) throw new TypeError('Called ArrayBuffer.prototype.resize on a non-resizable ArrayBuffer');
 
@@ -228,21 +228,21 @@ export const SharedArrayBuffer = function (length: any, options: any = undefined
   return __Porffor_arraybuffer_alloc(byteLength, maxByteLength, true) as SharedArrayBuffer;
 };
 
-export const __SharedArrayBuffer_prototype_byteLength$get = function (this: SharedArrayBuffer) {
+export const __SharedArrayBuffer_prototype_byteLength$get = function (this: SharedArrayBuffer): u31 {
   return Porffor.IR.loadI32(this, 0);
 };
 
-export const __SharedArrayBuffer_prototype_maxByteLength$get = function (this: SharedArrayBuffer) {
+export const __SharedArrayBuffer_prototype_maxByteLength$get = function (this: SharedArrayBuffer): u31 {
   const max: i32 = __Porffor_arraybuffer_maxByteLength(Porffor.IR.ptr(this));
   return max >= 0 ? max : Porffor.IR.loadI32(this, 0);
 };
 
-export const __SharedArrayBuffer_prototype_growable$get = function (this: SharedArrayBuffer) {
+export const __SharedArrayBuffer_prototype_growable$get = function (this: SharedArrayBuffer): boolean {
   return __Porffor_arraybuffer_maxByteLength(Porffor.IR.ptr(this)) >= 0;
 };
 
 
-export const __SharedArrayBuffer_prototype_slice = function (this: SharedArrayBuffer, start: any, end: any) {
+export const __SharedArrayBuffer_prototype_slice = function (this: SharedArrayBuffer, start: any, end: any): SharedArrayBuffer {
   const len: i32 = Porffor.IR.loadI32(this, 0);
   start = ecma262.ToIntegerOrInfinity(start);
   if (Porffor.type(end) == Porffor.TYPES.undefined) end = len;
@@ -266,7 +266,7 @@ export const __SharedArrayBuffer_prototype_slice = function (this: SharedArrayBu
   return out;
 };
 
-export const __SharedArrayBuffer_prototype_grow = function (this: SharedArrayBuffer, newLength: any) {
+export const __SharedArrayBuffer_prototype_grow = function (this: SharedArrayBuffer, newLength: any): void {
   const max: i32 = __Porffor_arraybuffer_maxByteLength(Porffor.IR.ptr(this));
   if (max < 0) throw new TypeError('Called SharedArrayBuffer.prototype.grow on a non-growable SharedArrayBuffer');
 

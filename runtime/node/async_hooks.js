@@ -14,48 +14,18 @@ const withContext = (context, fn, thisArg, args) => {
   }
 };
 
-const withEntry = (key, value) => {
-  const next = new Map(getContext());
-  next.set(key, value);
-  return next;
+// followed like a Map, see compiler/builtins/asynccontext.ts
+export const AsyncLocalStorage = __Porffor_AsyncLocalStorage;
+AsyncLocalStorage.snapshot = () => {
+  const context = getContext();
+  return (fn, ...args) => withContext(context, fn, undefined, args);
 };
-
-export class AsyncLocalStorage {
-  constructor({ defaultValue, name = '' } = {}) {
-    this._defaultValue = defaultValue;
-    this.name = `${name}`;
-  }
-
-  getStore() {
-    const context = getContext();
-    const store = context?.get(this);
-    return store === undefined && !context?.has(this) ? this._defaultValue : store;
-  }
-
-  run(store, callback, ...args) {
-    return withContext(withEntry(this, store), callback, undefined, args);
-  }
-
-  exit(callback, ...args) {
-    return withContext(withEntry(this, undefined), callback, undefined, args);
-  }
-
-  enterWith(store) {
-    setContext(withEntry(this, store));
-  }
-
-  static snapshot() {
-    const context = getContext();
-    return (fn, ...args) => withContext(context, fn, undefined, args);
-  }
-
-  static bind(fn) {
-    const context = getContext();
-    return function (...args) {
-      return withContext(context, fn, this, args);
-    };
-  }
-}
+AsyncLocalStorage.bind = fn => {
+  const context = getContext();
+  return function (...args) {
+    return withContext(context, fn, this, args);
+  };
+};
 
 export const createHook = () => ({
   enable() {

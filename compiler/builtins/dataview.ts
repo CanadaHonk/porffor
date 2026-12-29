@@ -38,7 +38,7 @@ export const DataView = function (arg: any, byteOffset: any, length: any): DataV
   return out;
 };
 
-export const __DataView_prototype_buffer$get = function (this: DataView): ArrayBuffer|SharedArrayBuffer {
+export const __DataView_prototype_buffer$get = function (this: DataView): ArrayBuffer | SharedArrayBuffer {
   const buffer: i32 = Porffor.IR.loadI32(this, 4) - Porffor.IR.loadI32(this, 8) - 4;
   if (__Porffor_arraybuffer_isShared(buffer)) return buffer as SharedArrayBuffer;
   return buffer as ArrayBuffer;
@@ -59,13 +59,13 @@ export const __Porffor_dataview_lengthOrOOB = (view: DataView): i32 => {
   return len;
 };
 
-export const __DataView_prototype_byteLength$get = function (this: DataView) {
+export const __DataView_prototype_byteLength$get = function (this: DataView): u31 {
   const len: i32 = __Porffor_dataview_lengthOrOOB(this);
   if (len < 0) throw new TypeError('DataView is out of bounds');
   return len;
 };
 
-export const __DataView_prototype_byteOffset$get = function (this: DataView) {
+export const __DataView_prototype_byteOffset$get = function (this: DataView): u31 {
   if (__Porffor_dataview_lengthOrOOB(this) < 0) throw new TypeError('DataView is out of bounds');
   return Porffor.IR.loadI32(this, 8);
 };
@@ -88,11 +88,11 @@ export const __Porffor_dataview_swap32 = (value: i32): i32 => (value >>> 24) |
   ((value << 8) & 0x00ff0000) |
   (value << 24);
 
-export const __DataView_prototype_getUint8 = function (this: DataView, byteOffset: any) {
+export const __DataView_prototype_getUint8 = function (this: DataView, byteOffset: any): u8 {
   return Porffor.IR.loadU8(Porffor.callThis(__Porffor_dataview_ptr, this, ecma262.ToIndex(byteOffset), 1), 4);
 };
 
-export const __DataView_prototype_setUint8 = function (this: DataView, byteOffset: any, value: any) {
+export const __DataView_prototype_setUint8 = function (this: DataView, byteOffset: any, value: any): void {
   __Porffor_dataview_checkWrite(this);
   byteOffset = ecma262.ToIndex(byteOffset);
   value = ecma262.ToNumber(value);
@@ -100,20 +100,20 @@ export const __DataView_prototype_setUint8 = function (this: DataView, byteOffse
   return undefined;
 };
 
-export const __DataView_prototype_getInt8 = function (this: DataView, byteOffset: any) {
+export const __DataView_prototype_getInt8 = function (this: DataView, byteOffset: any): i8 {
   return Porffor.IR.loadI8(Porffor.callThis(__Porffor_dataview_ptr, this, ecma262.ToIndex(byteOffset), 1), 4);
 };
 
-export const __DataView_prototype_setInt8 = function (this: DataView, byteOffset: any, value: any) {
+export const __DataView_prototype_setInt8 = function (this: DataView, byteOffset: any, value: any): void {
   return Porffor.callThis(__DataView_prototype_setUint8, this, byteOffset, value);
 };
 
-export const __DataView_prototype_getUint16 = function (this: DataView, byteOffset: any, littleEndian: any = false) {
+export const __DataView_prototype_getUint16 = function (this: DataView, byteOffset: any, littleEndian: any = false): u16 {
   let value: i32 = Porffor.IR.loadU16(Porffor.callThis(__Porffor_dataview_ptr, this, ecma262.ToIndex(byteOffset), 2), 4);
   return littleEndian ? value : __Porffor_dataview_swap16(value);
 };
 
-export const __DataView_prototype_setUint16 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false) {
+export const __DataView_prototype_setUint16 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false): void {
   __Porffor_dataview_checkWrite(this);
   byteOffset = ecma262.ToIndex(byteOffset);
   value = (ecma262.ToNumber(value) | 0) & 0xffff;
@@ -121,22 +121,22 @@ export const __DataView_prototype_setUint16 = function (this: DataView, byteOffs
   return undefined;
 };
 
-export const __DataView_prototype_getInt16 = function (this: DataView, byteOffset: any, littleEndian: any = false) {
+export const __DataView_prototype_getInt16 = function (this: DataView, byteOffset: any, littleEndian: any = false): i16 {
   const value: i32 = Porffor.callThis(__DataView_prototype_getUint16, this, byteOffset, littleEndian);
   Porffor.IR.storeU16(__Porffor_dataview_reinterpretTemp, 0, value);
   return Porffor.IR.loadI16(__Porffor_dataview_reinterpretTemp, 0);
 };
 
-export const __DataView_prototype_setInt16 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false) {
+export const __DataView_prototype_setInt16 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false): void {
   return Porffor.callThis(__DataView_prototype_setUint16, this, byteOffset, value, littleEndian);
 };
 
-export const __DataView_prototype_getUint32 = function (this: DataView, byteOffset: any, littleEndian: any = false) {
+export const __DataView_prototype_getUint32 = function (this: DataView, byteOffset: any, littleEndian: any = false): u32 {
   let value: i32 = Porffor.IR.loadI32(Porffor.callThis(__Porffor_dataview_ptr, this, ecma262.ToIndex(byteOffset), 4), 4);
   return (littleEndian ? value : __Porffor_dataview_swap32(value)) >>> 0;
 };
 
-export const __DataView_prototype_setUint32 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false) {
+export const __DataView_prototype_setUint32 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false): void {
   __Porffor_dataview_checkWrite(this);
   byteOffset = ecma262.ToIndex(byteOffset);
   value = ecma262.ToNumber(value) | 0;
@@ -144,15 +144,16 @@ export const __DataView_prototype_setUint32 = function (this: DataView, byteOffs
   return undefined;
 };
 
-export const __DataView_prototype_getInt32 = function (this: DataView, byteOffset: any, littleEndian: any = false) {
-  return Porffor.callThis(__DataView_prototype_getUint32, this, byteOffset, littleEndian) | 0;
+export const __DataView_prototype_getInt32 = function (this: DataView, byteOffset: any, littleEndian: any = false): i32 {
+  const value: i32 = Porffor.IR.loadI32(Porffor.callThis(__Porffor_dataview_ptr, this, ecma262.ToIndex(byteOffset), 4), 4);
+  return littleEndian ? value : __Porffor_dataview_swap32(value);
 };
 
-export const __DataView_prototype_setInt32 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false) {
+export const __DataView_prototype_setInt32 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false): void {
   return Porffor.callThis(__DataView_prototype_setUint32, this, byteOffset, value, littleEndian);
 };
 
-export const __DataView_prototype_getBigUint64 = function (this: DataView, byteOffset: any, littleEndian: any = false) {
+export const __DataView_prototype_getBigUint64 = function (this: DataView, byteOffset: any, littleEndian: any = false): bigint {
   byteOffset = ecma262.ToIndex(byteOffset);
   const lo: number = Porffor.callThis(__DataView_prototype_getUint32, this, byteOffset + (littleEndian ? 0 : 4), littleEndian);
   const hi: number = Porffor.callThis(__DataView_prototype_getUint32, this, byteOffset + (littleEndian ? 4 : 0), littleEndian);
@@ -161,7 +162,7 @@ export const __DataView_prototype_getBigUint64 = function (this: DataView, byteO
   return __Porffor_bigint_fromU64(Porffor.IR.loadI64(__Porffor_dataview_reinterpretTemp, 0));
 };
 
-export const __DataView_prototype_getBigInt64 = function (this: DataView, byteOffset: any, littleEndian: any = false) {
+export const __DataView_prototype_getBigInt64 = function (this: DataView, byteOffset: any, littleEndian: any = false): bigint {
   byteOffset = ecma262.ToIndex(byteOffset);
   const lo: number = Porffor.callThis(__DataView_prototype_getUint32, this, byteOffset + (littleEndian ? 0 : 4), littleEndian);
   const hi: number = Porffor.callThis(__DataView_prototype_getUint32, this, byteOffset + (littleEndian ? 4 : 0), littleEndian);
@@ -170,7 +171,7 @@ export const __DataView_prototype_getBigInt64 = function (this: DataView, byteOf
   return __Porffor_bigint_fromS64(Porffor.IR.loadI64(__Porffor_dataview_reinterpretTemp, 0));
 };
 
-export const __DataView_prototype_setBigUint64 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false) {
+export const __DataView_prototype_setBigUint64 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false): void {
   __Porffor_dataview_checkWrite(this);
   byteOffset = ecma262.ToIndex(byteOffset);
   value = ecma262.ToBigInt(value);
@@ -181,16 +182,16 @@ export const __DataView_prototype_setBigUint64 = function (this: DataView, byteO
   return Porffor.callThis(__DataView_prototype_setUint32, this, byteOffset + (littleEndian ? 4 : 0), hi, littleEndian);
 };
 
-export const __DataView_prototype_setBigInt64 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false) {
+export const __DataView_prototype_setBigInt64 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false): void {
   return Porffor.callThis(__DataView_prototype_setBigUint64, this, byteOffset, value, littleEndian);
 };
 
-export const __DataView_prototype_getFloat32 = function (this: DataView, byteOffset: any, littleEndian: any = false) {
+export const __DataView_prototype_getFloat32 = function (this: DataView, byteOffset: any, littleEndian: any = false): number {
   const value: number = Porffor.callThis(__DataView_prototype_getUint32, this, byteOffset, littleEndian);
   return Porffor.IR.bitsToF32(value | 0);
 };
 
-export const __DataView_prototype_setFloat32 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false) {
+export const __DataView_prototype_setFloat32 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false): void {
   __Porffor_dataview_checkWrite(this);
   byteOffset = ecma262.ToIndex(byteOffset);
   value = ecma262.ToNumber(value);
@@ -199,7 +200,7 @@ export const __DataView_prototype_setFloat32 = function (this: DataView, byteOff
   return undefined;
 };
 
-export const __DataView_prototype_getFloat64 = function (this: DataView, byteOffset: any, littleEndian: any = false) {
+export const __DataView_prototype_getFloat64 = function (this: DataView, byteOffset: any, littleEndian: any = false): number {
   byteOffset = ecma262.ToIndex(byteOffset);
   const ptr: i32 = Porffor.callThis(__Porffor_dataview_ptr, this, byteOffset, 8);
   const lo: i32 = Porffor.IR.loadI32(ptr, 4);
@@ -209,7 +210,7 @@ export const __DataView_prototype_getFloat64 = function (this: DataView, byteOff
   return Porffor.IR.loadF64(__Porffor_dataview_reinterpretTemp, 0);
 };
 
-export const __DataView_prototype_setFloat64 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false) {
+export const __DataView_prototype_setFloat64 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false): void {
   __Porffor_dataview_checkWrite(this);
   byteOffset = ecma262.ToIndex(byteOffset);
   value = ecma262.ToNumber(value);
@@ -279,12 +280,12 @@ export const __Porffor_dataview_f64ToF16 = (value: number): i32 => {
   return sign | ((exp + 15) << 10) | frac;
 };
 
-export const __DataView_prototype_getFloat16 = function (this: DataView, byteOffset: any, littleEndian: any = false) {
+export const __DataView_prototype_getFloat16 = function (this: DataView, byteOffset: any, littleEndian: any = false): number {
   const value: i32 = Porffor.callThis(__DataView_prototype_getUint16, this, byteOffset, littleEndian);
   return __Porffor_dataview_f16ToF64(value);
 };
 
-export const __DataView_prototype_setFloat16 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false) {
+export const __DataView_prototype_setFloat16 = function (this: DataView, byteOffset: any, value: any, littleEndian: any = false): void {
   __Porffor_dataview_checkWrite(this);
   byteOffset = ecma262.ToIndex(byteOffset);
   return Porffor.callThis(__DataView_prototype_setUint16, this, byteOffset, __Porffor_dataview_f64ToF16(ecma262.ToNumber(value)), littleEndian);

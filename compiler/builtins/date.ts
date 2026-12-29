@@ -218,6 +218,14 @@ export const __ecma262_UTC = (t: number): number => {
 // 21.4.1.27 MakeTime (hour, min, sec, ms)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-maketime
 export const __ecma262_MakeTime = (hour: number, min: number, sec: number, ms: number): number => {
+  const h: f64 = hour;
+  const m: f64 = min;
+  const s: f64 = sec;
+  const milli: f64 = ms;
+  let whole: i32 = 0;
+  Porffor.c`${whole} = fabs(${h}) < 1e9 && fabs(${m}) < 1e9 && fabs(${s}) < 1e9 && fabs(${milli}) < 1e9 && (f64)(i32)${h} == ${h} && (f64)(i32)${m} == ${m} && (f64)(i32)${s} == ${s} && (f64)(i32)${milli} == ${milli};`;
+  if (whole) return ((h * 3600000 + m * 60000) + s * 1000) + milli;
+
   // 1. If hour is not finite, min is not finite, sec is not finite, or ms is not finite, return NaN.
   if (Porffor.fastOr(!Number.isFinite(hour), !Number.isFinite(min), !Number.isFinite(sec), !Number.isFinite(ms))) return NaN;
 
@@ -235,6 +243,18 @@ export const __ecma262_MakeTime = (hour: number, min: number, sec: number, ms: n
 // 21.4.1.28 MakeDay (year, month, date)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-makeday
 export const __ecma262_MakeDay = (year: number, month: number, date: number): number => {
+  // https://howardhinnant.github.io/date_algorithms.html#days_from_civil
+  const yr: f64 = year;
+  const mo: f64 = month;
+  const da: f64 = date;
+  let whole: f64 = NaN;
+  Porffor.c`if (fabs(${yr}) < 1e6 && fabs(${mo}) < 1e6 && fabs(${da}) < 1e9 && (f64)(i32)${yr} == ${yr} && (f64)(i32)${mo} == ${mo} && (f64)(i32)${da} == ${da}) {
+    const i32 m = (i32)${mo}, over = (m >= 0 ? m : m - 11) / 12, mn = m - over * 12, y = (i32)${yr} + over - (mn <= 1);
+    const i32 era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400, doy = (153 * (mn > 1 ? mn - 2 : mn + 10) + 2) / 5;
+    ${whole} = (f64)((i64)era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468) + ${da} - 1.0;
+  }`;
+  if (whole == whole) return whole;
+
   // 1. If year is not finite, month is not finite, or date is not finite, return NaN.
   if (Porffor.fastOr(!Number.isFinite(year), !Number.isFinite(month), !Number.isFinite(date))) return NaN;
 
@@ -319,7 +339,7 @@ export const __ecma262_TimeClip = (time: number): number => {
 // 21.4.3.1 Date.now ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.now
 // This function returns the time value designating the UTC date and time of the occurrence of the call to it.
-export const __Date_now = (): number => {
+export const __Date_now = (): i64 => {
   let ms: number = 0;
   Porffor.c`struct timespec now;
 clock_gettime(CLOCK_REALTIME, &now);
@@ -329,8 +349,24 @@ ${ms} = (f64)now.tv_sec * 1000.0 + (f64)(now.tv_nsec / 1000000);`;
 
 // 21.4.3.4 Date.UTC (year [, month [, date [, hours [, minutes [, seconds [, ms ]]]]]])
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.utc
-export const __Date_UTC = (year: unknown, month: unknown, date: unknown, hours: unknown, minutes: unknown, seconds: unknown, ms: unknown): number => {
+export const __Date_UTC = (year: unknown, month: unknown, date: unknown, hours: unknown, minutes: unknown, seconds: unknown, ms: unknown): i64 | NaN => {
   // todo: passing undefined to params should not act like no arg was passed
+
+  if (Porffor.fastAnd(Porffor.type(year) == Porffor.TYPES.number, (Porffor.type(month) | Porffor.type(date) | Porffor.type(hours) | Porffor.type(minutes) | Porffor.type(seconds) | Porffor.type(ms)) <= Porffor.TYPES.number)) {
+    const yr: f64 = year, mo: f64 = month, da: f64 = date, hr: f64 = hours, mi: f64 = minutes, se: f64 = seconds, mil: f64 = ms;
+    const one: i32 = Porffor.type(date) == Porffor.TYPES.undefined ? 1 : 0;
+    let at: f64 = NaN;
+    Porffor.c`{
+      const f64 dd = ${one} ? 1.0 : ${da};
+      if (${yr} >= 100 && ${yr} < 1e5 && fabs(${mo}) < 1e5 && fabs(dd) < 1e6 && fabs(${hr}) < 1e6 && fabs(${mi}) < 1e6 && fabs(${se}) < 1e6 && fabs(${mil}) < 1e9) {
+        const i32 yi = (i32)${yr}, m = (i32)${mo}, d = (i32)dd, h = (i32)${hr}, n = (i32)${mi}, s = (i32)${se}, l = (i32)${mil};
+        const i32 over = (m >= 0 ? m : m - 11) / 12, mn = m - over * 12, y = yi + over - (mn <= 1);
+        const i32 era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400, doy = (153 * (mn > 1 ? mn - 2 : mn + 10) + 2) / 5;
+        ${at} = (f64)(((i64)era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468 + d - 1) * 86400000 + (i64)h * 3600000 + (i64)n * 60000 + (i64)s * 1000 + l);
+      }
+    }`;
+    if (at == at) return at;
+  }
 
   // 1. Let y be ? ToNumber(year).
   const y: number = ecma262.ToNumber(year);
@@ -724,7 +760,7 @@ export const __Porffor_date_parseLegacy = (string: bytestring): number => {
 
 // 21.4.3.2 Date.parse (string)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.parse
-export const __Date_parse = (string: any): number => {
+export const __Date_parse = (string: any): i64 | NaN => {
   let str: any = ecma262.ToString(string);
   if (Porffor.type(str) == Porffor.TYPES.string) {
     // dates are ascii, but \u202f and the like can separate them
@@ -761,7 +797,7 @@ export const __Porffor_date_write = (date: any, val: number) => {
 
 // 21.4.4.2 Date.prototype.getDate ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.getdate
-export const __Date_prototype_getDate = function (this: any) {
+export const __Date_prototype_getDate = function (this: any): u8 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -776,7 +812,7 @@ export const __Date_prototype_getDate = function (this: any) {
 
 // 21.4.4.3 Date.prototype.getDay ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.getday
-export const __Date_prototype_getDay = function (this: any) {
+export const __Date_prototype_getDay = function (this: any): u8 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -791,7 +827,7 @@ export const __Date_prototype_getDay = function (this: any) {
 
 // 21.4.4.4 Date.prototype.getFullYear ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.getfullyear
-export const __Date_prototype_getFullYear = function (this: any) {
+export const __Date_prototype_getFullYear = function (this: any): i32 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -806,7 +842,7 @@ export const __Date_prototype_getFullYear = function (this: any) {
 
 // B.2.3.1 Date.prototype.getYear ()
 // https://tc39.es/ecma262/multipage/additional-ecmascript-features-for-web-browsers.html#sec-date.prototype.getyear
-export const __Date_prototype_getYear = function (this: any) {
+export const __Date_prototype_getYear = function (this: any): i32 | NaN {
   // 1. Let dateObj be the this value.
   // 2. Perform ? RequireInternalSlot(dateObj, [[DateValue]]).
   // 3. Let tv be dateObj.[[DateValue]].
@@ -821,7 +857,7 @@ export const __Date_prototype_getYear = function (this: any) {
 
 // 21.4.4.5 Date.prototype.getHours ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.gethours
-export const __Date_prototype_getHours = function (this: any) {
+export const __Date_prototype_getHours = function (this: any): u8 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -836,7 +872,7 @@ export const __Date_prototype_getHours = function (this: any) {
 
 // 21.4.4.6 Date.prototype.getMilliseconds ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.getmilliseconds
-export const __Date_prototype_getMilliseconds = function (this: any) {
+export const __Date_prototype_getMilliseconds = function (this: any): u16 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -851,7 +887,7 @@ export const __Date_prototype_getMilliseconds = function (this: any) {
 
 // 21.4.4.7 Date.prototype.getMinutes ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.getminutes
-export const __Date_prototype_getMinutes = function (this: any) {
+export const __Date_prototype_getMinutes = function (this: any): u8 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -866,7 +902,7 @@ export const __Date_prototype_getMinutes = function (this: any) {
 
 // 21.4.4.8 Date.prototype.getMonth ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.getmonth
-export const __Date_prototype_getMonth = function (this: any) {
+export const __Date_prototype_getMonth = function (this: any): u8 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -881,7 +917,7 @@ export const __Date_prototype_getMonth = function (this: any) {
 
 // 21.4.4.9 Date.prototype.getSeconds ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.getseconds
-export const __Date_prototype_getSeconds = function (this: any) {
+export const __Date_prototype_getSeconds = function (this: any): u8 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -896,7 +932,7 @@ export const __Date_prototype_getSeconds = function (this: any) {
 
 // 21.4.4.10 Date.prototype.getTime ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.gettime
-export const __Date_prototype_getTime = function (this: any) {
+export const __Date_prototype_getTime = function (this: any): i64 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Return dateObject.[[DateValue]].
@@ -905,7 +941,7 @@ export const __Date_prototype_getTime = function (this: any) {
 
 // 21.4.4.11 Date.prototype.getTimezoneOffset ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.gettimezoneoffset
-export const __Date_prototype_getTimezoneOffset = function (this: any) {
+export const __Date_prototype_getTimezoneOffset = function (this: any): number {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -921,7 +957,7 @@ export const __Date_prototype_getTimezoneOffset = function (this: any) {
 
 // 21.4.4.12 Date.prototype.getUTCDate ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.getutcdate
-export const __Date_prototype_getUTCDate = function (this: any) {
+export const __Date_prototype_getUTCDate = function (this: any): u8 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -936,7 +972,7 @@ export const __Date_prototype_getUTCDate = function (this: any) {
 
 // 21.4.4.13 Date.prototype.getUTCDay ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.getutcday
-export const __Date_prototype_getUTCDay = function (this: any) {
+export const __Date_prototype_getUTCDay = function (this: any): u8 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -951,7 +987,7 @@ export const __Date_prototype_getUTCDay = function (this: any) {
 
 // 21.4.4.14 Date.prototype.getUTCFullYear ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.getutcfullyear
-export const __Date_prototype_getUTCFullYear = function (this: any) {
+export const __Date_prototype_getUTCFullYear = function (this: any): i32 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -966,7 +1002,7 @@ export const __Date_prototype_getUTCFullYear = function (this: any) {
 
 // 21.4.4.15 Date.prototype.getUTCHours ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.getutchours
-export const __Date_prototype_getUTCHours = function (this: any) {
+export const __Date_prototype_getUTCHours = function (this: any): u8 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -981,7 +1017,7 @@ export const __Date_prototype_getUTCHours = function (this: any) {
 
 // 21.4.4.16 Date.prototype.getUTCMilliseconds ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.getutcmilliseconds
-export const __Date_prototype_getUTCMilliseconds = function (this: any) {
+export const __Date_prototype_getUTCMilliseconds = function (this: any): u16 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -996,7 +1032,7 @@ export const __Date_prototype_getUTCMilliseconds = function (this: any) {
 
 // 21.4.4.17 Date.prototype.getUTCMinutes ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.getutcminutes
-export const __Date_prototype_getUTCMinutes = function (this: any) {
+export const __Date_prototype_getUTCMinutes = function (this: any): u8 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -1011,7 +1047,7 @@ export const __Date_prototype_getUTCMinutes = function (this: any) {
 
 // 21.4.4.18 Date.prototype.getUTCMonth ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.getutcmonth
-export const __Date_prototype_getUTCMonth = function (this: any) {
+export const __Date_prototype_getUTCMonth = function (this: any): u8 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -1026,7 +1062,7 @@ export const __Date_prototype_getUTCMonth = function (this: any) {
 
 // 21.4.4.19 Date.prototype.getUTCSeconds ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.getutcseconds
-export const __Date_prototype_getUTCSeconds = function (this: any) {
+export const __Date_prototype_getUTCSeconds = function (this: any): u8 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -1042,7 +1078,7 @@ export const __Date_prototype_getUTCSeconds = function (this: any) {
 
 // 21.4.4.20 Date.prototype.setDate (date)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.setdate
-export const __Date_prototype_setDate = function (this: any, date: any) {
+export const __Date_prototype_setDate = function (this: any, date: any): i64 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -1072,7 +1108,7 @@ export const __Date_prototype_setDate = function (this: any, date: any) {
 
 // 21.4.4.21 Date.prototype.setFullYear (year [, month [, date ]])
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.setfullyear
-export const __Date_prototype_setFullYear = function (this: any, _argc: i32, year: any, month: any, date: any) {
+export const __Date_prototype_setFullYear = function (this: any, _argc: i32, year: any, month: any, date: any): i64 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -1110,7 +1146,7 @@ export const __Date_prototype_setFullYear = function (this: any, _argc: i32, yea
 
 // B.2.3.2 Date.prototype.setYear (year)
 // https://tc39.es/ecma262/multipage/additional-ecmascript-features-for-web-browsers.html#sec-date.prototype.setyear
-export const __Date_prototype_setYear = function (this: any, year: any) {
+export const __Date_prototype_setYear = function (this: any, year: any): i64 | NaN {
   // 1. Let dateObj be the this value.
   // 2. Perform ? RequireInternalSlot(dateObj, [[DateValue]]).
   // 3. Let time be dateObj.[[DateValue]].
@@ -1144,7 +1180,7 @@ export const __Date_prototype_setYear = function (this: any, year: any) {
 
 // 21.4.4.22 Date.prototype.setHours (hour [, min [, sec [, ms ]]])
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.sethours
-export const __Date_prototype_setHours = function (this: any, _argc: i32, hour: any, min: any, sec: any, ms: any) {
+export const __Date_prototype_setHours = function (this: any, _argc: i32, hour: any, min: any, sec: any, ms: any): i64 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -1192,7 +1228,7 @@ export const __Date_prototype_setHours = function (this: any, _argc: i32, hour: 
 
 // 21.4.4.23 Date.prototype.setMilliseconds (ms)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.setmilliseconds
-export const __Date_prototype_setMilliseconds = function (this: any, ms: any) {
+export const __Date_prototype_setMilliseconds = function (this: any, ms: any): i64 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -1223,7 +1259,7 @@ export const __Date_prototype_setMilliseconds = function (this: any, ms: any) {
 
 // 21.4.4.24 Date.prototype.setMinutes (min [, sec [, ms ]])
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.setminutes
-export const __Date_prototype_setMinutes = function (this: any, _argc: i32, min: any, sec: any, ms: any) {
+export const __Date_prototype_setMinutes = function (this: any, _argc: i32, min: any, sec: any, ms: any): i64 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -1265,7 +1301,7 @@ export const __Date_prototype_setMinutes = function (this: any, _argc: i32, min:
 
 // 21.4.4.25 Date.prototype.setMonth (month [, date ])
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.setmonth
-export const __Date_prototype_setMonth = function (this: any, _argc: i32, month: any, date: any) {
+export const __Date_prototype_setMonth = function (this: any, _argc: i32, month: any, date: any): i64 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -1301,7 +1337,7 @@ export const __Date_prototype_setMonth = function (this: any, _argc: i32, month:
 
 // 21.4.4.26 Date.prototype.setSeconds (sec [, ms ])
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.setseconds
-export const __Date_prototype_setSeconds = function (this: any, _argc: i32, sec: any, ms: any) {
+export const __Date_prototype_setSeconds = function (this: any, _argc: i32, sec: any, ms: any): i64 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -1338,7 +1374,7 @@ export const __Date_prototype_setSeconds = function (this: any, _argc: i32, sec:
 
 // 21.4.4.27 Date.prototype.setTime (time)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.settime
-export const __Date_prototype_setTime = function (this: any, time: any) {
+export const __Date_prototype_setTime = function (this: any, time: any): i64 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // extra check here to check ensure this type before coerce as only function where coerce is done before any true read
@@ -1359,7 +1395,7 @@ export const __Date_prototype_setTime = function (this: any, time: any) {
 
 // 21.4.4.28 Date.prototype.setUTCDate (date)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.setutcdate
-export const __Date_prototype_setUTCDate = function (this: any, date: any) {
+export const __Date_prototype_setUTCDate = function (this: any, date: any): i64 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -1386,7 +1422,7 @@ export const __Date_prototype_setUTCDate = function (this: any, date: any) {
 
 // 21.4.4.29 Date.prototype.setUTCFullYear (year [, month [, date ]])
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.setutcfullyear
-export const __Date_prototype_setUTCFullYear = function (this: any, _argc: i32, year: any, month: any, date: any) {
+export const __Date_prototype_setUTCFullYear = function (this: any, _argc: i32, year: any, month: any, date: any): i64 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -1423,7 +1459,7 @@ export const __Date_prototype_setUTCFullYear = function (this: any, _argc: i32, 
 
 // 21.4.4.30 Date.prototype.setUTCHours (hour [, min [, sec [, ms ]]])
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.setutchours
-export const __Date_prototype_setUTCHours = function (this: any, _argc: i32, hour: any, min: any, sec: any, ms: any) {
+export const __Date_prototype_setUTCHours = function (this: any, _argc: i32, hour: any, min: any, sec: any, ms: any): i64 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -1468,7 +1504,7 @@ export const __Date_prototype_setUTCHours = function (this: any, _argc: i32, hou
 
 // 21.4.4.31 Date.prototype.setUTCMilliseconds (ms)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.setutcmilliseconds
-export const __Date_prototype_setUTCMilliseconds = function (this: any, ms: any) {
+export const __Date_prototype_setUTCMilliseconds = function (this: any, ms: any): i64 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -1496,7 +1532,7 @@ export const __Date_prototype_setUTCMilliseconds = function (this: any, ms: any)
 
 // 21.4.4.32 Date.prototype.setUTCMinutes (min [, sec [, ms ]])
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.setutcminutes
-export const __Date_prototype_setUTCMinutes = function (this: any, _argc: i32, min: any, sec: any, ms: any) {
+export const __Date_prototype_setUTCMinutes = function (this: any, _argc: i32, min: any, sec: any, ms: any): i64 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -1535,7 +1571,7 @@ export const __Date_prototype_setUTCMinutes = function (this: any, _argc: i32, m
 
 // 21.4.4.33 Date.prototype.setUTCMonth (month [, date ])
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.setutcmonth
-export const __Date_prototype_setUTCMonth = function (this: any, _argc: i32, month: any, date: any) {
+export const __Date_prototype_setUTCMonth = function (this: any, _argc: i32, month: any, date: any): i64 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -1568,7 +1604,7 @@ export const __Date_prototype_setUTCMonth = function (this: any, _argc: i32, mon
 
 // 21.4.4.34 Date.prototype.setUTCSeconds (sec [, ms ])
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.setutcseconds
-export const __Date_prototype_setUTCSeconds = function (this: any, _argc: i32, sec: any, ms: any) {
+export const __Date_prototype_setUTCSeconds = function (this: any, _argc: i32, sec: any, ms: any): i64 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let t be dateObject.[[DateValue]].
@@ -1652,73 +1688,66 @@ export const __Porffor_bytestring_append2Char = (str: bytestring, char1: i32, ch
 
 // fast appending padded number
 export const __Porffor_bytestring_appendPadNum = (str: bytestring, num: number, len: number): i32 => {
-  let n: i32 = num;
-  let digits: i32 = 1;
-  for (let rest: i32 = n; rest >= 10; rest = Math.trunc(rest / 10)) digits++;
-  if (digits > len) len = digits;
-
+  const n: i32 = num;
   const start: i32 = Porffor.IR.ptr(str) + str.length;
-  let ptr: i32 = start + len;
-  while (ptr > start) {
-    Porffor.IR.storeU8(--ptr, 4, 48 + n % 10);
-    n = Math.trunc(n / 10);
-  }
+  let digits: i32 = len;
+  Porffor.c`{
+    u32 u = (u32)${n}, need = 1;
+    for (u32 r = u; r >= 10u; r /= 10u) need++;
+    if (need > (u32)${digits}) ${digits} = (i32)need;
+    for (i32 i = ${digits}; i > 0; u /= 10u) MEM[(u32)${start} + 3 + i--] = (u8)(48u + u % 10u);
+  }`;
 
-  str.length += len;
+  str.length += digits;
   return 1;
 };
 
 // Timestamp to UTC DTSF
 export const __ecma262_ToUTCDTSF = (t: number): bytestring => {
-  const year: number = __ecma262_YearFromTime(t);
-
-  const out: bytestring = Porffor.malloc(64);
-  Porffor.IR.storeI32(out, 0, 0);
-  if (Porffor.fastOr(year < 0, year >= 10000)) {
-    // extended year format
-    // sign
-    __Porffor_bytestring_appendChar(out, year > 0 ? 43 : 45);
-
-    // 6 digit year
-    __Porffor_bytestring_appendPadNum(out, Math.abs(year), 6);
-  } else {
-    // 4 digit year
-    __Porffor_bytestring_appendPadNum(out, year, 4);
-  }
-  __Porffor_bytestring_appendChar(out, 45); // -
-
-  // 2 digit month (01-12)
-  const inLeapYear: number = __ecma262_DaysInYear(year) == 366 ? 1 : 0;
-  const dayWithinYear: number = __ecma262_Day(t) - __ecma262_DayFromYear(year);
-  const month: number = __ecma262_MonthOfDay(dayWithinYear, inLeapYear);
-  __Porffor_bytestring_appendPadNum(out, month + 1, 2);
-  __Porffor_bytestring_appendChar(out, 45); // -
-
-  // 2 digit day of the month
-  __Porffor_bytestring_appendPadNum(out, __ecma262_DateOfDay(dayWithinYear, inLeapYear, month), 2);
-  __Porffor_bytestring_appendChar(out, 84); // T
-
-  // 2 digit hour
-  __Porffor_bytestring_appendPadNum(out, __ecma262_HourFromTime(t), 2);
-  __Porffor_bytestring_appendChar(out, 58); // :
-
-  // 2 digit minute
-  __Porffor_bytestring_appendPadNum(out, __ecma262_MinFromTime(t), 2);
-  __Porffor_bytestring_appendChar(out, 58); // :
-
-  // 2 digit second
-  __Porffor_bytestring_appendPadNum(out, __ecma262_SecFromTime(t), 2);
-  __Porffor_bytestring_appendChar(out, 46); // .
-
-  // 3 digit millisecond
-  __Porffor_bytestring_appendPadNum(out, __ecma262_msFromTime(t), 3);
-  __Porffor_bytestring_appendChar(out, 90); // Z
+  const tv: f64 = t;
+  const out: bytestring = Porffor.malloc(34);
+  const start: i32 = out as i32;
+  let len: i32 = 0;
+  // https://howardhinnant.github.io/date_algorithms.html#civil_from_days
+  Porffor.c`{
+    const i64 ms = (i64)${tv};
+    i64 day = ms / 86400000;
+    i32 rest = (i32)(ms - day * 86400000);
+    if (rest < 0) { rest += 86400000; day--; }
+    day += 719468;
+    const i64 era = (day >= 0 ? day : day - 146096) / 146097;
+    const u32 doe = (u32)(day - era * 146097), yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
+    const u32 doy = doe - (365u * yoe + yoe / 4u - yoe / 100u), mp = (5u * doy + 2u) / 153u, month = mp < 10u ? mp + 3u : mp - 9u;
+    const i32 year = (i32)(era * 400) + (i32)yoe + (month <= 2u);
+    const u32 time = (u32)rest;
+    u8* p = MEM + (u32)${start} + 4;
+    #define PORF_PAD(v) { memcpy(p, &PORF_TWO_DIGITS[(v) * 2u], 2); p += 2; }
+    if (year < 0 || year >= 10000) {
+      const u32 far = (u32)(year < 0 ? -year : year);
+      *p++ = year > 0 ? 43 : 45;
+      PORF_PAD(far / 10000u) PORF_PAD(far / 100u % 100u) PORF_PAD(far % 100u)
+    } else { PORF_PAD((u32)year / 100u) PORF_PAD((u32)year % 100u) }
+    *p++ = 45; PORF_PAD(month)
+    *p++ = 45; PORF_PAD(doy - (153u * mp + 2u) / 5u + 1u)
+    if (time == 0u) { memcpy(p, "T00:00:00.000Z", 14); p += 14; }
+      else {
+        const u32 secs = time / 1000u, mins = secs / 60u, part = time - secs * 1000u;
+        *p++ = 84; PORF_PAD(mins / 60u)
+        *p++ = 58; PORF_PAD(mins % 60u)
+        *p++ = 58; PORF_PAD(secs - mins * 60u)
+        *p++ = 46; *p++ = (u8)(48u + part / 100u); PORF_PAD(part % 100u)
+        *p++ = 90;
+      }
+    #undef PORF_PAD
+    ${len} = (i32)(p - (MEM + (u32)${start} + 4));
+  }`;
+  Porffor.IR.storeI32(out, 0, len);
   return out;
 };
 
 // 21.4.4.36 Date.prototype.toISOString ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.toisostring
-export const __Date_prototype_toISOString = function (this: any) {
+export const __Date_prototype_toISOString = function (this: any): bytestring {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let tv be dateObject.[[DateValue]].
@@ -1740,7 +1769,7 @@ export const __Date_prototype_toISOString = function (this: any) {
 
 // 21.4.4.37 Date.prototype.toJSON (key)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.tojson
-export const __Date_prototype_toJSON = function (this: any) {
+export const __Date_prototype_toJSON = function (this: any): this extends Date ? string | bytestring | null : any {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1858,7 +1887,7 @@ export const __ecma262_ToDateString = (tv: number) => {
 
 // 21.4.4.41 Date.prototype.toString ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.tostring
-export const __Date_prototype_toString = function (this: any) {
+export const __Date_prototype_toString = function (this: any): bytestring {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let tv be dateObject.[[DateValue]].
@@ -1870,7 +1899,7 @@ export const __Date_prototype_toString = function (this: any) {
 
 // 21.4.4.42 Date.prototype.toTimeString ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.totimestring
-export const __Date_prototype_toTimeString = function (this: any) {
+export const __Date_prototype_toTimeString = function (this: any): bytestring {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let tv be dateObject.[[DateValue]].
@@ -1893,7 +1922,7 @@ export const __Date_prototype_toTimeString = function (this: any) {
 
 // 21.4.4.35 Date.prototype.toDateString ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.todatestring
-export const __Date_prototype_toDateString = function (this: any) {
+export const __Date_prototype_toDateString = function (this: any): bytestring {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let tv be dateObject.[[DateValue]].
@@ -1911,7 +1940,7 @@ export const __Date_prototype_toDateString = function (this: any) {
 
 // 21.4.4.43 Date.prototype.toUTCString ()
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.toutcstring
-export const __Date_prototype_toUTCString = function (this: any) {
+export const __Date_prototype_toUTCString = function (this: any): bytestring {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Let tv be dateObject.[[DateValue]].
@@ -1963,31 +1992,31 @@ export const __Date_prototype_toUTCString = function (this: any) {
 };
 
 // B.2.3.3 Date.prototype.toGMTString ()
-export const __Date_prototype_toGMTString = function (this: any) {
+export const __Date_prototype_toGMTString = function (this: any): bytestring {
   return Porffor.callThis(__Date_prototype_toUTCString, this);
 };
 
 // 21.4.4.38 Date.prototype.toLocaleDateString ([ reserved1 [, reserved2 ]])
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.tolocaledatestring
-export const __Date_prototype_toLocaleDateString = function (this: any) {
+export const __Date_prototype_toLocaleDateString = function (this: any): bytestring {
   return Porffor.callThis(__Date_prototype_toDateString, this);
 };
 
 // 21.4.4.39 Date.prototype.toLocaleString ([ reserved1 [, reserved2 ]])
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.tolocalestring
-export const __Date_prototype_toLocaleString = function (this: any) {
+export const __Date_prototype_toLocaleString = function (this: any): bytestring {
   return Porffor.callThis(__Date_prototype_toString, this);
 };
 
 // 21.4.4.40 Date.prototype.toLocaleTimeString ([ reserved1 [, reserved2 ]])
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date.prototype.tolocaletimestring
-export const __Date_prototype_toLocaleTimeString = function (this: any) {
+export const __Date_prototype_toLocaleTimeString = function (this: any): bytestring {
   return Porffor.callThis(__Date_prototype_toTimeString, this);
 };
 
 // 21.4.4.44 Date.prototype.valueOf ()
 // https://tc39.es/ecma262/#sec-date.prototype.valueof
-export const __Date_prototype_valueOf = function (this: any) {
+export const __Date_prototype_valueOf = function (this: any): i64 | NaN {
   // 1. Let dateObject be the this value.
   // 2. Perform ? RequireInternalSlot(dateObject, [[DateValue]]).
   // 3. Return dateObject.[[DateValue]].
@@ -1996,7 +2025,7 @@ export const __Date_prototype_valueOf = function (this: any) {
 
 // 21.4.4.45 Date.prototype [ %Symbol.toPrimitive% ] (hint)
 // https://tc39.es/ecma262/#sec-date.prototype-%symbol.toprimitive%
-export const __Date_prototype_Symbol_toPrimitive = function (this: any, hint: any) {
+export const __Date_prototype_Symbol_toPrimitive = function (this: any, hint: any): undefined | null | boolean | number | bigint | symbol | string | bytestring {
   if (!Porffor.object.isObject(this)) throw new TypeError('Date.prototype[Symbol.toPrimitive] called on non-object');
   if (Porffor.fastOr(hint === 'string', hint === 'default')) return __ecma262_OrdinaryToPrimitive(this, 'string');
   if (hint === 'number') return __ecma262_OrdinaryToPrimitive(this, 'number');
@@ -2005,7 +2034,7 @@ export const __Date_prototype_Symbol_toPrimitive = function (this: any, hint: an
 
 // 21.4.2.1 Date (...values)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-date
-export const Date = function (...values: any[]): bytestring|Date {
+export const Date = function (...values: any[]): bytestring | Date {
   // 1. If NewTarget is undefined, then
   if (!new.target) {
     // a. Let now be the time value (UTC) identifying the current time.
@@ -2032,7 +2061,8 @@ export const Date = function (...values: any[]): bytestring|Date {
     if (Porffor.type(value) == Porffor.TYPES.date) {
       // i. Let tv be value.[[DateValue]].
       tv = __Porffor_date_read(value);
-    } else {
+    } else if (Porffor.type(value) == Porffor.TYPES.number) tv = value;
+    else {
       // c. Else,
       // i. Let v be ? ToPrimitive(value).
       const v: any = ecma262.ToPrimitive(value, 'default');

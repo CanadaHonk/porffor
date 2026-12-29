@@ -6,6 +6,7 @@ export const __Porffor_bigint_new = (count: number): number => {
 
 export const __Porffor_bigint_fromNumber = (n: number): bigint => {
   if (!Number.isInteger(n)) throw new RangeError('Cannot use non-integer as BigInt');
+  if (n == 0) return 0 as bigint; // not -0
   if (Math.abs(n) < 0x8000000000000) return n as bigint;
 
   let shift: number = 0;
@@ -167,15 +168,15 @@ export const __ecma262_ToBigInt = (argument: any): bigint => {
   //     2. If n is undefined, throw a SyntaxError exception.
   //     3. Return n.
   if ((Porffor.type(prim) | 0b10000000) == Porffor.TYPES.bytestring) {
-    prim = prim.trim();
+    const text: any = prim.trim();
     // folded literals allow signed radix; StringToBigInt does not
-    if ((prim[0] == '-' || prim[0] == '+') && prim.length >= 3 && prim[1] == '0') {
-      const prefix: i32 = prim.charCodeAt(2) | 0x20;
+    if ((text[0] == '-' || text[0] == '+') && text.length >= 3 && text[1] == '0') {
+      const prefix: i32 = text.charCodeAt(2) | 0x20;
       if (prefix == 120 || prefix == 111 || prefix == 98)
         throw new SyntaxError('Invalid character in BigInt string');
     }
 
-    return __Porffor_bigint_fromString(prim);
+    return __Porffor_bigint_fromString(text);
   }
 
   // Boolean 	Return 1n if prim is true and 0n if prim is false.
@@ -232,15 +233,18 @@ export const __BigInt_asUintN = (bits: any, bigint: any): bigint => {
   return __Porffor_bigint_truncate(bits, bigint, false);
 };
 
-export const __BigInt_prototype_toString = function (this: bigint, radix: any) {
+export const __BigInt_prototype_toString = function (this: any, radix: any): bytestring {
+  if (Porffor.type(this) != Porffor.TYPES.bigint) throw new TypeError("BigInt.prototype.toString expects 'this' to be a BigInt");
   return __Porffor_bigint_toString(this, radix);
 };
 
-export const __BigInt_prototype_toLocaleString = function (this: bigint) {
+export const __BigInt_prototype_toLocaleString = function (this: any): bytestring {
+  if (Porffor.type(this) != Porffor.TYPES.bigint) throw new TypeError("BigInt.prototype.toLocaleString expects 'this' to be a BigInt");
   return __Porffor_bigint_toString(this, 10);
 };
 
-export const __BigInt_prototype_valueOf = function (this: bigint) {
+export const __BigInt_prototype_valueOf = function (this: any): bigint {
+  if (Porffor.type(this) != Porffor.TYPES.bigint) throw new TypeError("BigInt.prototype.valueOf expects 'this' to be a BigInt");
   return this;
 };
 

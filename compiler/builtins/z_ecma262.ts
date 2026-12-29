@@ -10,13 +10,13 @@ export const __ecma262_SameValueZero = (x: any, y: any): boolean => {
 
 // 7.1.1 ToPrimitive (input [, preferredType])
 // https://tc39.es/ecma262/#sec-toprimitive
-export const __ecma262_ToPrimitive = (input: any, hint: bytestring): any => {
+export const __ecma262_ToPrimitive = (input: any, hint: any): any => {
   if (!Porffor.object.isObject(input)) return input;
 
   const exoticToPrim: any = input[Symbol.toPrimitive];
   if (exoticToPrim != null) {
     if (Porffor.type(exoticToPrim) != Porffor.TYPES.function) throw new TypeError('Symbol.toPrimitive is not a function');
-    const result: any = Porffor.callThis(exoticToPrim, input, hint);
+    const result: any = Porffor.callThis(exoticToPrim, input, hint === undefined ? 'default' : hint);
     if (Porffor.object.isObject(result)) throw new TypeError('Cannot convert an object to primitive');
     return result;
   }
@@ -61,6 +61,9 @@ export const __Porffor_add = (a: any, b: any): any => {
   b = __ecma262_ToPrimitive(b, 'default');
   if (Porffor.comptime.flag`hasType.symbol`) {
     if (Porffor.fastOr(Porffor.type(a) == Porffor.TYPES.symbol, Porffor.type(b) == Porffor.TYPES.symbol)) throw new TypeError('Cannot convert a Symbol value to a string or number');
+  }
+  if (Porffor.comptime.flag`hasType.bigint`) {
+    if (Porffor.fastOr(Porffor.type(a) == Porffor.TYPES.bigint, Porffor.type(b) == Porffor.TYPES.bigint)) return __Porffor_bigint_binop(0, a, b);
   }
   return a + b;
 };
@@ -119,7 +122,7 @@ export const __ecma262_ToNumber = (argument: unknown): number => {
 
 // 7.1.3 ToNumeric (value)
 // https://tc39.es/ecma262/#sec-tonumeric
-export const __ecma262_ToNumeric = (value: unknown): number => {
+export const __ecma262_ToNumeric = (value: unknown): number | bigint => {
   // 1. Let primValue be ? ToPrimitive(value, number).
   // only run ToPrimitive if pure object for perf
   let primValue: any = value;
@@ -322,7 +325,12 @@ export const __ecma262_ToString = (argument: unknown): any => {
   }
 
   // 7. If argument is a Number, return Number::toString(argument, 10).
-  if (Porffor.type(argument) == Porffor.TYPES.number) return Porffor.callThis(__Number_prototype_toString, argument, 10);
+  if (Porffor.type(argument) == Porffor.TYPES.number) {
+    const num: f64 = argument;
+    let out: any = argument;
+    Porffor.c`${out} = porf_num_to_str(${num});`;
+    return out;
+  }
 
   // 8. If argument is a BigInt, return BigInt::toString(argument, 10).
   if (Porffor.comptime.flag`hasType.bigint`) {

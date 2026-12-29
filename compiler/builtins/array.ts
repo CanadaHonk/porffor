@@ -52,7 +52,7 @@ export const __Array_isArray = (x: unknown): boolean => {
 
 // 23.1.2.5 get Array [ @@species ]
 // https://tc39.es/ecma262/#sec-get-array-@@species
-export const __Array_Symbol_species$get = function (this: any) {
+export const __Array_Symbol_species$get = function (this: any): any {
   // 1. Return the this value.
   return this;
 };
@@ -60,7 +60,7 @@ export const __Array_Symbol_species$get = function (this: any) {
 // 23.1.2.3 Array.of (...items)
 // https://tc39.es/ecma262/#sec-array.of
 // direct calls are lowered to an array literal by a comptime builtin
-export const __Array_of = function (this: any, ...items: any[]): any {
+export const __Array_of = function (this: any, ...items: any[]): this extends typeof Array ? any[] : object {
   // 1. Let len be the number of elements in items.
   const len: i32 = items.length;
 
@@ -99,7 +99,7 @@ export const __Porffor_array_iteratorCloseThrow = (iterator: any): void => {
 
 // 23.1.2.1 Array.from (items [, mapper [, thisArg]])
 // https://tc39.es/ecma262/#sec-array.from
-export const __Array_from = function (this: any, items: any, mapper: any = undefined, thisArg: any = undefined): any {
+export const __Array_from = function (this: any, items: any, mapper: any = undefined, thisArg: any = undefined): this extends typeof Array ? any[] : object {
   const custom: boolean = Porffor.fastAnd(this !== Array, ecma262.IsConstructor(this));
 
   // 2. If mapper is undefined, let mapping be false.
@@ -113,11 +113,14 @@ export const __Array_from = function (this: any, items: any, mapper: any = undef
     let i: i32 = 0;
     if (mapping) {
       for (const x of items) {
-        out[i] = mapper.call(thisArg, x, i);
+        out[i] = mapper.call(thisArg, Porffor.type(x) == Porffor.TYPES.undefined ? __Porffor_array_kept(items, i) : x, i);
         i++;
       }
     } else {
-      for (const x of items) out[i++] = x;
+      for (const x of items) {
+        out[i] = Porffor.type(x) == Porffor.TYPES.undefined ? __Porffor_array_kept(items, i) : x;
+        i++;
+      }
     }
 
     out.length = i;
@@ -203,7 +206,7 @@ export const __Array_from = function (this: any, items: any, mapper: any = undef
 
 // 23.1.2.2 Array.fromAsync (items [, mapper [, thisArg]])
 // https://tc39.es/proposal-array-from-async/
-export const __Array_fromAsync = async function (this: any, items: any, mapper: any = undefined, thisArg: any = undefined) {
+export const __Array_fromAsync = async function (this: any, items: any, mapper: any = undefined, thisArg: any = undefined): object {
   const custom: boolean = Porffor.fastAnd(this !== Array, ecma262.IsConstructor(this));
 
   // 3.a. If mapper is undefined, let mapping be false.
@@ -326,7 +329,10 @@ export const __Array_fromAsync = async function (this: any, items: any, mapper: 
 // present dense slots are plain data props, others live in the underlying object
 
 export const __Porffor_array_lengthOf = (O: any): number => {
-  if (Porffor.type(O) == Porffor.TYPES.array) return (O as any[]).length;
+  if (Porffor.type(O) == Porffor.TYPES.array) {
+    const len: number = (O as any[]).length;
+    return len < 0 ? len + 4294967296 : len;
+  }
   if (__Porffor_array_isTyped(O)) return O.length;
   return ecma262.ToLength(O['length']);
 };
@@ -350,6 +356,29 @@ export const __Porffor_array_holeGet = (arr: any[], k: i32): any => {
 export const __Porffor_array_undefinedGet = (arr: any[], k: i32): any => {
   if (__Porffor_array_has(arr, k)) return undefined;
   return __Porffor_array_holeGet(arr, k);
+};
+
+export const __Porffor_array_kept = (arr: any, k: i32): any => {
+  if (Porffor.type(arr) == Porffor.TYPES.array) return __Porffor_array_undefinedGet(arr as any[], k);
+  return undefined;
+};
+
+// sealed (1) or frozen (2)
+export const __Porffor_array_fixed = (arr: any[]): i32 => {
+  const u: i32 = __Porffor_object_underlyingPtr(arr);
+  if (u == 0) return 0;
+  if ((Porffor.IR.loadU8(u, 4) & 0b0110) != 0b0110) return 0;
+  const slot: i32 = __Porffor_object_find(u as object, 'length', __Porffor_object_hash('length'));
+  return slot != 0 && (__Porffor_object_slotFlags(u as object, slot - 1) & 0b1000) == 0 ? 2 : 1;
+};
+// 0b0100: raw JSON objects, 0b0010 as well when elements are sealed
+export const __Porffor_array_mark = (arr: any, bits: i32): void => {
+  const u: any = __Porffor_object_underlying(arr);
+  Porffor.IR.storeU8(u, 4, Porffor.IR.loadU8(u, 4) | bits);
+};
+export const __Porffor_array_anyElement = (arr: any[]): boolean => {
+  for (let i: i32 = arr.length - 1; i >= 0; i--) if (__Porffor_array_has(arr, i)) return true;
+  return false;
 };
 
 export const __Porffor_array_hasProperty = (O: any, k: number): boolean => {
@@ -376,6 +405,7 @@ export const __Porffor_array_get = (O: any, k: number): any => {
 export const __Porffor_array_set = (O: any, k: number, V: any): void => {
   if (Porffor.type(O) == Porffor.TYPES.array) {
     if (__Porffor_array_has(O as any[], k)) {
+      if (__Porffor_array_fixed(O as any[]) == 2) throw new TypeError('Cannot assign to read only property');
       (O as any[])[k] = V;
       return;
     }
@@ -398,6 +428,7 @@ export const __Porffor_array_set = (O: any, k: number, V: any): void => {
 export const __Porffor_array_deleteProperty = (O: any, k: number): void => {
   if (Porffor.type(O) == Porffor.TYPES.array) {
     if (__Porffor_array_has(O as any[], k)) {
+      if (__Porffor_array_fixed(O as any[]) != 0) throw new TypeError('Cannot delete non-configurable property of object');
       __Porffor_array_delete(O as any[], k);
       return;
     }
@@ -424,6 +455,8 @@ export const __Porffor_array_truncate = (arr: any[], newLen: number): number => 
   let finalLen: number = newLen;
   const u: any = __Porffor_object_underlyingIfAny(arr);
   if (u != null) {
+    if (__Porffor_array_fixed(arr) != 0) for (let n: i32 = arr.length - 1; n >= finalLen; n--) if (__Porffor_array_has(arr, n)) finalLen = n + 1;
+
     for (let n: i32 = __Porffor_object_size(u) - 1; n >= 0; n--) {
       const key: any = __Porffor_object_slotKey(u, n);
       if (Porffor.type(key) == Porffor.TYPES.symbol) continue;
@@ -561,6 +594,12 @@ export const __Porffor_array_createDataProperty = (A: any, k: number, V: any): v
     return;
   }
 
+  if (__Porffor_array_isTyped(A)) {
+    if (k >= A.length) throw new TypeError('Cannot define property outside of typed array');
+    A[k] = V;
+    return;
+  }
+
   __Porffor_object_define(A, ecma262.ToPropertyKey(k), V, 0b1110);
 };
 
@@ -577,11 +616,14 @@ export const __Porffor_array_create = (len: number): any[] => {
 export const __Porffor_array_speciesCreate = (O: any, len: number): any => {
   // 1. Let isArray be ? IsArray(originalArray).
   // 2. If isArray is false, return ? ArrayCreate(length).
-  if (Porffor.type(O) != Porffor.TYPES.array) return __Porffor_array_create(len);
+  if (!__Array_isArray(O)) return __Porffor_array_create(len);
 
   // 3. Let C be ? Get(originalArray, "constructor").
   let C: any;
-  if (__Porffor_object_underlyingPtr(O) == 0) {
+  if (Porffor.type(O) != Porffor.TYPES.array) {
+    C = O.constructor;
+  } else if (__Porffor_object_underlyingPtr(O) == 0) {
+    if (__Porffor_object_speciesKnown(Porffor.TYPES.array)) return __Porffor_array_create(len);
     // avoid materializing the underlying object
     const proto: any = __Porffor_object_getHiddenPrototype(Porffor.TYPES.array);
     if (proto == __Object_prototype) return __Porffor_array_create(len);
@@ -590,7 +632,7 @@ export const __Porffor_array_speciesCreate = (O: any, len: number): any => {
     C = __Porffor_object_get(O, 'constructor');
   }
 
-  if (C === Array) return __Porffor_array_create(len);
+  if (C === Array) __Porffor_object_speciesLearn(Porffor.TYPES.array, C, __Array_Symbol_species$get);
 
   // 4. If IsConstructor(C) is true, then (realms are not supported)
   // 5. If C is an Object, then
@@ -625,7 +667,7 @@ export const __Porffor_array_clampIndex = (arg: any, len: number): number => {
 
 // 23.1.3.1 Array.prototype.at (index)
 // https://tc39.es/ecma262/multipage/indexed-collections.html#sec-array.prototype.at
-export const __Array_prototype_at = function (this: any, index: any) {
+export const __Array_prototype_at = function (this: any, index: any): this[number] | undefined {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -650,7 +692,7 @@ export const __Array_prototype_at = function (this: any, index: any) {
 
 // 23.1.3.23 Array.prototype.push (...items)
 // https://tc39.es/ecma262/#sec-array.prototype.push
-export const __Array_prototype_push = function (this: any, ...items: any[]) {
+export const __Array_prototype_push = function (this: any, ...items: any[]): i64 {
   const itemsLen: i32 = items.length;
   if (Porffor.type(this) == Porffor.TYPES.array) {
     const arr: any[] = this;
@@ -783,7 +825,7 @@ export const __Porffor_array_fastMove = (arr: any[], start: i32, end: i32): bool
 
 // 23.1.3.22 Array.prototype.pop ()
 // https://tc39.es/ecma262/#sec-array.prototype.pop
-export const __Array_prototype_pop = function (this: any) {
+export const __Array_prototype_pop = function (this: any): this[number] | undefined {
   if (Porffor.type(this) == Porffor.TYPES.array) {
     const arr: any[] = this;
     const arrLen: i32 = arr.length;
@@ -830,7 +872,7 @@ export const __Array_prototype_pop = function (this: any) {
 
 // 23.1.3.27 Array.prototype.shift ()
 // https://tc39.es/ecma262/#sec-array.prototype.shift
-export const __Array_prototype_shift = function (this: any) {
+export const __Array_prototype_shift = function (this: any): this[number] | undefined {
   if (Porffor.type(this) == Porffor.TYPES.array) {
     const arr: any[] = this;
     const arrLen: i32 = arr.length;
@@ -894,7 +936,7 @@ export const __Array_prototype_shift = function (this: any) {
 
 // 23.1.3.37 Array.prototype.unshift (...items)
 // https://tc39.es/ecma262/#sec-array.prototype.unshift
-export const __Array_prototype_unshift = function (this: any, ...items: any[]) {
+export const __Array_prototype_unshift = function (this: any, ...items: any[]): i64 {
   const argCount: i32 = items.length;
   if (Porffor.type(this) == Porffor.TYPES.array) {
     const arr: any[] = this;
@@ -964,7 +1006,7 @@ export const __Array_prototype_unshift = function (this: any, ...items: any[]) {
 
 // 23.1.3.28 Array.prototype.slice (start, end)
 // https://tc39.es/ecma262/#sec-array.prototype.slice
-export const __Array_prototype_slice = function (this: any, start: any, end: any) {
+export const __Array_prototype_slice = function (this: any, start: any, end: any): this extends any[] ? any[] : object {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1043,7 +1085,7 @@ export const __Porffor_array_spliceCount = (argc: i32, count: any, len: number, 
 
 // 23.1.3.31 Array.prototype.splice (start, deleteCount, ...items)
 // https://tc39.es/ecma262/#sec-array.prototype.splice
-export const __Array_prototype_splice = function (this: any, _argc: i32, start: any, deleteCount: any, ...items: any[]) {
+export const __Array_prototype_splice = function (this: any, _argc: i32, start: any, deleteCount: any, ...items: any[]): this extends any[] ? any[] : object {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1076,7 +1118,7 @@ export const __Array_prototype_splice = function (this: any, _argc: i32, start: 
     const s: i32 = actualStart;
     const dc: i32 = actualDeleteCount;
     const tailLen: i32 = len - s - dc;
-    const entries: i32 = __Porffor_array_ensure(arr, newLen);
+    const entries: i32 = __Porffor_array_ensure(arr, newLen > len ? newLen : len);
 
     if (dc > 0) {
       Porffor.IR.copy(__Porffor_array_ensure(out, dc), entries + s * 8, dc * 8);
@@ -1172,7 +1214,7 @@ export const __Array_prototype_splice = function (this: any, _argc: i32, start: 
 
 // 23.1.3.7 Array.prototype.fill (value [, start [, end]])
 // https://tc39.es/ecma262/#sec-array.prototype.fill
-export const __Array_prototype_fill = function (this: any, value: any, start: any = undefined, end: any = undefined) {
+export const __Array_prototype_fill = function (this: any, value: any, start: any = undefined, end: any = undefined): this {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1206,7 +1248,7 @@ export const __Array_prototype_fill = function (this: any, value: any, start: an
 
 // 23.1.3.17 Array.prototype.indexOf (searchElement [, fromIndex])
 // https://tc39.es/ecma262/#sec-array.prototype.indexof
-export const __Array_prototype_indexOf = function (this: any, searchElement: any, fromIndex: any = undefined) {
+export const __Array_prototype_indexOf = function (this: any, searchElement: any, fromIndex: any = undefined): i64 {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1240,9 +1282,20 @@ export const __Array_prototype_indexOf = function (this: any, searchElement: any
   // 10. Repeat, while k < len,
   if (Porffor.type(O) == Porffor.TYPES.array) {
     const arr: any[] = O;
+    const ptr: i32 = Porffor.IR.ptr(O);
+    const from: i32 = k;
+    let found: i32 = -3;
+    // converting the index can have changed it
+    const was: i32 = len;
+    const now: i32 = (O as any[]).length;
+    Porffor.c`if (${now} == ${was} && porf_arr_listed((u32)${ptr})) ${found} = porf_arr_find((u32)${ptr}, (u32)${from}, ${searchElement}, 0);`;
+    if (found != -3) return found;
+    const text: boolean = (Porffor.type(searchElement) | 0b10000000) == Porffor.TYPES.bytestring;
     for (; k < len; k++) {
       if (__Porffor_array_has(arr, k)) {
-        if (arr[k] === searchElement) return k;
+        const e: any = arr[k];
+        if (text) if ((Porffor.type(e) | 0b10000000) != Porffor.TYPES.bytestring) continue;
+        if (e === searchElement) return k;
       } else if (__Porffor_array_hasProperty(arr, k)) {
         if (__Porffor_object_get(arr, k) === searchElement) return k;
       }
@@ -1269,7 +1322,7 @@ export const __Array_prototype_indexOf = function (this: any, searchElement: any
 
 // 23.1.3.20 Array.prototype.lastIndexOf (searchElement [, fromIndex])
 // https://tc39.es/ecma262/#sec-array.prototype.lastindexof
-export const __Array_prototype_lastIndexOf = function (this: any, _argc: i32, searchElement: any, fromIndex: any = undefined) {
+export const __Array_prototype_lastIndexOf = function (this: any, _argc: i32, searchElement: any, fromIndex: any = undefined): i64 {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1316,7 +1369,14 @@ export const __Array_prototype_lastIndexOf = function (this: any, _argc: i32, se
 
 // 23.1.3.16 Array.prototype.includes (searchElement [, fromIndex])
 // https://tc39.es/ecma262/#sec-array.prototype.includes
-export const __Array_prototype_includes = function (this: any, searchElement: any, fromIndex: any = undefined) {
+export const __Array_prototype_includes = function (this: any, searchElement: any, fromIndex: any = undefined): boolean {
+  if (Porffor.fastAnd(Porffor.type(this) == Porffor.TYPES.array, Porffor.type(fromIndex) == Porffor.TYPES.undefined)) {
+    let at: i32 = -3;
+    const self: i32 = Porffor.IR.ptr(this);
+    Porffor.c`if (porf_arr_listed((u32)${self})) ${at} = porf_arr_find((u32)${self}, 0u, ${searchElement}, 1);`;
+    if (at != -3) return at != -1;
+  }
+
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1342,6 +1402,17 @@ export const __Array_prototype_includes = function (this: any, searchElement: an
     if (k < 0) k = 0;
   }
 
+  if (Porffor.type(O) == Porffor.TYPES.array) if (k < len) {
+    const ptr: i32 = Porffor.IR.ptr(O);
+    const from: i32 = k;
+    let found: i32 = -3;
+    // converting the index can have changed it
+    const was: i32 = len;
+    const now: i32 = (O as any[]).length;
+    Porffor.c`if (${now} == ${was} && porf_arr_listed((u32)${ptr})) ${found} = porf_arr_find((u32)${ptr}, (u32)${from}, ${searchElement}, 1);`;
+    if (found != -3) return found != -1;
+  }
+
   // 10. Repeat, while k < len,
   for (; k < len; k++) {
     // a. Let elementK be ? Get(O, ! ToString(𝔽(k))).
@@ -1356,7 +1427,7 @@ export const __Array_prototype_includes = function (this: any, searchElement: an
 
 // 23.1.3.39 Array.prototype.with (index, value)
 // https://tc39.es/ecma262/#sec-array.prototype.with
-export const __Array_prototype_with = function (this: any, index: any, value: any) {
+export const __Array_prototype_with = function (this: any, index: any, value: any): any[] {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1393,7 +1464,7 @@ export const __Array_prototype_with = function (this: any, index: any, value: an
 
 // 23.1.3.4 Array.prototype.copyWithin (target, start [, end])
 // https://tc39.es/ecma262/#sec-array.prototype.copywithin
-export const __Array_prototype_copyWithin = function (this: any, target: any, start: any, end: any = undefined) {
+export const __Array_prototype_copyWithin = function (this: any, target: any, start: any, end: any = undefined): this {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1480,7 +1551,7 @@ export const __Porffor_array_isConcatSpreadable = (O: any): boolean => {
 
 // 23.1.3.2 Array.prototype.concat (...items)
 // https://tc39.es/ecma262/#sec-array.prototype.concat
-export const __Array_prototype_concat = function (this: any, ...items: any[]) {
+export const __Array_prototype_concat = function (this: any, ...items: any[]): this extends any[] ? any[] : object {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1561,7 +1632,7 @@ export const __Array_prototype_concat = function (this: any, ...items: any[]) {
 
 // 23.1.3.26 Array.prototype.reverse ()
 // https://tc39.es/ecma262/#sec-array.prototype.reverse
-export const __Array_prototype_reverse = function (this: any) {
+export const __Array_prototype_reverse = function (this: any): this {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1642,7 +1713,7 @@ export const __Array_prototype_reverse = function (this: any) {
 
 // 23.1.3.15 Array.prototype.forEach (callbackfn [, thisArg])
 // https://tc39.es/ecma262/#sec-array.prototype.foreach
-export const __Array_prototype_forEach = function (this: any, callbackFn: any, thisArg: any = undefined) {
+export const __Array_prototype_forEach = function (this: any, callbackFn: any, thisArg: any = undefined): void {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1679,7 +1750,7 @@ export const __Array_prototype_forEach = function (this: any, callbackFn: any, t
 
 // 23.1.3.8 Array.prototype.filter (callbackfn [, thisArg])
 // https://tc39.es/ecma262/#sec-array.prototype.filter
-export const __Array_prototype_filter = function (this: any, callbackFn: any, thisArg: any = undefined) {
+export const __Array_prototype_filter = function (this: any, callbackFn: any, thisArg: any = undefined): this extends any[] ? any[] : object {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1737,7 +1808,7 @@ export const __Array_prototype_filter = function (this: any, callbackFn: any, th
 
 // 23.1.3.21 Array.prototype.map (callbackfn [, thisArg])
 // https://tc39.es/ecma262/#sec-array.prototype.map
-export const __Array_prototype_map = function (this: any, callbackFn: any, thisArg: any = undefined) {
+export const __Array_prototype_map = function (this: any, callbackFn: any, thisArg: any = undefined): this extends any[] ? any[] : object {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1782,7 +1853,7 @@ export const __Array_prototype_map = function (this: any, callbackFn: any, thisA
 
 // 23.1.3.6 Array.prototype.every (callbackfn [, thisArg])
 // https://tc39.es/ecma262/#sec-array.prototype.every
-export const __Array_prototype_every = function (this: any, callbackFn: any, thisArg: any = undefined) {
+export const __Array_prototype_every = function (this: any, callbackFn: any, thisArg: any = undefined): boolean {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1827,7 +1898,7 @@ export const __Array_prototype_every = function (this: any, callbackFn: any, thi
 
 // 23.1.3.29 Array.prototype.some (callbackfn [, thisArg])
 // https://tc39.es/ecma262/#sec-array.prototype.some
-export const __Array_prototype_some = function (this: any, callbackFn: any, thisArg: any = undefined) {
+export const __Array_prototype_some = function (this: any, callbackFn: any, thisArg: any = undefined): boolean {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1890,31 +1961,31 @@ export const __Porffor_array_findViaPredicate = (O: any, predicate: any, thisArg
 
 // 23.1.3.9 Array.prototype.find (predicate [, thisArg])
 // https://tc39.es/ecma262/#sec-array.prototype.find
-export const __Array_prototype_find = function (this: any, predicate: any, thisArg: any = undefined) {
+export const __Array_prototype_find = function (this: any, predicate: any, thisArg: any = undefined): this[number] | undefined {
   return __Porffor_array_findViaPredicate(ecma262.ToObject(this), predicate, thisArg, true, false);
 };
 
 // 23.1.3.10 Array.prototype.findIndex (predicate [, thisArg])
 // https://tc39.es/ecma262/#sec-array.prototype.findindex
-export const __Array_prototype_findIndex = function (this: any, predicate: any, thisArg: any = undefined) {
+export const __Array_prototype_findIndex = function (this: any, predicate: any, thisArg: any = undefined): i64 {
   return __Porffor_array_findViaPredicate(ecma262.ToObject(this), predicate, thisArg, true, true);
 };
 
 // 23.1.3.11 Array.prototype.findLast (predicate [, thisArg])
 // https://tc39.es/ecma262/#sec-array.prototype.findlast
-export const __Array_prototype_findLast = function (this: any, predicate: any, thisArg: any = undefined) {
+export const __Array_prototype_findLast = function (this: any, predicate: any, thisArg: any = undefined): this[number] | undefined {
   return __Porffor_array_findViaPredicate(ecma262.ToObject(this), predicate, thisArg, false, false);
 };
 
 // 23.1.3.12 Array.prototype.findLastIndex (predicate [, thisArg])
 // https://tc39.es/ecma262/#sec-array.prototype.findlastindex
-export const __Array_prototype_findLastIndex = function (this: any, predicate: any, thisArg: any = undefined) {
+export const __Array_prototype_findLastIndex = function (this: any, predicate: any, thisArg: any = undefined): i64 {
   return __Porffor_array_findViaPredicate(ecma262.ToObject(this), predicate, thisArg, false, true);
 };
 
 // 23.1.3.24 Array.prototype.reduce (callbackfn [, initialValue])
 // https://tc39.es/ecma262/#sec-array.prototype.reduce
-export const __Array_prototype_reduce = function (this: any, _argc: i32, callbackFn: any, initialValue: any = undefined) {
+export const __Array_prototype_reduce = function (this: any, _argc: i32, callbackFn: any, initialValue: any = undefined): any {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -1985,7 +2056,7 @@ export const __Array_prototype_reduce = function (this: any, _argc: i32, callbac
 
 // 23.1.3.25 Array.prototype.reduceRight (callbackfn [, initialValue])
 // https://tc39.es/ecma262/#sec-array.prototype.reduceright
-export const __Array_prototype_reduceRight = function (this: any, _argc: i32, callbackFn: any, initialValue: any = undefined) {
+export const __Array_prototype_reduceRight = function (this: any, _argc: i32, callbackFn: any, initialValue: any = undefined): any {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -2161,7 +2232,7 @@ export const __Porffor_array_defaultCompare = (x: any, y: any): number => {
 
 // 23.1.3.30 Array.prototype.sort (comparefn)
 // https://tc39.es/ecma262/#sec-array.prototype.sort
-export const __Array_prototype_sort = function (this: any, comparefn: any) {
+export const __Array_prototype_sort = function (this: any, comparefn: any): this {
   // 1. If comparefn is not undefined and IsCallable(comparefn) is false, throw a TypeError exception.
   if (comparefn === undefined) comparefn = __Porffor_array_defaultCompare;
     else if (Porffor.type(comparefn) != Porffor.TYPES.function) throw new TypeError('Comparator must be a function');
@@ -2202,7 +2273,7 @@ export const __Array_prototype_sort = function (this: any, comparefn: any) {
 
 // 23.1.3.34 Array.prototype.toSorted (comparefn)
 // https://tc39.es/ecma262/#sec-array.prototype.tosorted
-export const __Array_prototype_toSorted = function (this: any, comparefn: any) {
+export const __Array_prototype_toSorted = function (this: any, comparefn: any): any[] {
   // 1. If comparefn is not undefined and IsCallable(comparefn) is false, throw a TypeError exception.
   if (comparefn === undefined) comparefn = __Porffor_array_defaultCompare;
     else if (Porffor.type(comparefn) != Porffor.TYPES.function) throw new TypeError('Comparator must be a function');
@@ -2224,7 +2295,7 @@ export const __Array_prototype_toSorted = function (this: any, comparefn: any) {
 
 // 23.1.3.33 Array.prototype.toReversed ()
 // https://tc39.es/ecma262/#sec-array.prototype.toreversed
-export const __Array_prototype_toReversed = function (this: any) {
+export const __Array_prototype_toReversed = function (this: any): any[] {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -2251,7 +2322,7 @@ export const __Array_prototype_toReversed = function (this: any) {
 
 // 23.1.3.35 Array.prototype.toSpliced (start, skipCount, ...items)
 // https://tc39.es/ecma262/#sec-array.prototype.tospliced
-export const __Array_prototype_toSpliced = function (this: any, _argc: i32, start: any, skipCount: any, ...items: any[]) {
+export const __Array_prototype_toSpliced = function (this: any, _argc: i32, start: any, skipCount: any, ...items: any[]): any[] {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -2359,7 +2430,7 @@ export const __Porffor_array_flattenInto = (target: any, source: any, sourceLen:
 
 // 23.1.3.13 Array.prototype.flat ([depth])
 // https://tc39.es/ecma262/#sec-array.prototype.flat
-export const __Array_prototype_flat = function (this: any, depth: any = undefined) {
+export const __Array_prototype_flat = function (this: any, depth: any = undefined): this extends any[] ? any[] : object {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -2390,7 +2461,7 @@ export const __Array_prototype_flat = function (this: any, depth: any = undefine
 
 // 23.1.3.14 Array.prototype.flatMap (mapperFunction [, thisArg])
 // https://tc39.es/ecma262/#sec-array.prototype.flatmap
-export const __Array_prototype_flatMap = function (this: any, mapperFunction: any, thisArg: any = undefined) {
+export const __Array_prototype_flatMap = function (this: any, mapperFunction: any, thisArg: any = undefined): this extends any[] ? any[] : object {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -2412,7 +2483,7 @@ export const __Array_prototype_flatMap = function (this: any, mapperFunction: an
 
 // 23.1.3.18 Array.prototype.join (separator)
 // https://tc39.es/ecma262/#sec-array.prototype.join
-export const __Array_prototype_join = function (this: any, _separator: any) {
+export const __Array_prototype_join = function (this: any, _separator: any): string | bytestring {
   // 1. Let O be ? ToObject(this value).
   const O: any = ecma262.ToObject(this);
 
@@ -2427,9 +2498,19 @@ export const __Array_prototype_join = function (this: any, _separator: any) {
 
   if (len == 0) return '';
   if (len > 2147483647) throw new RangeError('Invalid string length');
+  if (Porffor.fastAnd(Porffor.type(O) == Porffor.TYPES.array, Porffor.type(separator) == Porffor.TYPES.bytestring)) {
+    const ptr: i32 = Porffor.IR.ptr(O);
+    let direct: any = undefined;
+    Porffor.c`if (porf_arr_plain((u32)${ptr})) ${direct} = porf_arr_join((u32)${ptr}, ${separator});`;
+    if (direct !== undefined) return direct;
+  }
+
+  let entered: i32 = 0;
+  Porffor.c`${entered} = porf_join_enter((u32)${O}.val);`;
+  if (!entered) return '';
 
   const separatorLen: i32 = separator.length;
-  let outLen: i32 = len > 1 ? separatorLen * (len - 1) : 0;
+  let totalLen: number = len > 1 ? separatorLen * (len - 1) : 0;
   let bytesOnly: boolean = Porffor.type(separator) == Porffor.TYPES.bytestring;
   const parts: any[] = Porffor.array.new(len);
   const partLens: i32 = Porffor.malloc(len * 4);
@@ -2450,12 +2531,16 @@ export const __Array_prototype_join = function (this: any, _separator: any) {
       const part: any = ecma262.ToString(element);
       parts[i - 1] = part;
       partLen = part.length;
-      outLen += partLen;
+      totalLen += partLen;
       if (Porffor.type(part) != Porffor.TYPES.bytestring) bytesOnly = false;
     }
 
     Porffor.IR.storeI32(partLens + (i - 1) * 4, 0, partLen);
   }
+
+  Porffor.c`porf_join_leave();`;
+  if (totalLen > 536870888) throw new RangeError('Invalid string length');
+  const outLen: i32 = totalLen;
 
   if (bytesOnly) {
     const out: bytestring = Porffor.malloc(outLen + 6);
@@ -2516,7 +2601,7 @@ export const __Array_prototype_join = function (this: any, _separator: any) {
 
 // 23.1.3.36 Array.prototype.toString ()
 // https://tc39.es/ecma262/#sec-array.prototype.tostring
-export const __Array_prototype_toString = function (this: any) {
+export const __Array_prototype_toString = function (this: any): any {
   // 1. Let array be ? ToObject(this value).
   const array: any = ecma262.ToObject(this);
 
@@ -2535,7 +2620,7 @@ export const __Array_prototype_toString = function (this: any) {
 
 // 23.1.3.32 Array.prototype.toLocaleString ([reserved1 [, reserved2]])
 // https://tc39.es/ecma262/#sec-array.prototype.tolocalestring
-export const __Array_prototype_toLocaleString = function (this: any) {
+export const __Array_prototype_toLocaleString = function (this: any): string | bytestring {
   // 1. Let array be ? ToObject(this value).
   const array: any = ecma262.ToObject(this);
 
@@ -2575,23 +2660,19 @@ export const __Array_prototype_toLocaleString = function (this: any) {
   return R;
 };
 
-export const __Array_prototype_valueOf = function (this: any) {
-  return ecma262.ToObject(this);
-};
-
-export const __Array_prototype_values = function (this: any) {
+export const __Array_prototype_values = function (this: any): __Porffor_ArrayIterator {
   return __Porffor_ArrayIterator_new(this, 0);
 };
 
-export const __Array_prototype_Symbol_iterator = function (this: any) {
+export const __Array_prototype_Symbol_iterator = function (this: any): __Porffor_ArrayIterator {
   return __Porffor_ArrayIterator_new(this, 0);
 };
 
-export const __Array_prototype_keys = function (this: any) {
+export const __Array_prototype_keys = function (this: any): __Porffor_ArrayIterator {
   return __Porffor_ArrayIterator_new(this, 1);
 };
 
-export const __Array_prototype_entries = function (this: any) {
+export const __Array_prototype_entries = function (this: any): __Porffor_ArrayIterator {
   return __Porffor_ArrayIterator_new(this, 3);
 };
 

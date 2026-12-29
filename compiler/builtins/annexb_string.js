@@ -1,12 +1,12 @@
 export default () => {
   let out = '';
   const noArgs = (a0, a1) => out += `
-export const __String_prototype_${a0} = function (this: string) {
+export const __String_prototype_${a0} = function (this: string): string {
   return Porffor.concatStrings(
     Porffor.concatStrings('<${a1}>', this),
     '</${a1}>');
 };
-export const __ByteString_prototype_${a0} = function (this: bytestring) {
+export const __ByteString_prototype_${a0} = function (this: bytestring): string {
   return Porffor.callThis(__String_prototype_${a0}, this);
 };`;
 
@@ -21,20 +21,8 @@ export const __ByteString_prototype_${a0} = function (this: bytestring) {
   noArgs('sup', 'sup');
 
   const arg = (name, s1, s2) => out += `
-export const __String_prototype_${name} = function (this: string, arg: any) {
-  arg = ecma262.ToString(arg);
-  const len: i32 = arg.length;
-  const escaped: bytestring = Porffor.malloc(6 + len * 6); // overallocate in case of &quot;s
-  Porffor.IR.storeI32(escaped, 0, 0);
-  for (let i: i32 = 0; i < len; i++) {
-    const c: i32 = arg.charCodeAt(i);
-    if (c != 34) {
-      __Porffor_bytestring_appendChar(escaped, c);
-    } else {
-      __Porffor_bytestring_appendStr(escaped, '&quot;');
-    }
-  }
-
+export const __String_prototype_${name} = function (this: string, arg: any): string {
+  const escaped: any = __Porffor_string_replaceAll(ecma262.ToString(arg), '"', '&quot;');
   return Porffor.concatStrings(
     Porffor.concatStrings(
       Porffor.concatStrings(
@@ -43,7 +31,7 @@ export const __String_prototype_${name} = function (this: string, arg: any) {
       this),
     '</${s1}>');
 }
-export const __ByteString_prototype_${name} = function (this: bytestring, arg: any) {
+export const __ByteString_prototype_${name} = function (this: bytestring, arg: any): string {
   return Porffor.callThis(__String_prototype_${name}, this, arg);
 };`;
 
@@ -53,10 +41,10 @@ export const __ByteString_prototype_${name} = function (this: bytestring, arg: a
   arg('link', 'a', 'href');
 
   const prototypeAlias = (regular, annex) => out += `
-export const __String_prototype_${annex} = function (this: any) {
+export const __String_prototype_${annex} = function (this: any): string {
   return Porffor.callThis(__String_prototype_${regular}, this);
 };
-export const __ByteString_prototype_${annex} = function (this: any) {
+export const __ByteString_prototype_${annex} = function (this: any): bytestring {
   return Porffor.callThis(__ByteString_prototype_${regular}, this);
 };`;
 

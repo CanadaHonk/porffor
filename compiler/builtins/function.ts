@@ -1,11 +1,12 @@
-// @porf --closures
-
 // `eval` is invalid syntax so work around
-export const _eval = () => {
+export const _eval = (): never => {
   throw new SyntaxError('Dynamic code evaluation is not supported');
 };
 
-export const Function = function () {
+export { _eval as eval };
+
+export const Function = function (_argc: i32): Function {
+  if (_argc == 0) return function anonymous() {};
   throw new SyntaxError('Dynamic code evaluation is not supported');
 };
 
@@ -19,24 +20,28 @@ export const __Porffor_function_setName = (fn: any, key: any, prefix: any): void
   __Porffor_object_define(__Porffor_object_underlying(fn), 'name', prefix + name, 0b0010);
 };
 
-export const __Function_prototype_toString = function (this: Function) {
-  const out: bytestring = Porffor.malloc(256);
+export const __Function_prototype_toString = function (this: Function): bytestring {
+  let name: bytestring = '';
+  if (Porffor.type(this as any) == Porffor.TYPES.function) name = __Porffor_funcLut_name(this);
+  if (Porffor.comptime.flag`hasFunc.Proxy`) {
+    if (Porffor.type(this as any) == Porffor.TYPES.proxy) if (!__Porffor_proxy_isCallable(this)) throw new TypeError("Function.prototype.toString expects 'this' to be a Function");
+  }
+
+  const out: bytestring = Porffor.malloc(name.length + 64);
   Porffor.IR.storeI32(out, 0, 0);
 
   Porffor.bytestring.appendStr(out, 'function ');
-  Porffor.bytestring.appendStr(out, __Porffor_funcLut_name(this));
+  Porffor.bytestring.appendStr(out, name);
   Porffor.bytestring.appendStr(out, '() { [native code] }');
   return out;
 };
 
 // %ThrowTypeError%, sloppy functions read null
-export const __Function_prototype_caller$get = function (this: any) {
+export const __Function_prototype_caller$get = function (this: any): null {
   if (Porffor.type(this) == Porffor.TYPES.function && (__Porffor_funcLut_flags(this) & 0b1000) != 0) return null;
   throw new TypeError("'caller' and 'arguments' cannot be accessed on strict functions");
 };
-export const __Function_prototype_arguments$get = function (this: any) { return Porffor.callThis(__Function_prototype_caller$get, this); };
-
-export const __Function_prototype_toLocaleString = function (this: Function) { return Porffor.callThis(__Function_prototype_toString, this); };
+export const __Function_prototype_arguments$get = function (this: any): null { return Porffor.callThis(__Function_prototype_caller$get, this); };
 
 // 7.3.20 CreateListFromArrayLike (obj)
 // https://tc39.es/ecma262/#sec-createlistfromarraylike
@@ -48,48 +53,54 @@ export const __ecma262_CreateListFromArrayLike = (obj: any): any[] => {
   return out;
 };
 
-export const __Function_prototype_apply = function (this: Function, thisArg: any, argsArray: any) {
+export const __Function_prototype_apply = function (this: Function, thisArg: any, argsArray: any): any {
   return Porffor.call(this, argsArray == null ? [] : __ecma262_CreateListFromArrayLike(argsArray), thisArg, null);
 };
 
-export const __Function_prototype_call = function (this: Function, thisArg: any, ...args: any[]) {
+export const __Function_prototype_call = function (this: Function, thisArg: any, ...args: any[]): any {
   return Porffor.call(this, args, thisArg, null);
 };
 
-export const __Function_prototype_Symbol_hasInstance = function (this: any, V: any) {
+export const __Function_prototype_Symbol_hasInstance = function (this: any, V: any): boolean {
   return __Porffor_object_ordinaryHasInstance(this, V);
 };
 
-export const __Function_prototype_bind = function (this: Function, thisArg: any, ...args: any[]) {
+export const __Porffor_function_boundArgs = (args: any[], callArgs: any[]): any[] => {
+  const n: i32 = args.length;
+  if (n == 0) return callArgs;
+  const m: i32 = callArgs.length;
+  const out: any[] = Porffor.array.new(n + m);
+  for (let i: i32 = 0; i < n; i++) Porffor.array.fastPush(out, args[i]);
+  for (let i: i32 = 0; i < m; i++) Porffor.array.fastPush(out, callArgs[i]);
+  return out;
+};
+
+export const __Function_prototype_bind = function (this: Function, thisArg: any, ...args: any[]): Function {
   // capture the receiver before bound's own `this` shadows it
-  const target: Function = this;
+  const target: any = this;
   // only constructors bind to a constructor
   const bound: any = ecma262.IsConstructor(target) ? function (...callArgs: any[]) {
     // new.target passes through, bound itself maps to the target
-    if (new.target === undefined) return Porffor.call(target, args.concat(callArgs), thisArg, undefined);
-    return Porffor.call(target, args.concat(callArgs), null, new.target === bound ? target : new.target);
-  } : (...callArgs: any[]) => Porffor.call(target, args.concat(callArgs), thisArg, undefined);
+    if (new.target === undefined) return Porffor.call(target, __Porffor_function_boundArgs(args, callArgs), thisArg, undefined);
+    return Porffor.call(target, __Porffor_function_boundArgs(args, callArgs), null, new.target === bound ? target : new.target);
+  } : (...callArgs: any[]) => Porffor.call(target, __Porffor_function_boundArgs(args, callArgs), thisArg, undefined);
 
-  // property/descriptor paths (not funcLut) so chained binds see the bound name/length
-  let name: any = (this as any).name;
-  if ((Porffor.type(name) | 0b10000000) != Porffor.TYPES.bytestring) name = '';
-  Object.defineProperty(bound, 'name', { value: 'bound ' + name, configurable: true });
-
-  const lengthDesc: any = Object.getOwnPropertyDescriptor(this, 'length');
+  let name: any;
   let length: number = 0;
-  if (lengthDesc !== undefined && Porffor.type(lengthDesc.value) == Porffor.TYPES.number) {
-    length = ecma262.ToIntegerOrInfinity(lengthDesc.value) - args.length;
-    if (length < 0) length = 0;
+  if (Porffor.fastAnd(Porffor.type(target) == Porffor.TYPES.function, __Porffor_object_underlyingPtr(target) == 0)) {
+    name = __Porffor_funcLut_name(target);
+    length = __Porffor_funcLut_length(target) - args.length;
+  } else {
+    // chained binds see the bound name and length
+    name = (target as any).name;
+    const lengthDesc: any = Object.getOwnPropertyDescriptor(target, 'length');
+    if (lengthDesc !== undefined && Porffor.type(lengthDesc.value) == Porffor.TYPES.number) length = ecma262.ToIntegerOrInfinity(lengthDesc.value) - args.length;
   }
-  Object.defineProperty(bound, 'length', { value: length, configurable: true });
+  if ((Porffor.type(name) | 0b10000000) != Porffor.TYPES.bytestring) name = '';
+  if (length < 0) length = 0;
 
-  // bound functions have no own prototype property: drop the one given to constructor closures
-  const underlying: any = __Porffor_object_underlying(bound);
-  const entryPtr: i32 = __Porffor_object_lookup(underlying, 'prototype', __Porffor_object_hash('prototype'));
-  if (entryPtr != 0) {
-    Porffor.IR.storeU8(entryPtr, 16, Porffor.IR.loadU8(entryPtr, 16) | 0b0010);
-    __Porffor_object_delete(underlying, 'prototype');
-  }
-
+  const underlying: any = __Porffor_object_underlyingOfBound(bound);
+  __Porffor_object_slotWrite(underlying, 0, length);
+  __Porffor_object_slotWrite(underlying, 1, 'bound ' + name);
   return bound;
 };

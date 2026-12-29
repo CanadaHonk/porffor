@@ -1,5 +1,3 @@
-// @porf --closures
-
 // proxies are [ target, handler ] arrays retagged as proxy, revoked = null handler
 export const __Porffor_proxy_target = (proxy: any): any => {
   const record: any[] = Porffor.as(proxy, Porffor.TYPES.array);
@@ -20,7 +18,7 @@ export const __Porffor_proxy_trap = (handler: any, name: any): any => {
   return trap;
 };
 
-export const Proxy = function (target: any, handler: any): any {
+export const Proxy = function (target: any, handler: any): Proxy {
   if (!new.target) throw new TypeError("Constructor Proxy requires 'new'");
   if (!__Porffor_object_isObject(target)) throw new TypeError('Cannot create proxy with a non-object as target');
   if (!__Porffor_object_isObject(handler)) throw new TypeError('Cannot create proxy with a non-object as handler');
@@ -45,7 +43,17 @@ export const __Proxy_revocable = (target: any, handler: any): object => {
 export const __Porffor_proxy_sameValue = (a: any, b: any): boolean => __Object_is(a, b);
 export const __Porffor_proxy_isDataDesc = (desc: any): boolean => Porffor.fastOr('value' in desc, 'writable' in desc);
 
+// third element: getters of their exports
+export const __Porffor_proxy_exports = (proxy: any, key: any): any => {
+  if (Porffor.fastOr(Porffor.IR.loadI32(proxy, 0) != 3, Porffor.type(key) == Porffor.TYPES.symbol)) return undefined;
+  const record: any[] = Porffor.as(proxy, Porffor.TYPES.array);
+  return record[2];
+};
+
 export const __Porffor_proxy_get = (proxy: any, key: any, receiver: any): any => {
+  const exports: any = __Porffor_proxy_exports(proxy, key);
+  if (exports !== undefined) return __Porffor_object_get(exports, key);
+
   const handler: any = __Porffor_proxy_handler(proxy);
   const target: any = __Porffor_proxy_target(proxy);
   const trap: any = __Porffor_proxy_trap(handler, 'get');
@@ -162,10 +170,7 @@ export const __Porffor_proxy_defineProperty = (proxy: any, key: any, desc: any):
   const handler: any = __Porffor_proxy_handler(proxy);
   const target: any = __Porffor_proxy_target(proxy);
   const trap: any = __Porffor_proxy_trap(handler, 'defineProperty');
-  if (trap === undefined) {
-    __Object_defineProperty(target, key, desc);
-    return true;
-  }
+  if (trap === undefined) return __Reflect_defineProperty(target, key, desc);
 
   const ok: boolean = !!trap.call(handler, target, key, desc);
   if (!ok) return false;
@@ -189,8 +194,7 @@ export const __Porffor_proxy_ownKeys = (proxy: any): any[] => {
 
   const result: any = trap.call(handler, target);
   if (!__Porffor_object_isObject(result)) throw new TypeError('Proxy ownKeys trap result is not an object');
-  let len: number = ecma262.ToIntegerOrInfinity(result.length);
-  if (len < 0) len = 0;
+  const len: number = __Porffor_array_lengthOf(result);
   const keys: any[] = Porffor.array.new(4);
   const seen: Set = new Set();
   for (let i: number = 0; i < len; i++) {

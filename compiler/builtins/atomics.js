@@ -54,13 +54,13 @@ export const __Porffor_atomics_wrap = (ta: any, value: any): any => {
   return value;
 };
 
-export const __Atomics_load = (ta: any, index: any): any => {
+export const __Atomics_load = (ta: any, index: any): bigint | i32 | u32 => {
   const i: number = __Porffor_atomics_index(ta, index, false, false);
   __Porffor_atomics_revalidate(ta, i);
   return ta[i];
 };
 
-export const __Atomics_store = (ta: any, index: any, value: any): any => {
+export const __Atomics_store = (ta: any, index: any, value: any): number | bigint => {
   const i: number = __Porffor_atomics_index(ta, index, false, true);
   let v: any = __Porffor_atomics_value(ta, value);
   if (v === 0) v = 0; // -0 -> +0
@@ -69,7 +69,7 @@ export const __Atomics_store = (ta: any, index: any, value: any): any => {
   return v;
 };
 
-export const __Atomics_compareExchange = (ta: any, index: any, expected: any, replacement: any): any => {
+export const __Atomics_compareExchange = (ta: any, index: any, expected: any, replacement: any): bigint | i32 | u32 => {
   const i: number = __Porffor_atomics_index(ta, index, false, true);
   const e: any = __Porffor_atomics_wrap(ta, __Porffor_atomics_value(ta, expected));
   const r: any = __Porffor_atomics_value(ta, replacement);
@@ -83,7 +83,7 @@ export const __Atomics_compareExchange = (ta: any, index: any, expected: any, re
 
   const rmw = (name, op) => {
     out += `
-export const __Atomics_${name} = (ta: any, index: any, value: any): any => {
+export const __Atomics_${name} = (ta: any, index: any, value: any): bigint | i32 | u32 => {
   const i: number = __Porffor_atomics_index(ta, index, false, true);
   const v: any = __Porffor_atomics_wrap(ta, __Porffor_atomics_value(ta, value));
   __Porffor_atomics_revalidate(ta, i);
@@ -115,7 +115,7 @@ export const __Porffor_atomics_waitTimeout = (ta: any, index: any, value: any, t
   return t;
 };
 
-export const __Atomics_wait = (ta: any, index: any, value: any, timeout: any): any => {
+export const __Atomics_wait = (ta: any, index: any, value: any, timeout: any): 'not-equal' | 'timed-out' => {
   __Porffor_atomics_validate(ta, true, false);
   if (!__Porffor_arraybuffer_isShared(__Porffor_typedArray_buffer(ta))) throw new TypeError('Atomics.wait requires a shared typed array');
 
@@ -180,7 +180,7 @@ export const __Atomics_waitAsync = (ta: any, index: any, value: any, timeout: an
   return out;
 };
 
-export const __Atomics_notify = (ta: any, index: any, count: any): number => {
+export const __Atomics_notify = (ta: any, index: any, count: any): u31 => {
   const i: number = __Porffor_atomics_index(ta, index, true, false);
   let max: number = Infinity;
   if (Porffor.type(count) != Porffor.TYPES.undefined) max = ecma262.ToIntegerOrInfinity(count);

@@ -2276,6 +2276,7 @@ const I$resolveTimeZone = I$memo(tz => {
 });
 const I$zoneOffset = (o, t) => {
   if (o.tzOffset !== null) return o.tzOffset;
+  if (o.timeZone === 'UTC') return 0;
   const z = T$tzZone(o.timeZone);
   return z === null ? 0 : T$tzOffsetSec(z, Math.floor(t / 1000)) / 60;
 };
@@ -2283,7 +2284,8 @@ const I$newDtfSlots = () => ({
   locale: '', dataLocale: '', calendar: '', numberingSystem: '', timeZone: '', tzOffset: 0, hourCycle: undefined,
   weekday: undefined, era: undefined, year: undefined, month: undefined, day: undefined, dayPeriod: undefined, hour: undefined,
   minute: undefined, second: undefined, fractionalSecondDigits: undefined, timeZoneName: undefined, dateStyle: undefined, timeStyle: undefined,
-  boundFormat: undefined, hc: undefined, explicit: undefined
+  boundFormat: undefined, hc: undefined, explicit: undefined,
+  components: undefined, names: undefined // worked out by the first date
 });
 // mimics the en best fit patterns
 const I$bestFitComponents = (fmt, hc) => {
@@ -2711,9 +2713,18 @@ const I$dtfComponents = o => {
   }
   return c;
 };
-const I$dtParts = (o, v) => {
+const I$componentsOf = o => {
+  if (o.components === undefined) o.components = I$dtfComponents(o);
+  return o.components;
+};
+const I$dtParts = (o, v, text = false) => {
   const c = v.c, off = v.zone ? I$zoneOffset(o, v.t) : 0, f = I$dateFields(v.t, off), out = [];
+  let all = '';
   const add = (type, value, group) => {
+    if (text) {
+      all += value;
+      return;
+    }
     const p = I$part(type, value);
     p.group = group;
     I$push(out, p);
@@ -2727,7 +2738,8 @@ const I$dtParts = (o, v) => {
   // the hebrew calendar always spells out its months
   const monthWidth = hebrew && (c.month === 'numeric' || c.month === '2-digit') ? 'long' : c.month;
   const textMonth = monthWidth === 'long' || monthWidth === 'short' || monthWidth === 'narrow';
-  const numeric = I$numericDates(o.dataLocale), english = I$englishDates(o.dataLocale), region = I$asciiUpper(I$tagInfo(o.dataLocale).region || '');
+  if (o.names === undefined) o.names = { numeric: I$numericDates(o.dataLocale), english: I$englishDates(o.dataLocale), region: I$asciiUpper(I$tagInfo(o.dataLocale).region || '') };
+  const { numeric, english, region } = o.names;
   const twoDigitYear = c.year === '2-digit' && (o.dateStyle === undefined || numeric[3].indexOf('yy') !== -1);
   const yearStr = twoDigitYear ? I$numStr(o, (year % 100 + 100) % 100, true) : I$transliterate(o, String(year));
   // non-gregorian calendars other than hebrew and the lunisolar ones show their era with the year
@@ -2843,10 +2855,11 @@ const I$dtParts = (o, v) => {
     add('literal', hasTime ? ' ' : ', ', 'time');
     add('timeZoneName', I$tzName(o, c.timeZoneName, off), 'time');
   }
-  return out;
+  return text ? all : out;
 };
-const I$dateValue = (o, t) => ({ kind: '', t, c: I$dtfComponents(o), zone: true });
-const I$formatDateTime = (o, t) => I$partsToString(I$dtParts(o, I$dateValue(o, t)));
+const I$dtText = (o, v) => I$dtParts(o, v, true);
+const I$dateValue = (o, t) => ({ kind: '', t, c: I$componentsOf(o), zone: true });
+const I$formatDateTime = (o, t) => I$dtText(o, I$dateValue(o, t));
 
 // the Temporal polyfill registers how to recognise its objects
 const I$temporalKind = x => $IntlHooks$.temporalKind === undefined ? '' : $IntlHooks$.temporalKind(x);
@@ -2948,7 +2961,7 @@ const I$temporalIsoMs = (kind, x) => {
   return I$daysFromCivil(y, mo, d) * 86400000 + ((h * 60 + mi) * 60 + sec) * 1000 + ms;
 };
 const I$instantValue = (o, x) => {
-  const c = o.dateStyle !== undefined || o.timeStyle !== undefined ? I$dtfComponents(o) : I$temporalComponents(o, 'Instant');
+  const c = o.dateStyle !== undefined || o.timeStyle !== undefined ? I$componentsOf(o) : I$temporalComponents(o, 'Instant');
   if (o.dateStyle === undefined && o.timeStyle === undefined && o.explicit.timeZoneName !== undefined) c.timeZoneName = o.explicit.timeZoneName;
   return { kind: 'Instant', t: x.epochMilliseconds, c, zone: true };
 };
@@ -3046,7 +3059,7 @@ const I$dtRangeParts = (o, x, y) => {
 I$defineService(I$DateTimeFormat, 0, 'DateTimeFormat', {
   get format() {
     const o = I$unwrapLegacy(this, I$DateTimeFormat, 'an Intl.DateTimeFormat');
-    if (o.boundFormat === undefined) o.boundFormat = date => I$partsToString(I$dtParts(o, I$toDTValue(o, date)));
+    if (o.boundFormat === undefined) o.boundFormat = date => I$dtText(o, I$toDTValue(o, date));
     return o.boundFormat;
   },
   formatToParts(date) {
@@ -3775,7 +3788,7 @@ $IntlHooks$ = {
     const req = kind === 'PlainTime' ? 'time' : kind === 'PlainDate' || kind === 'PlainYearMonth' || kind === 'PlainMonthDay' ? 'date' : 'any';
     if (kind !== 'ZonedDateTime') {
       const o = I$createDateTimeFormat(locales, options, req, req === 'any' ? 'all' : req);
-      return I$partsToString(I$dtParts(o, I$toDTValue(o, x)));
+      return I$dtText(o, I$toDTValue(o, x));
     }
     const oz = I$createDateTimeFormat(locales, options, 'any', 'all', x.timeZoneId);
     const cal = x.calendarId;
@@ -3783,7 +3796,7 @@ $IntlHooks$ = {
     let v = I$instantValue(oz, x), explicitAny = false;
     for (const k in oz.explicit) if (oz.explicit[k] !== undefined) explicitAny = true;
     if (oz.dateStyle === undefined && oz.timeStyle === undefined && !explicitAny) v.c.timeZoneName = 'short';
-    return I$partsToString(I$dtParts(oz, v));
+    return I$dtText(oz, v);
   },
   dateDate(x, locales, options) { return I$dateToLocale(x, locales, options, 'date', 'date'); },
   dateTime(x, locales, options) { return I$dateToLocale(x, locales, options, 'time', 'time'); },

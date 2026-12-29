@@ -1,20 +1,20 @@
 export default ({ TYPES, TYPE_NAMES }) => {
   let out = `export const __Porffor_object_getHiddenPrototype = (trueType: i32): any => {
-  if (Porffor.comptime.flag\`hasFunc.#get___String_prototype\`) {
+  if (Porffor.comptime.flag\`hasObject.__String_prototype\`) {
     if (Porffor.fastOr(
       (trueType | 0b10000000) == Porffor.TYPES.bytestring,
       trueType == Porffor.TYPES.stringobject
     )) return __String_prototype;
   }
 
-  if (Porffor.comptime.flag\`hasFunc.#get___Number_prototype\`) {
+  if (Porffor.comptime.flag\`hasObject.__Number_prototype\`) {
     if (Porffor.fastOr(
       trueType == Porffor.TYPES.number,
       trueType == Porffor.TYPES.numberobject
     )) return __Number_prototype;
   }
 
-  if (Porffor.comptime.flag\`hasFunc.#get___Boolean_prototype\`) {
+  if (Porffor.comptime.flag\`hasObject.__Boolean_prototype\`) {
     if (Porffor.fastOr(
       trueType == Porffor.TYPES.boolean,
       trueType == Porffor.TYPES.booleanobject
@@ -26,7 +26,7 @@ export default ({ TYPES, TYPE_NAMES }) => {
 
     const proto = (TYPE_NAMES[TYPES[x]].startsWith('__') ? '' : '__') + TYPE_NAMES[TYPES[x]] + '_prototype';
     out += `
-  if (Porffor.comptime.flag\`hasFunc.#get_${proto}\`) {
+  if (Porffor.comptime.flag\`hasObject.${proto}\`) {
     if (trueType == Porffor.TYPES.${x}) return ${proto};
   }`;
   }

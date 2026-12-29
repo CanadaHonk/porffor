@@ -1,6 +1,7 @@
 import './prefs.js';
 import parse from './parser/index.js';
-import lowerTs from './typescript.js';
+import lowerTs from './syntax/typescript.js';
+import { ident, literal, call } from './syntax/walk.js';
 
 const fs = (typeof process?.version !== 'undefined' ? (await import('node:fs')) : undefined);
 
@@ -29,6 +30,21 @@ export const hashId = str => {
 
 export const buildDirOf = entry => `${process.env.HOME}/.cache/porffor/build/${hashId(entry)}`;
 
+// const g = typeof globalThis !== 'undefined' ? globalThis : self
+const globalish = x => x?.type === 'Identifier' ? /^(globalThis|global|self|window)$/.test(x.name) : x?.type === 'ConditionalExpression' ? globalish(x.consequent) || globalish(x.alternate) : x?.type === 'LogicalExpression' && (globalish(x.left) || globalish(x.right));
+const globalAliases = (node, out = new Set()) => {
+  if (node == null || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { for (const x of node) globalAliases(x, out); return out; }
+  if (node.type === 'VariableDeclarator' && node.id.type === 'Identifier' && globalish(node.init)) out.add(node.id.name);
+  if (node.type === 'AssignmentExpression' && node.left.type === 'Identifier' && globalish(node.right)) out.add(node.left.name);
+  if (node.type === 'CallExpression') {
+    const fn = node.callee.type === 'MemberExpression' && node.callee.property.name === 'call' ? node.callee.object : node.callee, skip = fn === node.callee ? 0 : 1;
+    if (fn.params) fn.params.forEach((p, i) => { if (p.type === 'Identifier' && globalish(node.arguments[i + skip])) out.add(p.name); });
+  }
+  for (const key in node) if (key[0] !== '_' && key !== 'start' && key !== 'end') { const x = node[key]; if (typeof x === 'object') globalAliases(x, out); }
+  return out;
+};
+let aliases = new Set();
 // names (or dotted Object.member reads) from `names` referenced in an ast, ignoring keys and member properties
 export const usedNames = (node, names, out = new Set()) => {
   if (node == null || typeof node !== 'object') return out;
@@ -48,10 +64,12 @@ export const usedNames = (node, names, out = new Set()) => {
       const dotted = node.object.name + '.' + node.property.name;
       if (names.has(dotted)) out.add(dotted);
       // globalThis.crypto is the crypto global
-      if (node.object.name === 'globalThis' && names.has(node.property.name)) out.add(node.property.name);
+      if ((node.object.name === 'globalThis' || aliases.has(node.object.name)) && names.has(node.property.name)) out.add(node.property.name);
     }
     return usedNames(node.computed ? [ node.object, node.property ] : node.object, names, out);
   }
+  // 'fetch' in globalThis
+  if (node.type === 'BinaryExpression' && node.operator === 'in' && node.left.type === 'Literal' && /^(globalThis|global|self|window)$/.test(node.right.name) && names.has(node.left.value)) out.add(node.left.value);
   if (node.type === 'Literal' || node.type === 'TemplateElement') return out;
   if (node.type === 'TemplateLiteral') return usedNames(node.expressions, names, out);
 
@@ -65,7 +83,7 @@ export const usedNames = (node, names, out = new Set()) => {
     // const { crypto } = globalThis, and '.x' in const { x } = y
     if (node.id.type === 'ObjectPattern') for (const p of node.id.properties) {
       if (p.key?.type !== 'Identifier' || p.computed) continue;
-      if (node.init?.type === 'Identifier' && node.init.name === 'globalThis' && names.has(p.key.name)) out.add(p.key.name);
+      if (node.init?.type === 'Identifier' && (node.init.name === 'globalThis' || aliases.has(node.init.name)) && names.has(p.key.name)) out.add(p.key.name);
       if (names.has('.' + p.key.name)) out.add('.' + p.key.name);
     }
     return usedNames(node.init, names, out);
@@ -282,10 +300,7 @@ export const isEsmSource = (file, src) => {
   }
 };
 
-export const ident = name => ({ type: 'Identifier', name });
 const assign = (left, right) => ({ type: 'ExpressionStatement', expression: { type: 'AssignmentExpression', operator: '=', left, right } });
-export const literal = value => ({ type: 'Literal', value });
-export const call = (name, args = []) => ({ type: 'CallExpression', callee: ident(name), arguments: args, optional: false });
 const throwNew = (type, message, props) => {
   const error = { type: 'NewExpression', callee: ident(type), arguments: [ literal(message) ] };
   return { type: 'ThrowStatement', argument: props ? memberCall('Object', 'assign', [ error, jsonToAst(props) ]) : error };
@@ -542,14 +557,16 @@ const dottedPath = node => node.type === 'Identifier' ? node.name
   : node.type === 'MemberExpression' && !node.computed && node.property.type === 'Identifier' ? (x => x && `${x}.${node.property.name}`)(dottedPath(node.object)) : null;
 
 const constValue = node => {
-  if (node.type === 'Literal') return node.value;
+  if (node.type === 'Literal') return node.regex || node.bigint != null ? undefined : node.value;
   if (node.type === 'UnaryExpression' && node.operator === '!') { const v = constValue(node.argument); return v === undefined ? undefined : !v; }
   if (node.type === 'BinaryExpression') {
     const l = constValue(node.left), r = constValue(node.right);
     if (l === undefined || r === undefined) return undefined;
     switch (node.operator) {
-      case '===': case '==': return l === r;
-      case '!==': case '!=': return l !== r;
+      case '===': return l === r;
+      case '!==': return l !== r;
+      case '==': return l == r;
+      case '!=': return l != r;
     }
   }
   return undefined;
@@ -617,6 +634,7 @@ const usesModuleSystem = node => {
   return false;
 };
 
+const isCreateRequire = x => (x.spec === 'module' || x.spec === 'node:module') && x.name === 'createRequire';
 // names bound to createRequire() results (createRequire being its local names)
 const createdRequires = (node, createRequire, out) => {
   if (!node || typeof node !== 'object') return out;
@@ -647,6 +665,52 @@ const requiresDynamically = (node, names) => {
   }
   for (const key in node) if (key !== 'start' && key !== 'end' && requiresDynamically(node[key], names)) return true;
   return false;
+};
+
+// always such a require (1), or a function giving one (2) like bundlers' __require
+const madeRequires = (body, createRequire) => {
+  const out = new Map();
+  const makes = x => x?.type === 'CallExpression' && (createRequire.has(x.callee.name) || x.arguments.length === 0 && x.callee.type === 'ArrowFunctionExpression' && makes(x.callee.body));
+  const gives = (x, name) => x?.type === 'Identifier' && x.name === name;
+  for (const node of body) {
+    if (node.type === 'VariableDeclaration') {
+      for (const d of node.declarations) if (d.id.type === 'Identifier' && makes(d.init)) out.set(d.id.name, 1);
+    } else if (node.type === 'FunctionDeclaration' && node.params.length === 0 && !node.async && !node.generator) {
+      // function f() { const r = createRequire(..); f = () => r; return r; }
+      const [ first, ...rest ] = node.body.body, d = first?.type === 'VariableDeclaration' && first.kind === 'const' && first.declarations.length === 1 ? first.declarations[0] : null;
+      if (d?.id.type !== 'Identifier' || !makes(d.init) || rest.length === 0 || rest.length > 2) continue;
+      const last = rest.at(-1), kept = rest.length === 2 ? rest[0].expression : null, name = d.id.name;
+      if (last.type !== 'ReturnStatement' || !gives(last.argument, name)) continue;
+      if (rest.length === 2 && !(kept?.type === 'AssignmentExpression' && kept.operator === '=' && gives(kept.left, node.id.name) && kept.right.type === 'ArrowFunctionExpression' && kept.right.params.length === 0 && gives(kept.right.body, name))) continue;
+      out.set(node.id.name, 2);
+      node._makes = kept?.left;
+    }
+  }
+  if (out.size === 0) return out;
+  const own = new Set(body.map(x => x._makes).filter(x => x));
+  const visit = node => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) { for (const x of node) visit(x); return; }
+    if (node.type === 'AssignmentExpression' || node.type === 'UpdateExpression' || node.type === 'ForInStatement' || node.type === 'ForOfStatement') {
+      const to = node.left ?? node.argument;
+      if (!own.has(to)) for (const name of to.type === 'Identifier' ? [ to.name ] : to.type === 'MemberExpression' || to.type === 'VariableDeclaration' ? [] : patternNames(to, [])) out.delete(name);
+    }
+    for (const key in node) if (key !== 'start' && key !== 'end' && key !== '_makes') visit(node[key]);
+  };
+  visit(body);
+  return out;
+};
+
+// rolldown writes __require()("util")
+const askedBuiltins = (node, runtime, out = new Set()) => {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { for (const x of node) askedBuiltins(x, runtime, out); return out; }
+  if (node.type === 'CallExpression' && node.callee.type !== 'MemberExpression' && node.arguments.length === 1 && typeof node.arguments[0].value === 'string') {
+    const name = node.arguments[0].value.replace(/^node:/, '');
+    if (runtime && (RUNTIME_ROOT + '/node/' + name + '.js') in runtime) out.add('node:' + name);
+  }
+  for (const key in node) if (key !== 'start' && key !== 'end') askedBuiltins(node[key], runtime, out);
+  return out;
 };
 
 // vm sources known at compile time: literals and string vars built up in source order, ignoring scopes
@@ -939,6 +1003,7 @@ export default (entrySource, entryFile, opts = {}) => {
   packages = new Map();
   const vmSources = new Map();
   const requireSites = [];
+  const made = new Map(); // names that are a require of node's module system, see madeRequires
   const runtimeImportSites = [];
   const runtime = opts.runtimeImports ?? null;
   const entryDir = dirname(entryFile);
@@ -1328,6 +1393,14 @@ export default (entrySource, entryFile, opts = {}) => {
       requireSites.push([ site, d ]);
       return site;
     };
+    const madeTarget = node => {
+      const giver = node.callee.type === 'CallExpression' && node.callee.arguments.length === 0, f = giver ? node.callee.callee : node.callee, spec = node.arguments[0]?.value;
+      if (made.size === 0 || f.type !== 'Identifier' || typeof spec !== 'string' || node.arguments.length !== 1 || shadowed(f.name) || made.get(map.get(f.name)) !== (giver ? 2 : 1)) return null;
+      const key = builtinKey(spec.replace(/^node:/, ''), mod.file, spec.startsWith('node:'));
+      if (!key || !(key in runtime)) return null;
+      const d = dep(mod, { source: node.arguments[0] });
+      return d.exports.has('default') ? exportExpr(resolveExport(d, 'default')) : null;
+    };
     // process.getBuiltinModule('x') links the builtin like require, undefined when there is none
     const builtinModuleTarget = node => {
       const callee = node.callee, spec = node.arguments[0]?.value;
@@ -1466,7 +1539,7 @@ export default (entrySource, entryFile, opts = {}) => {
           // a created require (bundlers' __require) loading a builtin at runtime needs it linked
           const spec = node.callee.type === 'Identifier' && /require$/i.test(node.callee.name) && typeof node.arguments[0]?.value === 'string' ? node.arguments[0].value : null;
           if (spec && runtime && builtinKey(spec.replace(/^node:/, ''), mod.file, spec.startsWith('node:')) in runtime) dep(mod, { source: literal(spec) }, true, 'required');
-          return requireTarget(node) ?? builtinModuleTarget(node) ?? walkKeys(node);
+          return requireTarget(node) ?? madeTarget(node) ?? builtinModuleTarget(node) ?? walkKeys(node);
         }
         case 'NewExpression':
           vmSource(node);
@@ -1560,16 +1633,21 @@ export default (entrySource, entryFile, opts = {}) => {
       }
     };
     const classes = mod.body.filter(x => x.type === 'ClassDeclaration').map(x => [ x, x.id.name ]);
-    const createRequire = new Set(mod.imports.filter(x => (x.spec === 'module' || x.spec === 'node:module') && x.name === 'createRequire').map(x => x.local));
+    const createRequire = new Set(mod.imports.filter(isCreateRequire).map(x => x.local));
     const dynamicRequire = mod.esm && mod.imports.some(x => x.spec === 'module' || x.spec === 'node:module') && requiresDynamically(mod.body, createdRequires(mod.body, createRequire, new Set()));
     for (let i = 0; i < mod.body.length; i++) mod.body[i] = walk(mod.body[i]);
     if (mod.requireUsed || mod.moduleUsed || mod.metaResolve) dep(mod, { source: literal('node:module') });
-    if (mod.requireUsed || dynamicRequire) requireCandidates(mod);
+    if (mod.requireUsed || dynamicRequire) {
+      for (const x of askedBuiltins(mod.body, runtime)) dep(mod, { source: literal(x) }, true, 'required');
+      requireCandidates(mod);
+    }
 
     // classes used before their declaration become hoisted vars
     for (const [ decl, name ] of classes) {
       if (!(firstRef.get(name) < decl.start)) continue;
-      mod.body[mod.body.indexOf(decl)] = varDecl('var', decl.id.name, { ...decl, type: 'ClassExpression' });
+      const x = varDecl('var', decl.id.name, { ...decl, type: 'ClassExpression' });
+      x._class = true;
+      mod.body[mod.body.indexOf(decl)] = x;
     }
   };
 
@@ -1679,6 +1757,10 @@ export default (entrySource, entryFile, opts = {}) => {
     for (;;) {
       const pending = [ ...modules.values() ].filter(m => !m.renamed);
       if (pending.length === 0) break;
+      for (const mod of pending) if (mod.esm && runtime) {
+        const names = new Set(mod.imports.filter(isCreateRequire).map(x => x.local));
+        if (names.size !== 0) for (const [ name, kind ] of madeRequires(mod.body, names)) made.set(globalName(mod, name), kind);
+      }
       for (const mod of pending) {
         mod.renamed = true;
         const map = new Map();
@@ -1728,7 +1810,11 @@ export default (entrySource, entryFile, opts = {}) => {
   const globals = Prefs.exposeGc ? { ...opts.runtimeGlobals, gc: [ 'internal/host', 'gc' ] } : opts.runtimeGlobals;
   if (runtime && globals) {
     const names = new Set(Object.keys(globals)), used = new Set();
-    for (const mod of modules.values()) if (!mod.file.startsWith(RUNTIME_ROOT)) usedNames(mod.body, names, used);
+    for (const mod of modules.values()) if (!mod.file.startsWith(RUNTIME_ROOT)) {
+      aliases = globalAliases(mod.body);
+      usedNames(mod.body, names, used);
+    }
+    aliases = new Set();
     usedNames([ ...vmSources.values() ], names, used);
     if (used.size > 0) {
       let src = '';
@@ -1905,14 +1991,67 @@ export default (entrySource, entryFile, opts = {}) => {
     for (const k in node) if (k[0] !== '_' && k !== 'loc' && lexicalThis(node[k])) return true;
     return false;
   };
-  // const functions and objects of literals have no effects, so stay top-level consts outside the lazy body
-  const constFunc = x => x.type === 'VariableDeclaration' && x.kind === 'const' && x.declarations.every(d => d.id.type === 'Identifier' &&
-    (d.init?.type === 'FunctionExpression' || literalObject(d.init) || (d.init?.type === 'ArrowFunctionExpression' && !lexicalThis(d.init.body) && !lexicalThis(d.init.params))));
+  // functions, classes and data without effects stay at the top level, using only what does too
+  const settled = new Set([ 'undefined', 'NaN', 'Infinity' ]), primitives = new Set(settled), BASES = new Set([ ...PURE_NEW, 'Array', 'Object', 'Error', 'TypeError', 'RangeError', 'SyntaxError' ]);
+  const isPrimitive = x => {
+    switch (x.type) {
+      case 'Literal': return !x.regex && x.bigint == null;
+      case 'Identifier': return primitives.has(x.name);
+      case 'UnaryExpression': return x.operator !== 'delete' && isPrimitive(x.argument);
+      case 'BinaryExpression': return x.operator !== 'in' && x.operator !== 'instanceof' && isPrimitive(x.left) && isPrimitive(x.right);
+      case 'LogicalExpression': return isPrimitive(x.left) && isPrimitive(x.right);
+      case 'ConditionalExpression': return isPrimitive(x.test) && isPrimitive(x.consequent) && isPrimitive(x.alternate);
+      case 'TemplateLiteral': return x.expressions.every(isPrimitive);
+    }
+    return false;
+  };
+  const settles = x => {
+    if (isPrimitive(x)) return true;
+    switch (x.type) {
+      case 'Literal': case 'FunctionExpression': return true;
+      case 'Identifier': return settled.has(x.name);
+      case 'ArrowFunctionExpression': return !lexicalThis(x.body) && !lexicalThis(x.params);
+      case 'ClassDeclaration': case 'ClassExpression': return (!x.superClass || x.superClass.type === 'Identifier' && (classes.has(x.superClass.name) || BASES.has(x.superClass.name))) && x.decorators.length === 0 &&
+        x.body.body.every(y => y.type === 'MethodDefinition' ? !y.computed && y.decorators.length === 0 : y.type === 'PropertyDefinition' && !y.computed && y.decorators.length === 0 && (!y.static || !y.value || settles(y.value) && !lexicalThis(y.value)));
+      case 'ArrayExpression': return x.elements.every(y => y === null || y.type !== 'SpreadElement' && settles(y));
+      case 'ObjectExpression': return x.properties.every(y => y.type === 'Property' && !y.computed && (y.kind !== 'init' || settles(y.value)));
+      case 'NewExpression': return x.callee.type === 'Identifier' && PURE_NEW.has(x.callee.name) && x.callee.name !== 'RegExp' &&
+        (x.arguments.length === 0 || x.arguments.length === 1 && x.arguments[0].type === 'ArrayExpression' && settles(x.arguments[0]) && (x.callee.name === 'Set' || x.callee.name === 'Map' && x.arguments[0].elements.every(y => y?.type === 'ArrayExpression')));
+      case 'CallExpression': return x.callee.type === 'Identifier' && x.callee.name === 'Symbol' && x.arguments.every(isPrimitive);
+    }
+    return false;
+  };
+  const classes = new Set();
+  // names given another value somewhere
+  const given = (node, out) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { for (const x of node) given(x, out); return out; }
+    if (node.type === 'AssignmentExpression' || (node.type === 'ForOfStatement' || node.type === 'ForInStatement') && node.left.type !== 'VariableDeclaration') patternNames(node.left, out);
+    for (const k in node) if (k[0] !== '_' && k !== 'start' && k !== 'end') given(node[k], out);
+    return out;
+  };
+  const settle = (x, changed) => {
+    if (x.type === 'ClassDeclaration') {
+      if (!settles(x)) return false;
+      if (!changed.has(x.id.name)) { settled.add(x.id.name); classes.add(x.id.name); }
+      return true;
+    }
+    if (x.type !== 'VariableDeclaration' || x.kind !== 'const' && x.kind !== 'let' && !x._class) return false;
+    for (const d of x.declarations) if (d.id.type !== 'Identifier' || !d.init || !settles(d.init)) return false;
+    if (x.kind !== 'let') for (const d of x.declarations) if (!changed.has(d.id.name)) {
+      settled.add(d.id.name);
+      if (isPrimitive(d.init)) primitives.add(d.id.name);
+      if (d.init.type === 'ClassExpression') classes.add(d.id.name);
+    }
+    return true;
+  };
   const lazyBody = mod => {
     const names = [], hoisted = [], consts = [], stmts = [];
+    const changed = new Set(mod.esm ? given(mod.body, []) : []);
+    for (const x of mod.body) if (x.type === 'FunctionDeclaration' && !changed.has(x.id.name)) settled.add(x.id.name);
     for (const x of mod.body) {
       if (x.type === 'FunctionDeclaration') { hoisted.push(x); continue; }
-      if (mod.esm && constFunc(x)) { consts.push(x); continue; }
+      if (mod.esm && settle(x, changed)) { consts.push(x); continue; }
       if (x.type === 'ClassDeclaration') {
         names.push(x.id.name);
         stmts.push(assign(ident(x.id.name), { ...x, type: 'ClassExpression' }));
@@ -2152,7 +2291,7 @@ export default (entrySource, entryFile, opts = {}) => {
   };
 
   const runtimeUnits = new Set(order.filter(mod => mod.file.startsWith(RUNTIME_ROOT)).map(mod => mod.id));
-  const GLOBAL_OBJECTS = new Set([ 'globalThis', 'self', 'global', 'window' ]);
+  const GLOBAL_OBJECTS = globalAliases(body.filter(x => !runtimeUnits.has(x._unit)), new Set([ 'globalThis', 'self', 'global', 'window' ]));
   const cryptoMod = modules.get(RUNTIME_ROOT + '/node/crypto.js');
   const randomBytes = cryptoMod && globalName(cryptoMod, 'randomBytes');
   const globalsUnit = order.find(mod => mod.file === RUNTIME_ROOT + '/node/internal/globals.js')?.id;
@@ -2328,6 +2467,8 @@ export default (entrySource, entryFile, opts = {}) => {
         if (/^(Compression|Decompression)Stream(#m|$)/.test(node.callee.name ?? node.callee.property?.name) && node.arguments[0]?.type !== 'Literal') [ 'deflate', 'deflate-raw', 'gzip', 'brotli' ].forEach(liveName);
         break;
       case 'BinaryExpression':
+        // 'fetch' in globalThis
+        if (node.operator === 'in' && typeof node.left.value === 'string') liveGlobal(node.left.value);
         if ([ '===', '!==', '==', '!=', 'in' ].includes(node.operator) || (node.operator === 'instanceof' && ctorOf(node.right))) {
           for (const x of [ node.left, node.right ]) scan(ctorOf(x)?.object ?? x, unit);
           return;
@@ -2382,6 +2523,24 @@ export default (entrySource, entryFile, opts = {}) => {
     }
     for (const key in node) if (key !== 'start' && key !== 'end') scan(node[key], unit);
   };
+  // null when it has to run
+  const setupRoot = x => {
+    const e = runtimeUnits.has(unitOf(x)) && x.type === 'ExpressionStatement' ? x.expression : null, src = srcs[unitOf(x)] ?? '';
+    if (e?.type !== 'AssignmentExpression' || e.operator !== '=' || e.left.type !== 'MemberExpression' || !(!e.left.computed || pure(e.left.property, src) || dottedPath(e.left.property)) ||
+      !(pure(e.right, src) || (protoOf(e.right.object) && !e.right.computed))) return null;
+    let root = e.left.object;
+    while (root.type === 'MemberExpression' && !root.computed) root = root.object;
+    return root.type === 'Identifier' ? root.name : null;
+  };
+  const setupTarget = x => {
+    const e = runtimeUnits.has(unitOf(x)) && x.type === 'ExpressionStatement' ? x.expression : null, src = srcs[unitOf(x)] ?? '';
+    return e?.type === 'CallExpression' && e.callee.type === 'MemberExpression' && e.callee.object.name === 'Object' &&
+      [ 'defineProperty', 'defineProperties', 'setPrototypeOf', 'assign' ].includes(e.callee.property.name) && e.arguments.every(a => pure(a, src) || protoOf(a)) ? (protoOf(e.arguments[0])?.object ?? e.arguments[0])?.name : null;
+  };
+  const setsUpOther = x => {
+    const root = setupRoot(x) ?? setupTarget(x);
+    return root != null && root.includes('#m') && root.slice(root.lastIndexOf('#m') + 2) !== unitOf(x);
+  };
   const stmt = x => {
     const unit = unitOf(x), src = srcs[unit] ?? '';
     const decl = declName(x, src);
@@ -2402,30 +2561,31 @@ export default (entrySource, entryFile, opts = {}) => {
     // the node globals prelude installs each x (defineProperty(globalThis, 'x', ...), globalThis.x = ...) once x is read
     const installed = unit === globalsUnit && e ? (e.type === 'CallExpression' ? e.arguments[1]?.value : e.left?.object?.name === 'globalThis' ? e.left.property.name : null) : null;
     if (installed && !liveGlobals.has(installed)) return wait(waitingGlobals, installed, { node: x, unit, stmt: true });
-    if (e?.type === 'AssignmentExpression' && e.operator === '=' && e.left.type === 'MemberExpression' && (!e.left.computed || pure(e.left.property, src) || dottedPath(e.left.property)) &&
-      (pure(e.right, src) || (protoOf(e.right.object) && !e.right.computed))) {
-      let root = e.left.object;
-      while (root.type === 'MemberExpression' && !root.computed) root = root.object;
-      if (root.type === 'Identifier' && root.name.includes('#m') && !liveIds.has(root.name)) return wait(waitingIds, root.name, { node: x, unit, stmt: true });
-      if (root.type === 'Identifier' && !e.left.computed && !isLiveName(e.left.property.name)) return wait(waitingNames, e.left.property.name, { node: x, unit });
-    }
-    const target = e?.type === 'CallExpression' && e.callee.type === 'MemberExpression' && e.callee.object.name === 'Object' &&
-      [ 'defineProperty', 'defineProperties', 'setPrototypeOf', 'assign' ].includes(e.callee.property.name) && e.arguments.every(a => pure(a, src) || protoOf(a)) ? (protoOf(e.arguments[0])?.object ?? e.arguments[0])?.name : null;
+    const root = setupRoot(x);
+    if (root?.includes('#m') && !liveIds.has(root)) return wait(waitingIds, root, { node: x, unit, stmt: true });
+    if (root != null && !e.left.computed && !isLiveName(e.left.property.name)) return wait(waitingNames, e.left.property.name, { node: x, unit });
+    const target = setupTarget(x);
     if (target?.includes('#m') && !liveIds.has(target)) return wait(waitingIds, target, { node: x, unit });
 
     x._dead = false;
+    if (droppable.has(unit)) liveUnit(unit);
     scan(x, unit);
   };
 
   for (const x of body) {
-    if (droppable.has(unitOf(x)) && !liveUnits.has(unitOf(x))) wait(waitingUnits, unitOf(x), { node: x, unit: unitOf(x), stmt: true });
+    if (droppable.has(unitOf(x)) && !liveUnits.has(unitOf(x)) && !setsUpOther(x)) wait(waitingUnits, unitOf(x), { node: x, unit: unitOf(x), stmt: true });
       else stmt(x);
     while (queue.length > 0) {
       const item = queue.pop();
       if (item.stmt) stmt(item.node);
         else if (item.cls) { item.node._dead = false; classUse(item.cls, item.unit); }
         else if (item.member) { item.node._dead = false; shakeMember(item.node, item.unit); }
-        else { item.node._dead = false; scan(item.node, item.unit); }
+        else {
+          item.node._dead = false;
+          // setting up another module's binding can be the first use of its own
+          liveUnit(item.unit);
+          scan(item.node, item.unit);
+        }
     }
   }
 

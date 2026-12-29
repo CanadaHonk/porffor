@@ -45,7 +45,7 @@ try {
 // a stale binary silently misattributes compiler changes - warn loudly
 try {
   let newest = 0;
-  for (const d of [ 'compiler', 'compiler/builtins', 'compiler/parser', 'runtime', 'runtime/node' ]) {
+  for (const d of [ 'compiler', 'compiler/analyze', 'compiler/builtins', 'compiler/emit', 'compiler/library', 'compiler/parser', 'compiler/syntax', 'runtime', 'runtime/node' ]) {
     const dir = join(__dirname, '..', d);
     for (const f of fs.readdirSync(dir)) {
       if (/\.(js|ts)$/.test(f)) newest = Math.max(newest, fs.statSync(join(dir, f)).mtimeMs);

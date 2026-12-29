@@ -37,7 +37,6 @@ const runNativeSource = (source, output, module = Prefs.module) => {
   }
 };
 
-Prefs.optUnused = false;
 Prefs.O = 1;
 Prefs.p = true;
 Prefs.module = true;

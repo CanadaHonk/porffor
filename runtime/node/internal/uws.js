@@ -1,4 +1,4 @@
-// http server on uWebSockets (compiler/uwebsockets/porf_uws.cpp) on the libuv loop
+// http server on uWebSockets (compiler/deps/uwebsockets/porf_uws.cpp) on the libuv loop
 import '../c-helpers.js';
 import './uv.js';
 import { drain, reportUncaught } from './loop.js';

@@ -12,15 +12,12 @@ export const WeakRef = function (target: any): WeakRef {
   return out;
 };
 
-export const __WeakRef_prototype_deref = function (this: WeakRef) {
+export const __WeakRef_prototype_deref = function (this: WeakRef): object | symbol | undefined {
   const ref: i32 = Porffor.IR.ptr(this);
   const target: any = Porffor.IR.loadJv(ref, 0);
   if (target !== undefined) Porffor.c`porf_weak_keep((u32)${ref});`;
   return target;
 };
-
-export const __WeakRef_prototype_toString = function (this: WeakRef) { return '[object WeakRef]'; };
-export const __WeakRef_prototype_toLocaleString = function (this: WeakRef) { return Porffor.callThis(__WeakRef_prototype_toString, this); };
 
 export const __Porffor_canBeHeldWeakly = (v: any): boolean => {
   if (Porffor.type(v) == Porffor.TYPES.symbol) return __Symbol_keyFor(v) === undefined;

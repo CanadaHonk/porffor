@@ -69,6 +69,7 @@ export function readFile(path, options, cb) {
 }
 
 export const readFileSync = (path, options) => {
+  if (options === 'utf8' || options === 'utf-8') return binding.readFile(path, undefined, true);
   options = getOptions(options);
   const { encoding } = options;
   if (encoding === 'utf8' || encoding === 'utf-8') return binding.readFile(path, options.flag, true);

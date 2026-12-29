@@ -3794,7 +3794,8 @@ if ($IntlHooks$ !== undefined) $IntlHooks$.temporalKind = x => {
   const sl = T$slotsOf(x);
   return sl === undefined ? '' : T$KIND_NAMES[sl.brand];
 };
-T$defineHidden(globalThis, 'Temporal', Temporal);
+// in scripts the variable is one already
+try { T$defineHidden(globalThis, 'Temporal', Temporal); } catch {}
 T$defineTag(T$Now, 'Temporal.Now');
 {
   const nowKeys = [ 'instant', 'timeZoneId', 'zonedDateTimeISO', 'plainDateTimeISO', 'plainDateISO', 'plainTimeISO' ];

@@ -1,6 +1,6 @@
 // 21.1.1.1 Number (value)
 // https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-number-constructor-number-value
-export const Number = function (value: any): number|NumberObject|any {
+export const Number = function (value: any): number | NumberObject {
   // 1. If value is present, then
   // 2. Else, let n be +0𝔽: codegen passes 0 for a missing value
   // a. Let prim be ? ToNumeric(value).
@@ -52,7 +52,7 @@ export const __Number_isSafeInteger = (value: any): boolean => {
   return value >= -9007199254740991 && value <= 9007199254740991;
 };
 
-export const __Number_prototype_toString = function (this: number, radix: any) {
+export const __Number_prototype_toString = function (this: number, radix: any): bytestring {
   let n: number = this;
   if (Porffor.type(radix) == Porffor.TYPES.undefined) radix = 10;
     else radix = ecma262.ToIntegerOrInfinity(radix);
@@ -66,9 +66,9 @@ export const __Number_prototype_toString = function (this: number, radix: any) {
   return out;
 };
 
-export const __Number_prototype_toFixed = function (this: number, fractionDigits: number) {
+export const __Number_prototype_toFixed = function (this: number, fractionDigits: any): bytestring {
   let n: number = this;
-  fractionDigits = Math.trunc(fractionDigits);
+  fractionDigits = ecma262.ToIntegerOrInfinity(fractionDigits);
   if (fractionDigits < 0 || fractionDigits > 100) {
     throw new RangeError('toFixed() fractionDigits argument must be between 0 and 100');
   }
@@ -78,9 +78,9 @@ export const __Number_prototype_toFixed = function (this: number, fractionDigits
   return out;
 };
 
-export const __Number_prototype_toLocaleString = function (this: number) { return Porffor.callThis(__Number_prototype_toString, this, 10); };
+export const __Number_prototype_toLocaleString = function (this: number): bytestring { return Porffor.callThis(__Number_prototype_toString, this, 10); };
 
-export const __Number_prototype_toExponential = function (this: number, fractionDigits: any) {
+export const __Number_prototype_toExponential = function (this: number, fractionDigits: any): bytestring {
   let n: number = this;
   const digits: number = ecma262.ToIntegerOrInfinity(fractionDigits);
   if (Number.isFinite(n) && (digits < 0 || digits > 100)) {
@@ -96,7 +96,7 @@ export const __Number_prototype_toExponential = function (this: number, fraction
   return out;
 };
 
-export const __Number_prototype_toPrecision = function (this: number, precision: any) {
+export const __Number_prototype_toPrecision = function (this: number, precision: any): bytestring {
   let n: number = this;
   let out: bytestring = '';
   if (Porffor.type(precision) == Porffor.TYPES.undefined) {
@@ -115,14 +115,14 @@ export const __Number_prototype_toPrecision = function (this: number, precision:
 
 // 21.1.3.7 Number.prototype.valueOf ()
 // https://tc39.es/ecma262/#sec-number.prototype.valueof
-export const __Number_prototype_valueOf = function (this: number) {
+export const __Number_prototype_valueOf = function (this: number): number {
   // 1. Return ? ThisNumberValue(this value).
   return this as f64;
 };
 
 
 export const parseInt = (input: any, radix: any): f64 => {
-  input = ecma262.ToString(input).trimStart();
+  input = ecma262.ToString(input);
   radix = ecma262.ToIntegerOrInfinity(radix);
   if (!Number.isFinite(radix)) radix = 0;
 

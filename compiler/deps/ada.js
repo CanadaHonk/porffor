@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { hashId } from './modules.js';
+import { hashId } from '../modules.js';
 import { cachedDep } from './uwebsockets.js';
 
 export const ADA_VERSION = '4.0.0';

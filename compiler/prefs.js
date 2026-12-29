@@ -1,4 +1,4 @@
-const onByDefault = [ 'optUnused', 'optTypes', 'ctHash', 'closures', 'lazyObjects', 'ic' ];
+const onByDefault = [ 'lazyObjects', 'ic' ];
 
 const nameToKey = x => (x === 'secure' ? 'safe' : x).replace(/[a-z]-[a-z]/g, y => `${y[0]}${y[2].toUpperCase()}`);
 
@@ -27,5 +27,4 @@ const getPrefs = () => {
 };
 getPrefs();
 
-export const uncache = () => getPrefs();
-globalThis.argvChanged = uncache;
+globalThis.argvChanged = getPrefs;

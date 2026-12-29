@@ -32,7 +32,7 @@ export const __Porffor_base64_lastChunkHandling = (options: any): i32 => {
   throw new TypeError('Invalid lastChunkHandling');
 };
 
-export const __Uint8Array_prototype_toBase64 = function (this: any, options: any = undefined) {
+export const __Uint8Array_prototype_toBase64 = function (this: any, options: any = undefined): bytestring {
   __Porffor_uint8array_validate(this);
   const url: boolean = __Porffor_base64_alphabet(options);
   let omitPadding: boolean = false;
@@ -104,7 +104,7 @@ export const __Uint8Array_prototype_toBase64 = function (this: any, options: any
   return output;
 };
 
-export const __Uint8Array_prototype_toHex = function (this: any) {
+export const __Uint8Array_prototype_toHex = function (this: any): bytestring {
   __Porffor_uint8array_validate(this);
   const len: i32 = __Porffor_typedArray_validate(this);
   const taPtr: i32 = Porffor.IR.ptr(this);
@@ -234,7 +234,7 @@ export const __Porffor_fromBase64 = (str: any, url: boolean, lastChunkHandling: 
   return result;
 };
 
-export const __Uint8Array_fromBase64 = (str: any, options: any = undefined) => {
+export const __Uint8Array_fromBase64 = (str: any, options: any = undefined): Uint8Array => {
   if ((Porffor.type(str) | 0b10000000) != Porffor.TYPES.bytestring) {
     throw new TypeError('First argument must be a string');
   }
@@ -251,7 +251,7 @@ export const __Uint8Array_fromBase64 = (str: any, options: any = undefined) => {
   return ta;
 };
 
-export const __Uint8Array_prototype_setFromBase64 = function (this: any, str: any, options: any = undefined) {
+export const __Uint8Array_prototype_setFromBase64 = function (this: any, str: any, options: any = undefined): object {
   __Porffor_uint8array_validate(this);
   if (__Porffor_typedArray_immutable(this)) throw new TypeError('Cannot write to an immutable ArrayBuffer');
   if ((Porffor.type(str) | 0b10000000) != Porffor.TYPES.bytestring) {
@@ -300,7 +300,7 @@ export const __Porffor_fromHex = (str: any, dest: i32, maxLength: i32): object =
   return result;
 };
 
-export const __Uint8Array_fromHex = (str: any) => {
+export const __Uint8Array_fromHex = (str: any): Uint8Array => {
   if ((Porffor.type(str) | 0b10000000) != Porffor.TYPES.bytestring) {
     throw new TypeError('First argument must be a string');
   }
@@ -310,7 +310,7 @@ export const __Uint8Array_fromHex = (str: any) => {
   return ta;
 };
 
-export const __Uint8Array_prototype_setFromHex = function (this: any, str: any) {
+export const __Uint8Array_prototype_setFromHex = function (this: any, str: any): object {
   __Porffor_uint8array_validate(this);
   if (__Porffor_typedArray_immutable(this)) throw new TypeError('Cannot write to an immutable ArrayBuffer');
   if ((Porffor.type(str) | 0b10000000) != Porffor.TYPES.bytestring) {

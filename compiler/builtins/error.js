@@ -34,7 +34,7 @@ export const ${name} = function (${args}): ${name} {
   for (const x of ERROR_NAMES) error(x);
 
   out += `
-export const __Error_prototype_toString = function (this: any) {
+export const __Error_prototype_toString = function (this: any): string | bytestring {
   if (!Porffor.object.isObject(this)) throw new TypeError('Error.prototype.toString called on non-object');
 
   let name: any = this.name;
@@ -50,13 +50,13 @@ export const __Error_prototype_toString = function (this: any) {
   return name + ': ' + message;
 };
 
-export const __Error_prototype_stack$get = function (this: any) {
+export const __Error_prototype_stack$get = function (this: any): string | bytestring | undefined {
   if (!Porffor.object.isObject(this)) throw new TypeError('Error.prototype.stack getter called on non-object');
   if (!__Error_isError(this)) return undefined;
   return Porffor.callThis(__Error_prototype_toString, this);
 };
 
-export const __Error_prototype_stack$set = function (this: any, _argc: i32, value: any) {
+export const __Error_prototype_stack$set = function (this: any, _argc: i32, value: any): void {
   if (!Porffor.object.isObject(this)) throw new TypeError('Error.prototype.stack setter called on non-object');
   if (_argc == 0) throw new TypeError('Error.prototype.stack setter requires a value');
   if (this === Error.prototype) throw new TypeError('Cannot set stack on Error.prototype');

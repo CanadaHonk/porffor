@@ -1,7 +1,7 @@
 // https://tc39.es/ecma262/#sec-iterator-objects
 // iterator records are generator.ts's [ iterator, next, done, kind ] arrays, always kind 1 here
 
-export const Iterator = function (): any {
+export const Iterator = function (): object {
   if (Porffor.fastOr(new.target === undefined, new.target === Iterator)) throw new TypeError('Iterator is an abstract class');
   if (Porffor.object.isObject(this)) return this;
 
@@ -80,7 +80,7 @@ export const __Iterator_prototype_Symbol_iterator = function (this: any): any {
   return this;
 };
 
-export const __Iterator_prototype_Symbol_toStringTag$get = function (this: any): any {
+export const __Iterator_prototype_Symbol_toStringTag$get = function (this: any): 'Iterator' {
   return 'Iterator';
 };
 
@@ -88,7 +88,7 @@ export const __Iterator_prototype_Symbol_toStringTag$set = function (this: any, 
   __Porffor_iterator_setIgnoringProto(this, __Iterator_prototype, Symbol.toStringTag, value);
 };
 
-export const __Iterator_prototype_constructor$get = function (this: any): any {
+export const __Iterator_prototype_constructor$get = function (this: any): Function {
   return Iterator;
 };
 
@@ -336,27 +336,27 @@ export const __Porffor_iterator_limit = (obj: any, limit: any): number => {
   return int;
 };
 
-export const __Iterator_prototype_map = function (this: any, mapper: any): any {
+export const __Iterator_prototype_map = function (this: any, mapper: any): __Porffor_IteratorHelper {
   __Porffor_iterator_checkCallable(this, mapper);
   return __Porffor_IteratorHelper_new(__Porffor_IteratorHelper_map, __Porffor_iterator_direct(this), mapper, 0);
 };
 
-export const __Iterator_prototype_filter = function (this: any, predicate: any): any {
+export const __Iterator_prototype_filter = function (this: any, predicate: any): __Porffor_IteratorHelper {
   __Porffor_iterator_checkCallable(this, predicate);
   return __Porffor_IteratorHelper_new(__Porffor_IteratorHelper_filter, __Porffor_iterator_direct(this), predicate, 0);
 };
 
-export const __Iterator_prototype_take = function (this: any, limit: any): any {
+export const __Iterator_prototype_take = function (this: any, limit: any): __Porffor_IteratorHelper {
   const remaining: number = __Porffor_iterator_limit(this, limit);
   return __Porffor_IteratorHelper_new(__Porffor_IteratorHelper_take, __Porffor_iterator_direct(this), undefined, remaining);
 };
 
-export const __Iterator_prototype_drop = function (this: any, limit: any): any {
+export const __Iterator_prototype_drop = function (this: any, limit: any): __Porffor_IteratorHelper {
   const remaining: number = __Porffor_iterator_limit(this, limit);
   return __Porffor_IteratorHelper_new(__Porffor_IteratorHelper_drop, __Porffor_iterator_direct(this), undefined, remaining);
 };
 
-export const __Iterator_prototype_flatMap = function (this: any, mapper: any): any {
+export const __Iterator_prototype_flatMap = function (this: any, mapper: any): __Porffor_IteratorHelper {
   __Porffor_iterator_checkCallable(this, mapper);
   return __Porffor_IteratorHelper_new(__Porffor_IteratorHelper_flatMap, __Porffor_iterator_direct(this), mapper, 0);
 };
@@ -449,7 +449,7 @@ export const __Iterator_prototype_find = function (this: any, predicate: any): a
 
 
 // %WrapForValidIteratorPrototype%: [ iterator, next ]
-export const __Iterator_from = (obj: any): any => {
+export const __Iterator_from = (obj: any): object => {
   const rec: any[] = __Porffor_iterator_flattenable(obj, true);
   const iter: any = rec[0];
 
@@ -492,7 +492,9 @@ export const __Porffor_WrapForValidIterator_prototype_return = function (this: a
 
 // builtin iterators step in place: [ source, index, done, 0, prev, depth, kind (1 keys, 2 values, 3 entries), keys the index is for ]
 export const __Porffor_iterator_inPlaceRecord = (iter: any, kind: i32): any[] => {
-  const rec: any[] = Porffor.array.new(8);
+  let spare: i32 = 0;
+  Porffor.c`${spare} = porf_iter_spare; porf_iter_spare = 0;`;
+  const rec: any[] = spare != 0 ? spare : Porffor.array.new(8);
   rec[0] = iter;
   rec[1] = 0;
   rec[2] = false;
@@ -593,7 +595,7 @@ export const __Porffor_iterator_isBuiltinNext = (type: i32, next: any): boolean 
 
 
 // https://tc39.es/proposal-iterator-sequencing/
-export const __Iterator_concat = (...items: any[]): any => {
+export const __Iterator_concat = (...items: any[]): __Porffor_IteratorHelper => {
   const list: any[] = Porffor.array.new(items.length * 2);
   for (let i: i32 = 0; i < items.length; i++) {
     const item: any = items[i];
@@ -650,7 +652,7 @@ export const __Porffor_IteratorHelper_zipNew = (iters: any[], mode: i32, padding
   return h;
 };
 
-export const __Iterator_zip = (iterables: any, options: any = undefined): any => {
+export const __Iterator_zip = (iterables: any, options: any = undefined): __Porffor_IteratorHelper => {
   if (!Porffor.object.isObject(iterables)) throw new TypeError('Iterator.zip argument is not an object');
   const mode: i32 = __Porffor_iterator_zipMode(options);
   const paddingOption: any = __Porffor_iterator_zipPadding(options, mode);
@@ -712,7 +714,7 @@ export const __Iterator_zip = (iterables: any, options: any = undefined): any =>
   return __Porffor_IteratorHelper_zipNew(iters, mode, padding, undefined);
 };
 
-export const __Iterator_zipKeyed = (iterables: any, options: any = undefined): any => {
+export const __Iterator_zipKeyed = (iterables: any, options: any = undefined): __Porffor_IteratorHelper => {
   if (!Porffor.object.isObject(iterables)) throw new TypeError('Iterator.zipKeyed argument is not an object');
   const mode: i32 = __Porffor_iterator_zipMode(options);
   const paddingOption: any = __Porffor_iterator_zipPadding(options, mode);

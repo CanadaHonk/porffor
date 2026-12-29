@@ -56,7 +56,8 @@ export const builtinModules = [
   'wasi', 'worker_threads', 'zlib', 'node:ffi', 'node:sea', 'node:sqlite', 'node:test', 'node:test/reporters'
 ];
 
-export const isBuiltin = id => typeof id === 'string' && (builtinModules.includes(id) || (id.startsWith('node:') && builtinModules.includes(id.slice(5))));
+const builtinIds = new Set([ ...builtinModules, ...builtinModules.map(x => 'node:' + x) ]);
+export const isBuiltin = id => builtinIds.has(id);
 
 // builtins are compiled in, so only the ones the program links can be loaded
 const loadBuiltin = id => {
@@ -202,6 +203,8 @@ const notFound = (request, requireStack) => {
   throw Object.assign(codedError(Error, 'MODULE_NOT_FOUND', message), { requireStack });
 };
 
+const resolvedRequests = new Map();
+
 export class Module {
   constructor(id = '', parent) {
     this.id = id;
@@ -229,7 +232,6 @@ export class Module {
   static _cache = Object.create(null);
   static _extensions = Object.create(null);
   static _pathCache = Object.create(null);
-  static globalPaths = (process.env.NODE_PATH ?? '').split(':').filter(Boolean);
   static builtinModules = builtinModules;
   static isBuiltin = isBuiltin;
 
@@ -320,7 +322,18 @@ export class Module {
       if (!isBuiltin(request)) throw codedError(Error, 'ERR_UNKNOWN_BUILTIN_MODULE', `No such built-in module: ${request}`);
       return loadBuiltin(request);
     }
-    return loadFile(Module._resolveFilename(request, parent, isMain), parent, isMain);
+    const key = parent ? parent.path + '\x00' + request : request, known = resolvedRequests.get(key);
+    if (known !== undefined) {
+      const cached = Module._cache[known];
+      if (cached !== undefined) {
+        updateChildren(parent, cached);
+        return cached.exports;
+      }
+      resolvedRequests.delete(key);
+    }
+    const filename = Module._resolveFilename(request, parent, isMain), exports = loadFile(filename, parent, isMain);
+    if (parent) resolvedRequests.set(key, filename);
+    return exports;
   }
 
   static createRequire(filename) {
@@ -367,6 +380,8 @@ Module._extensions['.json'] = (module, filename) => {
 Module._extensions['.node'] = (module, filename) => {
   throw codedError(Error, 'ERR_DLOPEN_FAILED', `porffor: cannot load native addon ${filename}, node-api addons are not supported`);
 };
+
+Module.globalPaths = (process.env.NODE_PATH ?? '').split(':').filter(Boolean);
 
 // node's cached load of a resolved filename (or builtin id): require() linked when compiling comes here directly
 const loadFile = (filename, parent, isMain) => {

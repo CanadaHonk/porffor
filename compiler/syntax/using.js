@@ -1,6 +1,5 @@
-const ident = name => ({ type: 'Identifier', name });
-const call = (name, args) => ({ type: 'CallExpression', callee: ident(name), arguments: args, optional: false });
-const exprStmt = expression => ({ type: 'ExpressionStatement', expression });
+import { ident, call, exprStmt } from './walk.js';
+
 const assign = (left, right) => exprStmt({ type: 'AssignmentExpression', operator: '=', left, right });
 const decl = (kind, name, init) => ({ type: 'VariableDeclaration', kind, declarations: [ { type: 'VariableDeclarator', id: ident(name), init } ] });
 
@@ -107,7 +106,7 @@ const walk = node => {
   }
 };
 
-// after names are resolved, so the module's declarations keep their scope
+// what an open block declares belongs to the module
 export const desugarTopLevelUsing = body => {
   const out = [];
   while (body.length > 0) {
@@ -122,6 +121,7 @@ export const desugarTopLevelUsing = body => {
     for (const x of rest) if (x.type === 'FunctionDeclaration') out.push(x);
     for (const x of wrap(rest.filter(x => x.type !== 'FunctionDeclaration'), rest.some(x => isUsing(x) && x.kind === 'await using'))) {
       x._unit = unit;
+      if (x.type === 'TryStatement') x.block._open = true;
       out.push(x);
     }
   }

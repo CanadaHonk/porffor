@@ -21,6 +21,7 @@ const diffPath = join(__dirname, parseOnly ? 'parse-diff.json' : 'diff.json');
 const changedSetPath = join(__dirname, parseOnly ? 'parse-changed-set.json' : 'changed-set.json');
 const execTimeout = 5000;
 if (cluster.isPrimary) {
+  cluster.setupPrimary({ execArgv: [ ...process.execArgv, '--experimental-import-text', '--disable-warning=ExperimentalWarning' ] });
   raiseStackLimit();
 
   const test262Path = join(__dirname, 'test262');
@@ -617,8 +618,6 @@ if (cluster.isPrimary) {
     console.log('\n\n\x1b[4mlongest individual tests\x1b[0m');
 
     for (const x of longestTests) {
-      // const profile = perTestProfile[x].map(x => x.toFixed(2) + 'ms');
-      // console.log(`${x.replace('test/', '')}${' '.repeat(longestTestName - x.length)} \x1B[90m│\x1B[0m \x1B[1m${profile[0]} total\x1B[0m (parse: ${profile[1]}, codegen: ${profile[2]}, opt: ${profile[3]}, assemble: ${profile[4]})`);
       console.log(`${x}${' '.repeat(longestTestName - x.length)}\x1B[90m│\x1B[0m \x1B[1m${(perTestProfile[x] / 1000).toFixed(2)}s\x1B[0m`);
     }
 
@@ -654,12 +653,9 @@ if (cluster.isPrimary) {
   const runIconTable = plainResults ? [ 'pass:', 'todo:', 'native compile error:', 'compile error:', 'fail:', 'timeout:', 'runtime error:' ] : [ '🤠', '📝', '🏗️', '💥', '❌', '⏰', '💀' ];
 
   await import('../compiler/prefs.js');
-  const parse = (await import('../compiler/parse.js')).default;
-  const codegen = (await import('../compiler/codegen.js')).default;
+  const parse = (await import('../compiler/syntax/parse.js')).default;
+  const compile = (await import('../compiler/compile.js')).default;
   const render = (await import('../compiler/render.js')).default;
-
-  // use smaller page sizes internally (65536 / 4 = 16384), like compiler/index.js
-  globalThis.pageSize = Prefs.pageSize ?? (65536 / 4);
 
   const profile = process.argv.includes('--profile');
   const perTestProfile = {};
@@ -734,15 +730,11 @@ if (cluster.isPrimary) {
       if (profile) job.addProfile(1, performance.now() - t);
 
       t = performance.now();
-      const cg = codegen(program);
+      const cg = compile(program);
       if (profile) job.addProfile(2, performance.now() - t);
 
       t = performance.now();
-      // render with -d so uncaught throws print "Uncaught <Type>: <message>"
-      // to stderr, which is how runtime errors are classified below
-      const out = render({ ...cg, prefs: { ...cg.prefs, d: true } });
-      job.c = typeof out === 'string' ? out : out.c;
-      job.c = '#define PORF_IGNORE_UNHANDLED_REJECTIONS 1\n' + job.c;
+      job.c = '#define PORF_IGNORE_UNHANDLED_REJECTIONS 1\n' + render(cg);
       if (profile) job.addProfile(3, performance.now() - t);
     } catch (e) {
       job.error = e;

@@ -1,13 +1,13 @@
-export const __Map_prototype_size$get = function (this: Map) {
+export const __Map_prototype_size$get = function (this: Map): u31 {
   const keys: any[] = Porffor.IR.loadI32(this, 0);
   return keys.length - Porffor.IR.loadI32(this, 16);
 };
 
-export const __Map_prototype_has = function (this: Map, key: any) {
+export const __Map_prototype_has = function (this: Map, key: any): boolean {
   return __Porffor_hashtableLookup(this, key) != -1;
 };
 
-export const __Map_prototype_get = function (this: Map, key: any) {
+export const __Map_prototype_get = function (this: Map, key: any): any {
   const index: i32 = __Porffor_hashtableLookup(this, key);
   if (index == -1) return undefined;
 
@@ -15,12 +15,12 @@ export const __Map_prototype_get = function (this: Map, key: any) {
   return vals[index];
 };
 
-export const __Map_prototype_set = function (this: Map, key: any, value: any) {
+export const __Map_prototype_set = function (this: Map, key: any, value: any): this {
   __Porffor_hashtableSet(this, key, value);
   return this;
 };
 
-export const __Map_prototype_delete = function (this: Map, key: any) {
+export const __Map_prototype_delete = function (this: Map, key: any): boolean {
   const index: i32 = __Porffor_hashtableLookup(this, key);
   if (index == -1) return false;
 
@@ -28,11 +28,11 @@ export const __Map_prototype_delete = function (this: Map, key: any) {
   return true;
 };
 
-export const __Map_prototype_clear = function (this: Map) {
+export const __Map_prototype_clear = function (this: Map): void {
   __Porffor_hashtableClear(this);
 };
 
-export const __Map_prototype_forEach = function (this: Map, callbackFn: any, thisArg: any = undefined) {
+export const __Map_prototype_forEach = function (this: Map, callbackFn: any, thisArg: any = undefined): void {
   if (Porffor.type(callbackFn) != Porffor.TYPES.function) throw new TypeError('callbackFn is not a function');
 
   let keys: any[] = Porffor.IR.loadI32(this, 0);
@@ -93,23 +93,20 @@ export const __Map_groupBy = (items: any, callbackFn: any): Map => {
   return out;
 };
 
-export const __Map_prototype_keys = function (this: Map) {
+export const __Map_prototype_keys = function (this: Map): __Porffor_MapIterator {
   return __Porffor_MapIterator_new(this, 1);
 };
 
-export const __Map_prototype_values = function (this: Map) {
+export const __Map_prototype_values = function (this: Map): __Porffor_MapIterator {
   return __Porffor_MapIterator_new(this, 2);
 };
 
-export const __Map_prototype_entries = function (this: Map) {
+export const __Map_prototype_entries = function (this: Map): __Porffor_MapIterator {
   return __Porffor_MapIterator_new(this, 0);
 };
 
-export const __Map_prototype_toString = function (this: Map) { return '[object Map]'; };
-export const __Map_prototype_toLocaleString = function (this: Map) { return Porffor.callThis(__Map_prototype_toString, this); };
-
 // https://github.com/tc39/proposal-upsert
-export const __Map_prototype_getOrInsert = function (this: Map, key: any, value: any) {
+export const __Map_prototype_getOrInsert = function (this: Map, key: any, value: any): any {
   if (!Porffor.callThis(__Map_prototype_has, this, key)) {
     Porffor.callThis(__Map_prototype_set, this, key, value);
   }
@@ -117,7 +114,7 @@ export const __Map_prototype_getOrInsert = function (this: Map, key: any, value:
   return Porffor.callThis(__Map_prototype_get, this, key);
 };
 
-export const __Map_prototype_getOrInsertComputed = function (this: Map, key: any, callbackFn: any) {
+export const __Map_prototype_getOrInsertComputed = function (this: Map, key: any, callbackFn: any): any {
   if (Porffor.type(callbackFn) != Porffor.TYPES.function) throw new TypeError('callbackFn is not a function');
   if (key === 0) key = 0;
 
@@ -128,7 +125,7 @@ export const __Map_prototype_getOrInsertComputed = function (this: Map, key: any
   return Porffor.callThis(__Map_prototype_get, this, key);
 };
 
-export const __Map_prototype_Symbol_iterator = function (this: Map) {
+export const __Map_prototype_Symbol_iterator = function (this: Map): __Porffor_MapIterator {
   return __Porffor_MapIterator_new(this, 0);
 };
 

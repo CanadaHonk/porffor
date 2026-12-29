@@ -1,17 +1,17 @@
 // map container with keys restricted to objects/symbols (identity hash), the gc
 // sweep tombstones dead keys via a C mirror of __Porffor_hashIdentity - keep in sync
 
-export const __WeakMap_prototype_has = function (this: WeakMap, key: any) {
+export const __WeakMap_prototype_has = function (this: WeakMap, key: any): boolean {
   if (!Porffor.object.isObjectOrSymbol(key)) return false;
   return Porffor.callThis(__Map_prototype_has, this as Map, key);
 };
 
-export const __WeakMap_prototype_get = function (this: WeakMap, key: any) {
+export const __WeakMap_prototype_get = function (this: WeakMap, key: any): any {
   if (!Porffor.object.isObjectOrSymbol(key)) return undefined;
   return Porffor.callThis(__Map_prototype_get, this as Map, key);
 };
 
-export const __WeakMap_prototype_set = function (this: WeakMap, key: any, value: any) {
+export const __WeakMap_prototype_set = function (this: WeakMap, key: any, value: any): this {
   if (!Porffor.object.isObjectOrSymbol(key)) throw new TypeError('Value in WeakMap needs to be an object or symbol');
 
   // growing can collect
@@ -24,7 +24,7 @@ export const __WeakMap_prototype_set = function (this: WeakMap, key: any, value:
   return this;
 };
 
-export const __WeakMap_prototype_delete = function (this: WeakMap, key: any) {
+export const __WeakMap_prototype_delete = function (this: WeakMap, key: any): boolean {
   if (!Porffor.object.isObjectOrSymbol(key)) return false;
   return Porffor.callThis(__Map_prototype_delete, this as Map, key);
 };
@@ -43,11 +43,8 @@ export const WeakMap = function (iterable: any): WeakMap {
   return out;
 };
 
-export const __WeakMap_prototype_toString = function (this: WeakMap) { return '[object WeakMap]'; };
-export const __WeakMap_prototype_toLocaleString = function (this: WeakMap) { return Porffor.callThis(__WeakMap_prototype_toString, this); };
-
 // https://github.com/tc39/proposal-upsert
-export const __WeakMap_prototype_getOrInsert = function (this: WeakMap, key: any, value: any) {
+export const __WeakMap_prototype_getOrInsert = function (this: WeakMap, key: any, value: any): any {
   if (!Porffor.callThis(__WeakMap_prototype_has, this, key)) {
     Porffor.callThis(__WeakMap_prototype_set, this, key, value);
   }
@@ -55,7 +52,7 @@ export const __WeakMap_prototype_getOrInsert = function (this: WeakMap, key: any
   return Porffor.callThis(__WeakMap_prototype_get, this, key);
 };
 
-export const __WeakMap_prototype_getOrInsertComputed = function (this: WeakMap, key: any, callbackFn: any) {
+export const __WeakMap_prototype_getOrInsertComputed = function (this: WeakMap, key: any, callbackFn: any): any {
   if (!Porffor.callThis(__WeakMap_prototype_has, this, key)) {
     Porffor.callThis(__WeakMap_prototype_set, this, key, callbackFn(key));
   }
@@ -63,52 +60,43 @@ export const __WeakMap_prototype_getOrInsertComputed = function (this: WeakMap, 
   return Porffor.callThis(__WeakMap_prototype_get, this, key);
 };
 
-// private names: a symbol per name per class evaluation, elements are private-flagged own properties
-export const __Porffor_private_new = (): symbol => Symbol();
-
-export const __Porffor_private_find = (name: symbol, obj: any): i32 => {
-  const holder: any = Porffor.type(obj) == Porffor.TYPES.object ? obj : __Porffor_object_underlyingIfAny(obj);
-  if (holder == null) return 0;
-  return __Porffor_object_find(holder, name, 0);
-};
-
-export const __Porffor_private_add = (name: symbol, obj: any, value: any): void => {
-  if (__Porffor_private_find(name, obj) != 0) throw new TypeError('Cannot initialize private element twice on the same object');
-  if (!__Object_isExtensible(obj)) throw new TypeError('Cannot add private element to non-extensible object');
+export const __Porffor_private_define = (obj: any, key: any, value: any): void => {
+  if (!Porffor.object.isObject(obj)) throw new TypeError('Cannot add private element to a primitive');
   const holder: any = Porffor.type(obj) == Porffor.TYPES.object ? obj : __Porffor_object_underlying(obj);
-  __Porffor_object_slotWrite(holder, __Porffor_object_add(holder, name, 0, 0b10000), value);
+  const hash: i32 = __Porffor_object_hash(key);
+  if (__Porffor_object_find(holder, key, hash) != 0) throw new TypeError('Cannot initialize private element twice on the same object');
+  if (!__Object_isExtensible(obj)) throw new TypeError('Cannot add private element to non-extensible object');
+  __Porffor_object_slotWrite(holder, __Porffor_object_add(holder, key, hash, 0b11000), value);
+};
+// gives its shape so the site can remember it
+export const __Porffor_private_check = (obj: any, key: any): i32 => {
+  const holder: any = Porffor.type(obj) == Porffor.TYPES.object ? obj : __Porffor_object_underlyingIfAny(obj);
+  if (holder == null || __Porffor_object_find(holder, key, __Porffor_object_hash(key)) == 0) throw new TypeError('Cannot access a private member of an object whose class did not declare it');
+  return Porffor.type(obj) == Porffor.TYPES.object ? Porffor.IR.loadU16(obj, 6) : 0;
+};
+export const __Porffor_private_load = (obj: any, key: any): any => {
+  const holder: any = __Porffor_object_underlying(obj);
+  return __Porffor_object_slotRead(holder, __Porffor_object_find(holder, key, __Porffor_object_hash(key)) - 1, obj);
+};
+export const __Porffor_private_store = (obj: any, key: any, value: any): void => {
+  const holder: any = __Porffor_object_underlying(obj);
+  const i: i32 = __Porffor_object_find(holder, key, __Porffor_object_hash(key)) - 1;
+  if ((__Porffor_object_slotFlags(holder, i) & 0b0001) == 0) __Porffor_object_slotWrite(holder, i, value);
+    else Porffor.callThis(__Porffor_object_slotSetter(holder, i), obj, value);
+};
+export const __Porffor_private_in = (obj: any, key: any): boolean => {
+  if (!Porffor.object.isObject(obj)) throw new TypeError("Cannot use 'in' operator to search for a private field in a primitive");
+  const holder: any = Porffor.type(obj) == Porffor.TYPES.object ? obj : __Porffor_object_underlyingIfAny(obj);
+  return holder != null && __Porffor_object_find(holder, key, __Porffor_object_hash(key)) != 0;
 };
 
-export const __Porffor_private_get = (name: symbol, obj: any): any => {
-  const slot: i32 = __Porffor_private_find(name, obj);
-  if (slot == 0) throw new TypeError('Cannot read private member from an object whose class did not declare it');
-  return __Porffor_object_slotValue(Porffor.type(obj) == Porffor.TYPES.object ? obj : __Porffor_object_underlying(obj), slot - 1);
-};
-
-export const __Porffor_private_set = (name: symbol, obj: any, value: any): void => {
-  const slot: i32 = __Porffor_private_find(name, obj);
-  if (slot == 0) throw new TypeError('Cannot write private member to an object whose class did not declare it');
-  __Porffor_object_slotWrite(Porffor.type(obj) == Porffor.TYPES.object ? obj : __Porffor_object_underlying(obj), slot - 1, value);
-};
-
-export const __Porffor_private_getAccessor = (name: symbol, obj: any): any => {
-  const get: any = (__Porffor_private_get(name, obj) as any[])[0];
-  if (get === undefined) throw new TypeError('Private accessor has no getter');
-  return Porffor.callThis(get, obj);
-};
-
-export const __Porffor_private_setAccessor = (name: symbol, obj: any, value: any): void => {
-  const set: any = (__Porffor_private_get(name, obj) as any[])[1];
-  if (set === undefined) throw new TypeError('Private accessor has no setter');
-  Porffor.callThis(set, obj, value);
-};
-
-export const __Porffor_private_setMethod = (name: symbol, obj: any): void => {
-  if (__Porffor_private_find(name, obj) == 0) throw new TypeError('Object does not have this private element');
-  throw new TypeError('Private method is not writable');
-};
-
-export const __Porffor_private_has = (name: symbol, obj: any): boolean => {
-  if (!Porffor.object.isObject(obj)) throw new TypeError('Right-hand side of private in must be an object');
-  return __Porffor_private_find(name, obj) != 0;
+export const __Porffor_private_accessor = (obj: any, key: any, fn: any, setter: boolean): void => {
+  const holder: any = Porffor.type(obj) == Porffor.TYPES.object ? obj : __Porffor_object_underlying(obj);
+  const hash: i32 = __Porffor_object_hash(key);
+  let i: i32 = __Porffor_object_find(holder, key, hash) - 1;
+  if (i >= 0 && (setter ? __Porffor_object_slotSetter(holder, i) : __Porffor_object_slotGetter(holder, i)) !== undefined) throw new TypeError('Cannot initialize private element twice on the same object');
+  if (setter) __Porffor_object_class_set(obj, key, fn);
+    else __Porffor_object_class_get(obj, key, fn);
+  i = __Porffor_object_find(holder, key, hash) - 1;
+  __Porffor_object_setSlotFlags(holder, i, __Porffor_object_slotFlags(holder, i) | 0b10000);
 };

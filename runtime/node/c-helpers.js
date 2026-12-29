@@ -19,10 +19,14 @@ static size_t porf_node_utf8_len(jsval v) {
   size_t len = n;
   if (porf_jv_type(v) == PORF_NODE_BYTESTRING) {
     u32 i = 0;
-    for (; i + 8 <= n; i += 8) {
+    while (i + 8 <= n) {
+      // runs of ascii, 32 at a time
+      for (u64 x[4]; i + 32 <= n && (memcpy(x, b + i, 32), ((x[0] | x[1] | x[2] | x[3]) & 0x8080808080808080ull) == 0);) i += 32;
+      if (i + 8 > n) break;
       u64 x;
       memcpy(&x, b + i, 8);
-      len += (size_t)__builtin_popcountll(x & 0x8080808080808080ull);
+      if ((x &= 0x8080808080808080ull) != 0) len += (size_t)((x >> 7) * 0x0101010101010101ull >> 56);
+      i += 8;
     }
     for (; i < n; i++) len += b[i] >> 7;
     return len;
@@ -55,6 +59,7 @@ static size_t porf_node_utf8_into(jsval v, u8 *out, size_t cap, u32 *read) {
         out[p] = (u8)x; out[p + 1] = (u8)(x >> 16); out[p + 2] = (u8)(x >> 32); out[p + 3] = (u8)(x >> 48);
       }
     } else {
+      for (u64 x[4]; i + 32 <= n && p + 32 <= cap && (memcpy(x, b + i, 32), ((x[0] | x[1] | x[2] | x[3]) & 0x8080808080808080ull) == 0); i += 32, p += 32) memcpy(out + p, x, 32);
       for (u64 x; i + 8 <= n && p + 8 <= cap && (memcpy(&x, b + i, 8), (x & 0x8080808080808080ull) == 0); i += 8, p += 8) memcpy(out + p, &x, 8);
     }
     if (i >= n) break;

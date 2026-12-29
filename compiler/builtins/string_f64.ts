@@ -1,4 +1,10 @@
 export const __Porffor_concatStrings = (a: any, b: any): any => {
+  if (Porffor.fastAnd(Porffor.type(b) == Porffor.TYPES.number, Porffor.type(a) == Porffor.TYPES.bytestring)) if ((a as bytestring).length != 0) {
+    let joined: any = a;
+    Porffor.c`{ jsval parts[2] = { ${a}, ${b} }; ${joined} = porf_str_join(2, parts); }`;
+    return joined;
+  }
+
   if ((Porffor.type(a) | 0b10000000) != Porffor.TYPES.bytestring) {
     // a is not string or bytestring
     a = ecma262.ToString(a);
@@ -15,7 +21,7 @@ export const __Porffor_concatStrings = (a: any, b: any): any => {
 
 // 22.1.1.1 String (value)
 // https://tc39.es/ecma262/#sec-string-constructor-string-value
-export const String = function (_argc: i32, value: any): string|bytestring|any {
+export const String = function (_argc: i32, value: any): string | bytestring | StringObject {
   let s: bytestring|string = '';
 
   // 1. If value is not present, then
@@ -72,7 +78,8 @@ export const __String_fromCharCode = (...codes: any[]): bytestring|string => {
 
 export const __String_fromCodePoint = (...codePoints: any[]): string => {
   const len: i32 = codePoints.length;
-  let outLength: i32 = 0;
+  const out: string = Porffor.malloc(len * 4 + 6);
+  let outIndex: i32 = 0;
 
   for (let i: i32 = 0; i < len; i++) {
     const codepoint: number = ecma262.ToNumber(codePoints[i]);
@@ -84,22 +91,6 @@ export const __String_fromCodePoint = (...codePoints: any[]): string => {
     if (Porffor.fastOr(codepoint < 0, codepoint > 0x10FFFF)) {
       throw new RangeError('Invalid code point');
     }
-
-    if (codepoint <= 0xFFFF) {
-      // bmp: 1 unit
-      outLength++;
-    } else {
-      // supplementary: 2 units
-      outLength += 2;
-    }
-  }
-
-  const out: string = Porffor.malloc(outLength * 2 + 6);
-  out.length = outLength;
-  let outIndex: i32 = 0;
-
-  for (let i: i32 = 0; i < len; i++) {
-    const codepoint: number = ecma262.ToNumber(codePoints[i]);
 
     if (codepoint <= 0xFFFF) {
       Porffor.IR.storeU16(Porffor.IR.ptr(out) + outIndex * 2, 4, codepoint);
@@ -116,11 +107,12 @@ export const __String_fromCodePoint = (...codePoints: any[]): string => {
     }
   }
 
+  out.length = outIndex;
   return out;
 };
 
 // in f64 file as returns NaN which returns 0 in i32
-export const __String_prototype_charCodeAt = function (this: string, _index: any) {
+export const __String_prototype_charCodeAt = function (this: string, _index: any): u16 | NaN {
   const len: i32 = this.length;
   if (Porffor.type(_index) == Porffor.TYPES.number) {
     const fast: number = _index;
@@ -134,7 +126,7 @@ export const __String_prototype_charCodeAt = function (this: string, _index: any
   return Porffor.IR.loadU16(Porffor.IR.ptr(this) + index * 2, 4);
 };
 
-export const __ByteString_prototype_charCodeAt = function (this: bytestring, _index: any) {
+export const __ByteString_prototype_charCodeAt = function (this: bytestring, _index: any): u8 | NaN {
   const len: i32 = this.length;
   if (Porffor.type(_index) == Porffor.TYPES.number) {
     const fast: number = _index;
@@ -150,7 +142,7 @@ export const __ByteString_prototype_charCodeAt = function (this: bytestring, _in
 
 // 22.1.2.4 String.raw ( template, ...substitutions )
 // https://tc39.es/ecma262/#sec-string.raw
-export const __String_raw = (template: any, ...substitutions: any[]): string => {
+export const __String_raw = (template: any, ...substitutions: any[]): string | bytestring => {
   // 1. Let substitutionCount be the number of elements in substitutions.
   const substitutionCount: i32 = substitutions.length;
 
@@ -166,7 +158,7 @@ export const __String_raw = (template: any, ...substitutions: any[]): string => 
   if (literalCount <= 0) return '';
 
   // 6. Let R be the empty String.
-  let R: string = '';
+  let R: any = '';
 
   // 7. Let nextIndex be 0.
   let nextIndex: i32 = 0;

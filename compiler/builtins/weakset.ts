@@ -1,10 +1,10 @@
 // a weakmap without values
 
-export const __WeakSet_prototype_has = function (this: WeakSet, value: any) {
+export const __WeakSet_prototype_has = function (this: WeakSet, value: any): boolean {
   return Porffor.callThis(__Set_prototype_has, this as Set, value);
 };
 
-export const __WeakSet_prototype_add = function (this: WeakSet, value: any) {
+export const __WeakSet_prototype_add = function (this: WeakSet, value: any): this {
   if (!Porffor.object.isObjectOrSymbol(value)) throw new TypeError('Value in WeakSet needs to be an object or symbol');
 
   // growing can collect
@@ -17,7 +17,7 @@ export const __WeakSet_prototype_add = function (this: WeakSet, value: any) {
   return this;
 };
 
-export const __WeakSet_prototype_delete = function (this: WeakSet, value: any) {
+export const __WeakSet_prototype_delete = function (this: WeakSet, value: any): boolean {
   return Porffor.callThis(__Set_prototype_delete, this as Set, value);
 };
 
@@ -33,5 +33,3 @@ export const WeakSet = function (iterable: any): WeakSet {
   return out;
 };
 
-export const __WeakSet_prototype_toString = function (this: WeakSet) { return '[object WeakSet]'; };
-export const __WeakSet_prototype_toLocaleString = function (this: WeakSet) { return Porffor.callThis(__WeakSet_prototype_toString, this); };

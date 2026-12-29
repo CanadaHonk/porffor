@@ -1,4 +1,4 @@
-export const __Reflect_get = (target: any, prop: any, receiver: any = target) => {
+export const __Reflect_get = (target: any, prop: any, receiver: any = target): any => {
   if (!Porffor.object.isObject(target)) throw new TypeError('Target is a non-object');
   if (Porffor.comptime.flag`hasFunc.Proxy`) {
     if (Porffor.type(target) == Porffor.TYPES.proxy) return __Porffor_proxy_get(target, ecma262.ToPropertyKey(prop), receiver);
@@ -8,7 +8,7 @@ export const __Reflect_get = (target: any, prop: any, receiver: any = target) =>
   return target[prop];
 };
 
-export const __Reflect_set = (target: any, prop: any, value: any, receiver: any = target) => {
+export const __Reflect_set = (target: any, prop: any, value: any, receiver: any = target): boolean => {
   if (!Porffor.object.isObject(target)) throw new TypeError('Target is a non-object');
   if (Porffor.comptime.flag`hasFunc.Proxy`) {
     if (Porffor.type(target) == Porffor.TYPES.proxy) return __Porffor_proxy_set(target, ecma262.ToPropertyKey(prop), value, receiver);
@@ -33,13 +33,13 @@ export const __Reflect_set = (target: any, prop: any, value: any, receiver: any 
   }
 };
 
-export const __Reflect_has = (target: any, prop: any) => {
+export const __Reflect_has = (target: any, prop: any): boolean => {
   if (!Porffor.object.isObject(target)) throw new TypeError('Target is a non-object');
 
   return prop in target;
 };
 
-export const __Reflect_defineProperty = (target: any, prop: any, descriptor: any) => {
+export const __Reflect_defineProperty = (target: any, prop: any, descriptor: any): boolean => {
   if (!Porffor.object.isObject(target)) throw new TypeError('Target is a non-object');
   if (!Porffor.object.isObject(descriptor)) throw new TypeError('Descriptor is a non-object');
   if (Porffor.comptime.flag`hasFunc.Proxy`) {
@@ -54,7 +54,7 @@ export const __Reflect_defineProperty = (target: any, prop: any, descriptor: any
   }
 };
 
-export const __Reflect_deleteProperty = (target: any, prop: any) => {
+export const __Reflect_deleteProperty = (target: any, prop: any): boolean => {
   if (!Porffor.object.isObject(target)) throw new TypeError('Target is a non-object');
   prop = ecma262.ToPropertyKey(prop);
   if (Porffor.comptime.flag`hasFunc.Proxy`) {
@@ -68,19 +68,19 @@ export const __Reflect_deleteProperty = (target: any, prop: any) => {
   }
 };
 
-export const __Reflect_getOwnPropertyDescriptor = (target: any, prop: any) => {
+export const __Reflect_getOwnPropertyDescriptor = (target: any, prop: any): object | undefined => {
   if (!Porffor.object.isObject(target)) throw new TypeError('Target is a non-object');
 
   return Object.getOwnPropertyDescriptor(target, prop);
 };
 
-export const __Reflect_isExtensible = (target: any) => {
+export const __Reflect_isExtensible = (target: any): boolean => {
   if (!Porffor.object.isObject(target)) throw new TypeError('Target is a non-object');
 
   return Object.isExtensible(target);
 };
 
-export const __Reflect_preventExtensions = (target: any) => {
+export const __Reflect_preventExtensions = (target: any): boolean => {
   if (!Porffor.object.isObject(target)) throw new TypeError('Target is a non-object');
   if (Porffor.comptime.flag`hasFunc.Proxy`) {
     if (Porffor.type(target) == Porffor.TYPES.proxy) return __Porffor_proxy_preventExtensions(target);
@@ -94,13 +94,13 @@ export const __Reflect_preventExtensions = (target: any) => {
   }
 };
 
-export const __Reflect_getPrototypeOf = (target: any) => {
+export const __Reflect_getPrototypeOf = (target: any): object | null => {
   if (!Porffor.object.isObject(target)) throw new TypeError('Target is a non-object');
 
   return Object.getPrototypeOf(target);
 };
 
-export const __Reflect_setPrototypeOf = (target: any, proto: any) => {
+export const __Reflect_setPrototypeOf = (target: any, proto: any): boolean => {
   if (!Porffor.object.isObject(target)) throw new TypeError('Target is a non-object');
   if (!Porffor.object.isObjectOrNull(proto)) throw new TypeError('Prototype should be an object or null');
   if (Porffor.comptime.flag`hasFunc.Proxy`) {
@@ -115,7 +115,7 @@ export const __Reflect_setPrototypeOf = (target: any, proto: any) => {
   }
 };
 
-export const __Reflect_ownKeys = (target: any) => {
+export const __Reflect_ownKeys = (target: any): (string | bytestring | symbol)[] => {
   if (!Porffor.object.isObject(target)) throw new TypeError('Target is a non-object');
   if (Porffor.comptime.flag`hasFunc.Proxy`) {
     if (Porffor.type(target) == Porffor.TYPES.proxy) return __Porffor_proxy_ownKeys(target);
@@ -125,15 +125,16 @@ export const __Reflect_ownKeys = (target: any) => {
 };
 
 
-export const __Reflect_apply = (target: any, thisArgument: any, argumentsList: any) => {
+export const __Reflect_apply = (target: any, thisArgument: any, argumentsList: any): any => {
   if (Porffor.type(argumentsList) != Porffor.TYPES.array) argumentsList = __ecma262_CreateListFromArrayLike(argumentsList);
   return Porffor.call(target, argumentsList, thisArgument, null);
 };
 
-export const __Reflect_construct = (target: any, argumentsList: any, newTarget: any = target) => {
+export const __Reflect_construct = (target: any, argumentsList: any, newTarget: any = target): object | symbol | bigint => {
   // todo: giving undefined/null to newTarget should not default
   if (!__ecma262_IsConstructor(target)) throw new TypeError('Target is not a constructor');
   if (!__ecma262_IsConstructor(newTarget)) throw new TypeError('newTarget is not a constructor');
+  if (Porffor.type(argumentsList) != Porffor.TYPES.array) argumentsList = __ecma262_CreateListFromArrayLike(argumentsList);
   const out: any = Porffor.call(target, argumentsList, null, newTarget);
 
   // builtins create instances with their default prototype: swap in newTarget's

@@ -1,28 +1,28 @@
 // shares the ordered hash table container from map.ts (vals slot @4 = 0)
 
-export const __Set_prototype_size$get = function (this: Set) {
+export const __Set_prototype_size$get = function (this: Set): u31 {
   const keys: any[] = Porffor.IR.loadI32(this, 0);
   return keys.length - Porffor.IR.loadI32(this, 16);
 };
 
-export const __Set_prototype_values = function (this: Set) {
+export const __Set_prototype_values = function (this: Set): __Porffor_SetIterator {
   return __Porffor_SetIterator_new(this, 0);
 };
 
-export const __Set_prototype_keys = function (this: Set) {
+export const __Set_prototype_keys = function (this: Set): __Porffor_SetIterator {
   return Porffor.callThis(__Set_prototype_values, this);
 };
 
-export const __Set_prototype_has = function (this: Set, value: any) {
+export const __Set_prototype_has = function (this: Set, value: any): boolean {
   return __Porffor_hashtableLookup(this, value) != -1;
 };
 
-export const __Set_prototype_add = function (this: Set, value: any) {
+export const __Set_prototype_add = function (this: Set, value: any): this {
   __Porffor_hashtableSet(this, value, undefined);
   return this;
 };
 
-export const __Set_prototype_delete = function (this: Set, value: any) {
+export const __Set_prototype_delete = function (this: Set, value: any): boolean {
   const index: i32 = __Porffor_hashtableLookup(this, value);
   if (index == -1) return false;
 
@@ -30,11 +30,11 @@ export const __Set_prototype_delete = function (this: Set, value: any) {
   return true;
 };
 
-export const __Set_prototype_clear = function (this: Set) {
+export const __Set_prototype_clear = function (this: Set): void {
   __Porffor_hashtableClear(this);
 };
 
-export const __Set_prototype_forEach = function (this: Set, callbackFn: any, thisArg: any = undefined) {
+export const __Set_prototype_forEach = function (this: Set, callbackFn: any, thisArg: any = undefined): void {
   if (Porffor.type(callbackFn) != Porffor.TYPES.function) throw new TypeError('callbackFn is not a function');
 
   for (const x of this) {
@@ -63,7 +63,7 @@ export const Set = function (iterable: any): Set {
   return out;
 };
 
-export const __Set_prototype_entries = function (this: Set) {
+export const __Set_prototype_entries = function (this: Set): __Porffor_SetIterator {
   return __Porffor_SetIterator_new(this, 3);
 };
 
@@ -130,7 +130,7 @@ export const __Porffor_set_copy = (set: Set): Set => {
   return out;
 };
 
-export const __Set_prototype_union = function (this: Set, other: any) {
+export const __Set_prototype_union = function (this: Set, other: any): Set {
   const rec: any[] = __Porffor_set_record(other);
   const iter: any[] = __Porffor_set_keysIterator(rec);
 
@@ -141,7 +141,7 @@ export const __Set_prototype_union = function (this: Set, other: any) {
   return out;
 };
 
-export const __Set_prototype_intersection = function (this: Set, other: any) {
+export const __Set_prototype_intersection = function (this: Set, other: any): Set {
   const rec: any[] = __Porffor_set_record(other);
 
   const out: Set = __Porffor_hashtableNew(false);
@@ -161,7 +161,7 @@ export const __Set_prototype_intersection = function (this: Set, other: any) {
   return out;
 };
 
-export const __Set_prototype_difference = function (this: Set, other: any) {
+export const __Set_prototype_difference = function (this: Set, other: any): Set {
   const rec: any[] = __Porffor_set_record(other);
 
   const out: Set = __Porffor_set_copy(this);
@@ -178,7 +178,7 @@ export const __Set_prototype_difference = function (this: Set, other: any) {
   return out;
 };
 
-export const __Set_prototype_symmetricDifference = function (this: Set, other: any) {
+export const __Set_prototype_symmetricDifference = function (this: Set, other: any): Set {
   const rec: any[] = __Porffor_set_record(other);
   const iter: any[] = __Porffor_set_keysIterator(rec);
 
@@ -193,7 +193,7 @@ export const __Set_prototype_symmetricDifference = function (this: Set, other: a
   return out;
 };
 
-export const __Set_prototype_isSubsetOf = function (this: Set, other: any) {
+export const __Set_prototype_isSubsetOf = function (this: Set, other: any): boolean {
   const rec: any[] = __Porffor_set_record(other);
   if (Porffor.callThis(__Set_prototype_size$get, this) > rec[1]) return false;
 
@@ -204,7 +204,7 @@ export const __Set_prototype_isSubsetOf = function (this: Set, other: any) {
   return true;
 };
 
-export const __Set_prototype_isSupersetOf = function (this: Set, other: any) {
+export const __Set_prototype_isSupersetOf = function (this: Set, other: any): boolean {
   const rec: any[] = __Porffor_set_record(other);
   if (Porffor.callThis(__Set_prototype_size$get, this) < rec[1]) return false;
 
@@ -220,7 +220,7 @@ export const __Set_prototype_isSupersetOf = function (this: Set, other: any) {
   return true;
 };
 
-export const __Set_prototype_isDisjointFrom = function (this: Set, other: any) {
+export const __Set_prototype_isDisjointFrom = function (this: Set, other: any): boolean {
   const rec: any[] = __Porffor_set_record(other);
 
   if (Porffor.callThis(__Set_prototype_size$get, this) <= rec[1]) {
@@ -241,10 +241,7 @@ export const __Set_prototype_isDisjointFrom = function (this: Set, other: any) {
   return true;
 };
 
-export const __Set_prototype_toString = function (this: Set) { return '[object Set]'; };
-export const __Set_prototype_toLocaleString = function (this: Set) { return Porffor.callThis(__Set_prototype_toString, this); };
-
-export const __Set_prototype_Symbol_iterator = function (this: Set) {
+export const __Set_prototype_Symbol_iterator = function (this: Set): __Porffor_SetIterator {
   return __Porffor_SetIterator_new(this, 0);
 };
 

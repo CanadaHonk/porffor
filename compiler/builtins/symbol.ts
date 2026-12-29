@@ -1,6 +1,6 @@
 // 20.4.1.1 Symbol ([ description ])
 // https://tc39.es/ecma262/#sec-symbol-description
-export const Symbol = function (description: any): Symbol {
+export const Symbol = function (description: any): symbol {
   // 1. If NewTarget is not undefined, throw a TypeError exception.
   if (new.target) throw new TypeError('Symbol is not a constructor');
 
@@ -18,28 +18,26 @@ export const Symbol = function (description: any): Symbol {
   return symbol;
 };
 
-export const __Symbol_prototype_description$get = function (this: Symbol) {
+export const __Symbol_prototype_description$get = function (this: Symbol): string | bytestring | undefined {
   return Porffor.IR.loadJv(this, 0);
 };
 
-export const __Symbol_prototype_toString = function (this: Symbol) {
+export const __Symbol_prototype_toString = function (this: Symbol): string | bytestring {
   const description: any = this.description;
   if (description === undefined) return 'Symbol()';
   return __Porffor_strcat(__Porffor_strcat('Symbol(', description), ')');
 };
 
-export const __Symbol_prototype_toLocaleString = function (this: Symbol) { return Porffor.callThis(__Symbol_prototype_toString, this); };
-
-export const __Symbol_prototype_valueOf = function (this: Symbol) {
+export const __Symbol_prototype_valueOf = function (this: Symbol): symbol {
   return this;
 };
 
-export const __Symbol_prototype_Symbol_toPrimitive = function (this: Symbol) {
+export const __Symbol_prototype_Symbol_toPrimitive = function (this: Symbol): symbol {
   return this;
 };
 
 const forStore: Map = new Map();
-export const __Symbol_for = (key: any): Symbol => {
+export const __Symbol_for = (key: any): symbol => {
   key = ecma262.ToString(key);
 
   if (forStore.has(key)) return forStore.get(key);
@@ -50,7 +48,7 @@ export const __Symbol_for = (key: any): Symbol => {
   return out;
 };
 
-export const __Symbol_keyFor = (arg: any): any => {
+export const __Symbol_keyFor = (arg: any): string | bytestring | undefined => {
   if (Porffor.type(arg) != Porffor.TYPES.symbol) throw new TypeError('Symbol.keyFor argument should be a Symbol');
 
   const sym: Symbol = arg;

@@ -65,7 +65,7 @@ export const __Porffor_printHexDigit = (arg: number): void => {
     case 0xb: Porffor.printStatic('b'); return;
     case 0xa: Porffor.printStatic('a'); return;
 
-    default: Porffor.c`printf("%.15g", ${arg}.val);`;
+    default: Porffor.c`printf("%.15g", ${arg});`;
   }
 };
 
@@ -113,7 +113,7 @@ let printStack: any = 0;
 let printDepth: number = 2;
 
 export const __Porffor_printEnter = (arg: any): boolean => {
-  if (printStack == 0) printStack = Porffor.array.new(4);
+  if (printStack === 0) printStack = Porffor.array.new(4);
   const stack: any[] = printStack;
   const len: i32 = stack.length;
   for (let i: i32 = 0; i < len; i++) {
@@ -549,7 +549,7 @@ export const __Porffor_consolePrint = (arg: any): void => {
 // a leading string formats like node's util.format: %s %d %i %f %j %o %O %c %%
 export const __Porffor_consolePrintArgs = (args: any[]): void => {
   // a throwing getter can leave values entered
-  if (printStack != 0) (printStack as any[]).length = 0;
+  if (printStack !== 0) (printStack as any[]).length = 0;
   __Porffor_consoleIndent();
   const argLen: i32 = args.length;
   let i: i32 = 0;
@@ -622,13 +622,14 @@ export const __console_debug = (...args: any[]): void => __Porffor_consolePrintA
 export const __console_info = (...args: any[]): void => __Porffor_consolePrintArgs(args);
 export const __Porffor_consolePrintErr = (args: any[]): void => {
   // stdout is const on some libcs, so fd 1 points at stderr meanwhile
-  Porffor.c`fflush(stdout); const int porf_out = dup(1); dup2(2, 1);`;
+  let out: i32 = 0;
+  Porffor.c`fflush(stdout); ${out} = dup(1); dup2(2, 1);`;
   consoleErr = true;
   try {
     __Porffor_consolePrintArgs(args);
   } finally {
     consoleErr = false;
-    Porffor.c`fflush(stdout); dup2(porf_out, 1); close(porf_out);`;
+    Porffor.c`fflush(stdout); dup2(${out}, 1); close(${out});`;
   }
 };
 
@@ -695,7 +696,7 @@ export const __console_dir = (obj: any, options: any): void => {
   }
 
   __Porffor_consoleIndent();
-  if (printStack != 0) (printStack as any[]).length = 0;
+  if (printStack !== 0) (printStack as any[]).length = 0;
   __Porffor_dirObject(obj, colors, showHidden);
   printDepth = 2;
   Porffor.printStatic('\n');

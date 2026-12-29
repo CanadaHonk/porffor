@@ -1,5 +1,3 @@
-// @porf --closures
-
 // resource lists are flat [ value, method, hint ] triples (hint: 0 sync-dispose, 1 async-dispose)
 
 export const __Porffor_using_method = (value: any, hint: i32): any => {
@@ -169,12 +167,12 @@ export const __DisposableStack_prototype_Symbol_dispose = function (this: any): 
   return Porffor.callThis(__DisposableStack_prototype_dispose, this);
 };
 
-export const __DisposableStack_prototype_use = function (this: any, value: any): any {
+export const __DisposableStack_prototype_use = function <T>(this: any, value: T): T {
   __Porffor_disposable_usable(this, Porffor.TYPES.disposablestack);
   return __Porffor_using_add(__Porffor_disposable_resources(this), value, 0);
 };
 
-export const __DisposableStack_prototype_adopt = function (this: any, value: any, onDispose: any): any {
+export const __DisposableStack_prototype_adopt = function <T>(this: any, value: T, onDispose: any): T {
   __Porffor_disposable_defer(this, Porffor.TYPES.disposablestack, onDispose, (): any => onDispose(value));
   return value;
 };
@@ -210,12 +208,12 @@ export const __AsyncDisposableStack_prototype_Symbol_asyncDispose = function (th
   return Porffor.callThis(__AsyncDisposableStack_prototype_disposeAsync, this);
 };
 
-export const __AsyncDisposableStack_prototype_use = function (this: any, value: any): any {
+export const __AsyncDisposableStack_prototype_use = function <T>(this: any, value: T): T {
   __Porffor_disposable_usable(this, Porffor.TYPES.asyncdisposablestack);
   return __Porffor_using_add(__Porffor_disposable_resources(this), value, 1);
 };
 
-export const __AsyncDisposableStack_prototype_adopt = function (this: any, value: any, onDisposeAsync: any): any {
+export const __AsyncDisposableStack_prototype_adopt = function <T>(this: any, value: T, onDisposeAsync: any): T {
   __Porffor_disposable_defer(this, Porffor.TYPES.asyncdisposablestack, onDisposeAsync, (): any => onDisposeAsync(value));
   return value;
 };

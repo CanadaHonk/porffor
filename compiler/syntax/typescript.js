@@ -1,10 +1,10 @@
 // enums, namespaces, parameter properties and import aliases as tsc emits them
-import { patternNames, lexicalNames, varNames, qualify, without, SKIP_KEYS, ident, literal, varDecl, call } from './modules.js';
+import { patternNames, lexicalNames, varNames, qualify, without, SKIP_KEYS, varDecl } from '../modules.js';
+import { ident, literal, call, exprStmt } from './walk.js';
 
 const index = (object, property) => ({ type: 'MemberExpression', object: ident(object), property, computed: true, optional: false });
 const member = (object, name) => index(object, literal(name));
 const assign = (left, right) => ({ type: 'AssignmentExpression', operator: '=', left, right });
-const exprStmt = expression => ({ type: 'ExpressionStatement', expression });
 
 const TYPE_ONLY = new Set([ 'TSInterfaceDeclaration', 'TSTypeAliasDeclaration', 'TSDeclareFunction', 'TSNamespaceExportDeclaration' ]);
 

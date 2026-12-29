@@ -17,8 +17,25 @@ function isWindowsDeviceRoot(code) {
   return (code >= CHAR_UPPERCASE_A && code <= CHAR_UPPERCASE_Z) || (code >= CHAR_LOWERCASE_A && code <= CHAR_LOWERCASE_Z);
 }
 
+// no segments that are empty, . or ..
+const isResolved = path => {
+  if (path.charCodeAt(0) === CHAR_DOT || path.indexOf('//') !== -1) return false;
+  for (let i = path.indexOf('/.'); i !== -1; i = path.indexOf('/.', i + 2)) {
+    if (i + 2 === path.length) return false;
+    const code = path.charCodeAt(i + 2);
+    if (code === CHAR_DOT || code === CHAR_FORWARD_SLASH) return false;
+  }
+  return true;
+};
+
 // resolves . and .. segments and drops empty ones
 function normalizeString(path, allowAboveRoot, separator = '/', isSep = isPosixPathSeparator) {
+  if (isSep === isPosixPathSeparator && isResolved(path)) {
+    const start = path.charCodeAt(0) === CHAR_FORWARD_SLASH ? 1 : 0;
+    const end = path.charCodeAt(path.length - 1) === CHAR_FORWARD_SLASH ? path.length - 1 : path.length;
+    return start < end ? path.slice(start, end) : '';
+  }
+
   let res = '';
   let lastSegmentLength = 0;
   let lastSlash = -1;
@@ -332,8 +349,11 @@ const posix = {
   },
 
   join(...args) {
-    for (const arg of args) validateString(arg, 'path');
-    const joined = args.filter(arg => arg.length > 0).join('/');
+    let joined = '';
+    for (const arg of args) {
+      validateString(arg, 'path');
+      if (arg.length > 0) joined = joined.length > 0 ? `${joined}/${arg}` : arg;
+    }
     return joined.length === 0 ? '.' : posix.normalize(joined);
   },
 

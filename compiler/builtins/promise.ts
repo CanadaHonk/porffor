@@ -1,5 +1,3 @@
-// @porf --closures
-
 const pendingRejections: any[] = [];
 // host event loop step for awaitSync before it deadlocks
 let idleHook: any = undefined;
@@ -331,11 +329,13 @@ export const __Porffor_promise_runJobs = (): void => {
         rejectionHook(__Porffor_promise_result(p), p);
         continue;
       }
+      let ignored: i32 = 0;
       Porffor.c`
-#ifndef PORF_IGNORE_UNHANDLED_REJECTIONS`;
-      throw __Porffor_promise_result(p);
-      Porffor.c`
-#endif`;
+#ifdef PORF_IGNORE_UNHANDLED_REJECTIONS
+${ignored} = 1;
+#endif
+`;
+      if (ignored == 0) throw __Porffor_promise_result(p);
     }
   }
 
@@ -416,10 +416,17 @@ export const __Porffor_promise_capabilityExecutor = (cap: any[]): any => {
   };
 };
 
+export const __Porffor_promise_isPlain = (O: any): boolean => {
+  if (Porffor.type(O) != Porffor.TYPES.promise) return false;
+  return Porffor.fastAnd(__Porffor_object_speciesKnown(Porffor.TYPES.promise), __Porffor_object_underlyingPtr(O) == 0);
+};
+
 export const __Porffor_promise_speciesConstructor = (O: any): any => {
+  if (__Porffor_promise_isPlain(O)) return Promise;
   const C: any = O.constructor;
   if (C === undefined) return Promise;
   if (!Porffor.object.isObject(C)) throw new TypeError('Promise constructor is not an object');
+  if (C === Promise) __Porffor_object_speciesLearn(Porffor.TYPES.promise, C, __Promise_Symbol_species$get);
   const S: any = C[Symbol.species];
   if (S == null) return Promise;
   if (__ecma262_IsConstructor(S)) return S;
@@ -428,6 +435,7 @@ export const __Porffor_promise_speciesConstructor = (O: any): any => {
 
 export const __Porffor_promise_resolveWith = (C: any, x: any): any => {
   if (__ecma262_IsPromise(x)) {
+    if (C === Promise) if (__Porffor_promise_isPlain(x)) return x;
     if (x.constructor === C) return x;
   }
 
@@ -448,12 +456,12 @@ export const __Promise_withResolvers = function (this: any): object {
   return out;
 };
 
-export const __Promise_resolve = function (this: any, value: any): any {
+export const __Promise_resolve = function (this: any, value: any): this extends typeof Promise ? Promise : object {
   if (!Porffor.object.isObject(this)) throw new TypeError('Promise.resolve called on non-object');
   return __Porffor_promise_resolveWith(this, value);
 };
 
-export const __Promise_reject = function (this: any, reason: any): any {
+export const __Promise_reject = function (this: any, reason: any): this extends typeof Promise ? Promise : object {
   const cap: any[] = __Porffor_promise_newCapability(this);
   const reject: any = cap[2];
   reject(reason);
@@ -464,7 +472,7 @@ export const __Promise_Symbol_species$get = function (this: any): any {
   return this;
 };
 
-export const __Promise_prototype_then = function (this: any, onFulfilled: any, onRejected: any) {
+export const __Promise_prototype_then = function (this: any, onFulfilled: any, onRejected: any): this extends Promise ? Promise : object {
   if (!__ecma262_IsPromise(this)) throw new TypeError('Promise.prototype.then called on non-Promise');
 
   if (Porffor.type(onFulfilled) != Porffor.TYPES.function) onFulfilled = undefined;
@@ -498,7 +506,7 @@ export const __Porffor_promise_invokeThen = (promise: any, onFulfilled: any, onR
   return Porffor.call(then, [ onFulfilled, onRejected ], promise, null);
 };
 
-export const __Promise_prototype_catch = function (this: any, onRejected: any) {
+export const __Promise_prototype_catch = function (this: any, onRejected: any): this extends Promise ? Promise : any {
   return __Porffor_promise_invokeThen(this, undefined, onRejected);
 };
 
@@ -520,7 +528,7 @@ export const __Porffor_promise_catchFinally = (C: any, onFinally: any): any => {
   };
 };
 
-export const __Promise_prototype_finally = function (this: any, onFinally: any) {
+export const __Promise_prototype_finally = function (this: any, onFinally: any): this extends Promise ? Promise : any {
   if (!Porffor.object.isObject(this)) throw new TypeError('Promise.prototype.finally called on non-object');
 
   const C: any = __Porffor_promise_speciesConstructor(this);
@@ -646,31 +654,31 @@ export const __Porffor_promise_combinator = (C: any, promises: any, variant: i32
   return cap[0];
 };
 
-export const __Promise_all = function (this: any, promises: any): any {
+export const __Promise_all = function (this: any, promises: any): this extends typeof Promise ? Promise : object {
   return __Porffor_promise_combinator(this, promises, 0, false);
 };
 
-export const __Promise_allSettled = function (this: any, promises: any): any {
+export const __Promise_allSettled = function (this: any, promises: any): this extends typeof Promise ? Promise : object {
   return __Porffor_promise_combinator(this, promises, 1, false);
 };
 
-export const __Promise_any = function (this: any, promises: any): any {
+export const __Promise_any = function (this: any, promises: any): this extends typeof Promise ? Promise : object {
   return __Porffor_promise_combinator(this, promises, 2, false);
 };
 
-export const __Promise_race = function (this: any, promises: any): any {
+export const __Promise_race = function (this: any, promises: any): this extends typeof Promise ? Promise : object {
   return __Porffor_promise_combinator(this, promises, 3, false);
 };
 
-export const __Promise_allKeyed = function (this: any, promises: any): any {
+export const __Promise_allKeyed = function (this: any, promises: any): this extends typeof Promise ? Promise : object {
   return __Porffor_promise_combinator(this, promises, 0, true);
 };
 
-export const __Promise_allSettledKeyed = function (this: any, promises: any): any {
+export const __Promise_allSettledKeyed = function (this: any, promises: any): this extends typeof Promise ? Promise : object {
   return __Porffor_promise_combinator(this, promises, 1, true);
 };
 
-export const __Promise_try = function (this: any, callback: any, ...args: any[]): any {
+export const __Promise_try = function (this: any, callback: any, ...args: any[]): this extends typeof Promise ? Promise : object {
   if (!Porffor.object.isObject(this)) throw new TypeError('Promise.try called on non-object');
   const cap: any[] = __Porffor_promise_newCapability(this);
   try {
@@ -682,9 +690,6 @@ export const __Promise_try = function (this: any, callback: any, ...args: any[])
   }
   return cap[0];
 };
-
-export const __Promise_prototype_toString = function (this: any) { return '[object Promise]'; };
-export const __Promise_prototype_toLocaleString = function (this: any) { return Porffor.callThis(__Promise_prototype_toString, this); };
 
 export const __Porffor_promise_setIdleHook = (hook: any): void => {
   idleHook = hook;
@@ -708,7 +713,11 @@ export const __Porffor_fatal = (e: any): any => {
 };
 
 export const __Porffor_promise_awaitValue = (value: any): any => {
-  if (__ecma262_IsPromise(value) && value.constructor === Promise) return value;
+  if (__Porffor_promise_isPlain(value)) return value;
+  if (__ecma262_IsPromise(value) && value.constructor === Promise) {
+    __Porffor_object_speciesLearn(Porffor.TYPES.promise, Promise, __Promise_Symbol_species$get);
+    return value;
+  }
 
   const obj: Promise = __Porffor_promise_create();
   __Porffor_promise_resolve(value, obj);
