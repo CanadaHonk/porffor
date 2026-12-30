@@ -1974,7 +1974,8 @@ export class Analysis {
     if (o === this.global && this.realm.globals.has(key) && !o.deleted?.has(key)) return true;
     if (o === this.global && this.realm.lacks(key)) return null;
     if (this.wild(o, key)) return null;
-    if (o.realm && !isBot(this.read(this.nameSlot(key)))) return null;
+    if (o.realm) this.asking(o);
+    if (o.realm && (o.anyName || !isBot(this.read(this.nameSlot(key))))) return null;
     const list = this.protosOf(o);
     if (list === null) return null;
     let any;
@@ -2002,7 +2003,8 @@ export class Analysis {
     out.push(...more.filter(at).sort((x, y) => x - y), ...more.filter(k => !at(k)));
     if (this.now) (o.enumerated ??= new Set()).add(this.now);
     o.listed = true;
-    if (o.loose && !o.realm) return null;
+    if (o.realm) this.asking(o);
+    if (o.realm ? o.anyName : o.loose) return null;
     if (own) return out;
     const list = this.protosOf(o);
     if (list === null) return null;
@@ -2072,10 +2074,10 @@ export class Analysis {
     let r = this.read(f);
     if (p === o && this.inExtra(p, key)) return join(join(r, this.read(p.extra)), UNDEF);
     if (p.loose && p !== o && !p.realm && !o.realm) this.expose(o);
+    if (p.realm) this.asking(p);
     if (p.loose && (p.realm || p.leaked)) {
       // a name only known at runtime can have been this one
       const any = p.anyName && (!f.exists || f.redefined);
-      if (p.realm) this.asking(p);
       if (p.realm && p !== this.global && !p.leaked) {
         // logging is often wrapped method by method
         if (p.single === this.realm.globals.get('console') && !isBot(this.read(this.wildNames))) return ANY;

@@ -307,10 +307,7 @@ export const generalCall = (a, c, i, name, thisv, args, isNew) => {
         if (live) { a.accessor(f); a.write(f.getter, V.ANY); a.write(f.setter, V.ANY); }
         a.writeField(f, V.ANY);
       }
-    } else if (own.length) {
-      a.write(a.wildNames, V.ANY);
-      for (const x of own) x.anyName = true;
-    }
+    } else for (const x of own) a.nameAny(x, V.ANY);
   }
   if (isNew) return isHost(name) ? objOf(a.host(name)) : OBJECT;
   if (args.length && name.startsWith('String.') && CUSTOM[name.slice(17)] && a.customizes(args[0], CUSTOM[name.slice(17)])) return ANY;
