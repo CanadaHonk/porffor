@@ -500,7 +500,7 @@ export const __Porffor_json_prepare = (holder: any, key: any, value: any, replac
     for (let i: i32 = 0; i < objKeys.length; i++) {
       const k: any = objKeys[i];
       const v: any = __Porffor_json_prepare(value, k, value[k], replacer, keys, stack);
-      if (__Porffor_json_canSerialize(v)) out[k] = v;
+      if (__Porffor_json_canSerialize(v)) __Porffor_object_expr_init(out, k, v);
     }
   }
 

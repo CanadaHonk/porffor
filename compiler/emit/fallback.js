@@ -880,6 +880,7 @@ export default (Body, Emitter) => {
       return;
     }
     if (p.ro || p.fixed || this.em.guarded(o, k) || o.kind === 'function' && (k === 'name' || k === 'length')) return this.genVoid(callOf(ident('__Porffor_object_define'), [ obj, key, this.operand(this.staticV(p.v)), { type: 'Literal', value: (p.ro ? 0 : 0b1000) | (p.e ? 0b0100 : 0) | (p.fixed ? 0 : 0b0010) } ]));
+    if (p.e && k === '__proto__') return this.genVoid(callOf(ident('__Porffor_object_expr_init'), [ obj, key, this.operand(this.staticV(p.v)) ]));
     if (p.e) return this.genVoid({ type: 'AssignmentExpression', operator: '=', left: member(obj, k), right: this.operand(this.staticV(p.v)) });
     this.genVoid(callOf(ident('__Porffor_object_class_method'), [ obj, key, this.operand(this.staticV(p.v)) ]));
   };
@@ -897,7 +898,7 @@ export default (Body, Emitter) => {
     const { realm } = this.a;
     if (o.kind === 'array') return o.props.size || o.proto !== realm.ArrayPrototype || o.elems.includes(HOLE) ? null : 'array';
     if (o.kind !== 'object' || !o.props.size || o.props.size > 32) return null;
-    for (const [ k, p ] of o.props) if (p.get || p.set || !p.e || p.ro || p.fixed || this.guarded(o, k)) return null;
+    for (const [ k, p ] of o.props) if (p.get || p.set || !p.e || p.ro || p.fixed || k === '__proto__' || this.guarded(o, k)) return null;
     return `${o.proto === realm.ObjectPrototype ? '' : o.proto?.id ?? null} ${JSON.stringify([ ...o.props.keys() ])}`;
   };
   E.makeStaticArrays = function (list, make, fill) {
