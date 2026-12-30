@@ -3895,7 +3895,9 @@ static void porf_gc_cycle(i64 allocated) {
     share_before = porf_gc_share;
     trying = 48;
   }
-  if (ms < 50 && porf_gc_nursery_bytes * 2u <= cap) porf_gc_nursery_bytes <<= 1;
+  // large heaps have fewer but slower minor gcs
+  const int often = ms < 50 || (porf_gc_share > 50 && porf_gc_last_live_bytes > 67108864ull);
+  if (often && porf_gc_nursery_bytes * 2u <= cap) porf_gc_nursery_bytes <<= 1;
     else if ((ms > 1000 || porf_gc_nursery_bytes > cap) && porf_gc_nursery_bytes > 1048576u) porf_gc_nursery_bytes >>= 1;
   // only full gcs while most allocations survive
   int full = porf_gc_survival > 50;
