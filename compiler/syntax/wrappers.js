@@ -85,7 +85,8 @@ export default (program, module) => {
       if (at === -1 || count(fn.name) !== 2) continue;
       fn = body[at];
     } else if (fn.type !== 'FunctionExpression' && fn.type !== 'ArrowFunctionExpression') continue;
-    if (!movable(fn, args, sameThis)) continue;
+    // plain calls give sloppy functions the script's this
+    if (!movable(fn, args, sameThis || fn.type !== 'ArrowFunctionExpression' && !strict && !up?.strict && !hasStrict(fn.body.body))) continue;
     // a program that is nothing else is as strict as it
     if (!strict && hasStrict(fn.body.body) && body.every(y => y === x || y === fn || y.type === 'VariableDeclaration' && !makesFunctions(y))) {
       strict = true;
