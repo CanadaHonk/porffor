@@ -393,8 +393,8 @@ OTHERS['Object.hasOwn'] = (a, c, i, t, args) => { plain(a, args.slice(1)); expos
 export const fails = (a, args) => {
   plain(a, args.slice(0, 1));
   const more = args[1];
-  if (!more || !more.o.length) return UNDEF;
-  if (more.o.some(x => !known(x) || x.accessors)) { a.escape(more); return ANY; }
+  if (!more || !(more.f & O) && !more.o.length) return UNDEF;
+  if (more.f & O || more.o.some(x => !known(x) || x.accessors)) { a.escape(more); return ANY; }
   expose(a, more);
   return more.o.reduce((r, x) => join(r, a.lookup(x, 'cause')), UNDEF);
 };

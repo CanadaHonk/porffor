@@ -1777,37 +1777,38 @@ export class Analysis {
       case 'super': case 'superspread': {
         const parent = val(0);
         if (isBot(parent)) return BOT;
-        let args = i.a.slice(2).map(x => c.vals[x.id]);
+        let args = i.a.slice(2).map(x => c.vals[x.id]), given = args;
         if (args.some(isBot)) return BOT;
         if (i.op === 'superspread') {
           if (this.callsAny(parent) || parent.o.some(x => x.kind === 'native')) this.escape(args[0]);
           const e = args[0].o.reduce((r, x) => join(r, this.read(x.elem)), UNDEF);
           this.countless(parent, e);
           args = this.manyArgs(parent, e);
+          given = [ e, e ]; // builtins have no parameters to count
         }
-        const made = c.custom ? objOf(c.custom) : c.generic && !c.cls.leaked ? this.read(c.thisv) : BOT, self = isBot(made) ? OBJECT : made, leak = () => { for (const x of made.o) this.loosen(x); };
+        const made = V.withFlags(this.read(c.thisv), O), leak = () => { for (const x of made.o) this.loosen(x); };
         let r = BOT;
-        if (this.callsAny(parent)) { this.escape(parent); this.callUnknown(args); leak(); r = self; }
+        if (this.callsAny(parent)) { this.escape(parent); this.callUnknown(args); leak(); r = made; }
         if (parent.f & ~O) this.throws('TypeError');
         for (const x of parent.o) {
           if (ERRORS.includes(x.native) && made.o.length && !(made.f & O) && made.o.every(known)) {
-            const cause = fails(this, args);
+            const cause = fails(this, given);
             for (const y of made.o) {
               for (const k of [ 'message', 'stack' ]) this.writeField(this.field(y, k), STRING);
-              if (args.length > 1) this.writeField(this.field(y, 'cause'), cause);
+              if (given.length > 1) this.writeField(this.field(y, 'cause'), cause);
               this.expose(y);
             }
-            r = join(r, self);
+            r = join(r, made);
             continue;
           }
-          if (x.kind === 'native') { this.callUnknown(args); leak(); r = join(r, self); continue; }
+          if (x.kind === 'native') { this.callUnknown(args); leak(); r = join(r, made); continue; }
           if (x.kind !== 'func' || !x.fn.constructs) { this.throws('TypeError'); continue; }
           const list = i.op === 'superspread' ? val(2) : null;
           if (list && this.now) for (const y of list.o) (y.askers ??= new Set()).add(this.now);
           const general = list && !list.o.every(isTyped);
           if (general) this.expose(x);
-          const ret = general ? this.callKnown([ x ], self, args, this.read(c.newt)) : this.invoke(c, i, objOf(x, x.single), self, args, null, this.read(c.newt));
-          if (ret.f & ~O) r = join(r, self);
+          const ret = general ? this.callKnown([ x ], made, args, this.read(c.newt)) : this.invoke(c, i, objOf(x, x.single), made, args, null, this.read(c.newt));
+          if (ret.f & ~O) r = join(r, made);
           // it can have its fields already, derived constructors handle that themselves
           if (x.fn.kind !== 'derived') for (const y of ret.o) this.expose(y);
           if (ret.o.length || ret.f & O) r = join(r, V.withFlags(ret, O));
