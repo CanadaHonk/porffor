@@ -2618,6 +2618,6 @@ export default (entrySource, entryFile, opts = {}) => {
   return {
     type: 'Program', sourceType: opts.script ? 'script' : 'module', body,
     _ts: anyTs,
-    _units: order.map(mod => ({ id: mod.id, name: mod.rel }))
+    _units: order.map(mod => ({ id: mod.id, name: mod.rel, runtime: runtimeUnits.has(mod.id) }))
   };
 };

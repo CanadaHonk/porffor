@@ -9,6 +9,8 @@ const DESCRIBES = [ 'value', 'get', 'set', 'writable', 'enumerable', 'configurab
 const MATCHES = new Set([ 'match', 'matchAll', 'replace', 'replaceAll', 'search', 'split' ]);
 const REDEFINES = new Set([ 'assign', 'defineProperty', 'defineProperties', 'setPrototypeOf', 'freeze', 'seal', 'preventExtensions', '__defineGetter__', '__defineSetter__' ]);
 const ITSELF = new Set([ 'globalThis', 'global', 'self', 'window', 'frames', 'parent', 'top' ]);
+// the runtime scans language objects before the program changes them
+export const RUNTIME = 1, PROGRAM = 2;
 const isIndex = k => typeof k === 'number' || String(Number(k)) === k;
 const numeric = (node, seen = new Set()) => {
   switch (node?.type) {
@@ -40,13 +42,14 @@ export class Later {
     this.reads = new Set([ ELEMENT, 'length', 'toString', 'valueOf', 'toJSON', 'then', 'constructor', ...[ 'iterator', 'toPrimitive', 'toStringTag', 'species' ].map(x => it.known(x)) ]);
     this.whole = new Set(); // all of which is read
     this.writes = new Set();
-    this.readsAny = this.writesAny = false;
+    this.readsAny = this.listsAny = 0; // RUNTIME | PROGRAM
+    this.writesAny = false;
     this.adds = new Map(); // names given to known objects, which can be new ones
     this.added = new Set(); // and to any others
-    this.listsAny = false; // all own properties of something
     this.globalHeld = false; // something has the global object as a value
     this.sloppy = true; // this can be the global object
     this.language = new Set(); // names given to the language's own objects
+    this.changes = new Set(); // the objects, undefined for any
     this.globals = new Set(); // and to the global object
     this.scanned = new Set(); // functions, by node and environment
     this.bodies = []; // still to look at
@@ -55,7 +58,8 @@ export class Later {
     this.exact = new Map(); // properties written on objects nothing else uses
   }
 
-  add(node, env) {
+  add(node, env, by) {
+    this.by = by;
     this.scan(node, env);
     for (;;) {
       if (this.bodies.length) this.body(...this.bodies.pop());
@@ -107,8 +111,8 @@ export class Later {
   native(name, reflect = false) {
     if (MUTATING.has(name)) { this.writes.add(ELEMENT); this.writes.add('length'); }
     if (REDEFINES.has(name) || reflect && /^(set|deleteProperty)$/.test(name)) { this.writesAny = true; for (const x of DESCRIBES) this.reads.add(x); }
-    if (reflect && /^(get|set|has)/.test(name)) this.readsAny = true;
-    if (reflect && name === 'ownKeys') this.listsAny = true;
+    if (reflect && /^(get|set|has)/.test(name)) this.readsAny |= this.by;
+    if (reflect && name === 'ownKeys') this.listsAny |= this.by;
     if (name === 'concat') this.reads.add(this.it.known('isConcatSpreadable'));
     if (MATCHES.has(name)) for (const x of [ 'flags', 'exec', 'source', 'lastIndex', ...[ 'match', name.replace('All', '') ].map(x => this.it.known(x)) ]) this.reads.add(x);
   }
@@ -155,9 +159,20 @@ export class Later {
     if (base.type === 'MemberExpression' && !base.computed && base.property.name === 'prototype') base = base.object;
     const held = base.type === 'Identifier' && base._b ? this.cell(base, env)?.value : null;
     const global = base === node.object && (held === this.it.realm.global || base.type === 'Identifier' && !base._b && base.name === 'globalThis');
-    if (base.type === 'Identifier' && !base._b || held instanceof HObj && held.id < this.it.language) (global ? this.globals : this.language).add(node.computed ? node.property.type === 'Literal' ? String(node.property.value) : '*' : node.property.name);
+    if (base.type === 'Identifier' && !base._b || held instanceof HObj && held.id < this.it.language) {
+      (global ? this.globals : this.language).add(node.computed ? node.property.type === 'Literal' ? String(node.property.value) : '*' : node.property.name);
+      if (!global) this.change(held ?? this.it.realm.globals.get(base.name), base !== node.object);
+    }
     if (!global || node.computed || held === this.it.realm.global) this.scan(node.object, env);
     if (node.computed) this.scan(node.property, env);
+  }
+  // the program can give more through names not followed here
+  change(o, proto) { this.changes.add(this.by === PROGRAM ? undefined : proto ? o?.props.get('prototype')?.v : o); }
+  // one of the language's own given to a function, which can add to it
+  lent(node, env) {
+    const proto = node.type === 'MemberExpression' && !node.computed && node.property.name === 'prototype', base = proto ? node.object : node;
+    const o = base.type === 'Identifier' && !base._b ? this.it.realm.globals.get(base.name) : this.value(base, env);
+    if (o instanceof HObj && o.id < this.it.language) this.changes.add(proto ? o.props.get('prototype')?.v : o);
   }
   addsTo(o) {
     const fresh = l => { if (l) for (const k of l) if (!o.props.has(k)) return true; return false; };
@@ -170,7 +185,7 @@ export class Later {
   }
   name(node, env, sets, write = false) {
     const k = node.property.type === 'PrivateIdentifier' ? node._priv.key : !node.computed ? node.property.name : node.property.type === 'Literal' ? node.property.value : numeric(node.property) ? 0 : null;
-    if (k === null) { if (write) this.writesAny = true; if (!write || sets.length > 1) this.readsAny = true; return; }
+    if (k === null) { if (write) this.writesAny = true; if (!write || sets.length > 1) this.readsAny |= this.by; return; }
     const method = node._priv?.binding && this.cell({ _b: node._priv.binding }, env);
     if (method) this.cellRead(method);
     if (!write) this.native(k, node.object.name === 'Reflect' && !node.object._b);
@@ -191,7 +206,7 @@ export class Later {
         for (const y of x.arguments.slice(2)) this.scan(y, env);
         return;
       }
-      case 'Identifier': { const c = this.cell(node, env); if (c) this.cellRead(c); else if (!node._b) { this.reads.add(node.name); if (!node._local && ITSELF.has(node.name)) this.globalHeld = true; if (node.name === 'Proxy') this.readsAny = true; } return; } // of the global object
+      case 'Identifier': { const c = this.cell(node, env); if (c) this.cellRead(c); else if (!node._b) { this.reads.add(node.name); if (!node._local && ITSELF.has(node.name)) this.globalHeld = true; if (node.name === 'Proxy') this.readsAny |= this.by; } return; } // of the global object
       case 'ThisExpression': { if (this.sloppy) this.globalHeld = true; if (node._b) { const c = this.cell(node, env); if (c) this.cellRead(c); } return; }
       case 'MemberExpression':
         this.name(node, env, [ this.reads ]);
@@ -210,15 +225,15 @@ export class Later {
         if (node.operator === 'delete' && node.argument.type === 'MemberExpression') { this.target(node.argument, env); return; }
         break;
       case 'ForInStatement': case 'ForOfStatement':
-        if (node.type === 'ForInStatement') this.readsAny = true; else this.iterates();
+        if (node.type === 'ForInStatement') this.readsAny |= this.by; else this.iterates();
         if (node.left.type !== 'VariableDeclaration') this.target(node.left, env); else for (const d of node.left.declarations) this.target(d.id, env);
         this.scan(node.right, env);
         this.scan(node.body, env);
         return;
       case 'ArrayPattern': case 'ObjectPattern': this.apart(node); break;
       case 'YieldExpression': if (node.delegate) this.iterates(); break;
-      case 'SpreadElement': this.listsAny = true; this.iterates(); break;
-      case 'BinaryExpression': if (node.operator === 'in') this.readsAny = true; else if (node.operator === 'instanceof') { this.reads.add('prototype'); this.reads.add(this.it.known('hasInstance')); } break;
+      case 'SpreadElement': this.listsAny |= this.by; this.iterates(); break;
+      case 'BinaryExpression': if (node.operator === 'in') this.readsAny |= this.by; else if (node.operator === 'instanceof') { this.reads.add('prototype'); this.reads.add(this.it.known('hasInstance')); } break;
       case 'NewExpression':
         this.reads.add('prototype');
         this.after.push(() => this.gone(node.callee, node.arguments, env));
@@ -230,11 +245,16 @@ export class Later {
       case 'CallExpression': {
         const c = node.callee;
         this.after.push(() => this.gone(c, node.arguments, env));
+        if (this.by === PROGRAM) for (const x of node.arguments) this.lent(x, env);
         if (c.type === 'MemberExpression' && !c.computed) {
           if (REDEFINES.has(c.property.name)) {
             const [ o, k ] = node.arguments;
             const base = o?.type === 'MemberExpression' && !o.computed && o.property.name === 'prototype' ? o.object : o;
-            if (base?.type === 'Identifier' && !base._b) (base === o && base.name === 'globalThis' ? this.globals : this.language).add(k?.type === 'Literal' ? String(k.value) : '*');
+            if (base?.type === 'Identifier' && !base._b) {
+              const global = base === o && base.name === 'globalThis';
+              (global ? this.globals : this.language).add(k?.type === 'Literal' ? String(k.value) : '*');
+              if (!global) this.change(this.it.realm.globals.get(base.name), base !== o);
+            }
           }
         }
         break;
@@ -252,7 +272,7 @@ export class Later {
     if (at === 'hasOwnProperty' || at === 'propertyIsEnumerable' || at === 'hasOwn' || at === 'call') {
       const k = args.at(-1);
       if (k?.type === 'Literal') this.reads.add(isIndex(k.value) ? ELEMENT : String(k.value));
-        else if (at !== 'call' || callee.object.type === 'MemberExpression' && /^(hasOwnProperty|propertyIsEnumerable)$/.test(callee.object.property.name)) this.readsAny = true;
+        else if (at !== 'call' || callee.object.type === 'MemberExpression' && /^(hasOwnProperty|propertyIsEnumerable)$/.test(callee.object.property.name)) this.readsAny |= this.by;
       return;
     }
     const base = callee.type === 'MemberExpression' && callee.object.type === 'Identifier' && !callee.object._b ? callee.object.name : null;
@@ -274,7 +294,7 @@ export class Later {
     if (node.type === 'ObjectExpression') { for (const p of node.properties) if (p.value) this.overall(p.value, env); return; }
     if (node.type === 'ArrayExpression') { for (const x of node.elements) if (x) this.overall(x, env); return; }
     const v = this.value(node, env);
-    if (v === undefined) this.listsAny = true; else this.everything(v);
+    if (v === undefined) this.listsAny |= this.by; else this.everything(v);
   }
   everything(v) {
     const work = [ v ];
@@ -289,9 +309,10 @@ export class Later {
 
   apart(node) {
     if (node.type === 'ArrayPattern') this.iterates();
-    if (node.type === 'ObjectPattern' && node.properties.some(x => x.type === 'RestElement')) this.listsAny = true;
+    if (node.type === 'ObjectPattern' && node.properties.some(x => x.type === 'RestElement')) this.listsAny |= this.by;
   }
   iterates() { for (const k of [ 'next', 'done', 'value', 'return', 'length', ELEMENT ]) this.reads.add(k); }
+  runtime() { return ((this.readsAny | this.listsAny) & RUNTIME) !== 0; }
   readsCell(c) { return c.later && !(c.binding.kind === 'function' && c.binding.writes === 0); }
   writesCell(c) { return c.later || c.seen; }
   // most of what uses a regular expression changes lastIndex
@@ -307,13 +328,13 @@ export class Later {
   writesProp(o, key) {
     if (this.moves(o, key)) return true;
     const given = o === this.it.realm.global ? this.globals : this.language;
-    if (o === this.it.realm.global) return this.globalHeld && (this.readsAny || this.listsAny) || given.has(String(key)) || given.has('*') || this.reads.has(isIndex(key) ? ELEMENT : key);
-    if (o.id < this.it.language) return this.readsAny || given.has(String(key)) || given.has('*') || this.reads.has(isIndex(key) ? ELEMENT : key);
+    if (o === this.it.realm.global) return this.globalHeld && (this.readsAny | this.listsAny) >= PROGRAM || given.has(String(key)) || given.has('*') || this.reads.has(isIndex(key) ? ELEMENT : key);
+    if (o.id < this.it.language) return this.readsAny >= PROGRAM || given.has(String(key)) || given.has('*') || this.reads.has(isIndex(key) ? ELEMENT : key);
     if (this.exact.get(o)?.has(key)) return true;
     if (this.whole.has(o)) return true;
     if (!this.objects.has(o)) return false;
     const k = isIndex(key) ? ELEMENT : key;
     return this.readsAny || this.listsAny || this.writesAny || this.reads.has(k) || this.writes.has(k);
   }
-  lists(o) { return o.id < this.it.language ? (o === this.it.realm.global ? this.globals : this.language).size > 0 : this.exact.has(o) || this.objects.has(o) && (this.writesAny || this.writes.size > 0); }
+  lists(o) { return o.id < this.it.language ? (o === this.it.realm.global ? this.globals.size > 0 : this.changes.has(o) || this.changes.has(undefined)) : this.exact.has(o) || this.objects.has(o) && (this.writesAny || this.writes.size > 0); }
 }

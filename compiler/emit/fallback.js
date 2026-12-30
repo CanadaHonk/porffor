@@ -814,15 +814,9 @@ export default (Body, Emitter) => {
       st.touched = true;
       for (const [ o, keys ] of this.a.it.touched) for (const k of keys) {
         const p = o.props.get(k);
-        if (!p || typeof k !== 'string') continue;
+        if (!p || p.at || typeof k !== 'string') continue;
         any = true;
-        st.fill ??= open('#statics_fill');
-        const b = st.fill;
-        b.line('{');
-        // not followed, so it has no layout
-        const unread = x => x instanceof HObj && isTyped(this.a.clsOf(x)) && this.a.clsOf(x).cid === undefined;
-        b.define(this.realmNode(o), k, [ p.v, p.get, p.set ].some(unread) ? { ...p, v: undefined, get: null, set: null } : p, o);
-        b.line('}');
+        (st.fill ??= open('#statics_fill')).given(o, k);
       }
     }
     const wides = this.lateWides;
@@ -870,6 +864,14 @@ export default (Body, Emitter) => {
         else for (const [ o, at ] of list) this.makeStatic(o, at, st.make, st.fill);
     }
     return any;
+  };
+  B.given = function (o, k) {
+    const p = o.props.get(k);
+    // not followed, so it has no layout
+    const unread = x => x instanceof HObj && isTyped(this.a.clsOf(x)) && this.a.clsOf(x).cid === undefined;
+    this.line('{');
+    this.define(this.em.realmNode(o), k, [ p.v, p.get, p.set ].some(unread) ? { ...p, v: undefined, get: null, set: null } : p, o);
+    this.line('}');
   };
   B.define = function (obj, k, p, o) {
     const key = keyNode(k);

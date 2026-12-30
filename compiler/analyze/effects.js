@@ -168,6 +168,7 @@ const settled = (a, t) => t.f || !t.o.length || !t.o.every(x => x.type === 'Prom
 const through = (a, f, v, args) => {
   if (!f || f.f === U && !f.o.length) return v;
   const r = calls(a, f, UNDEF, args);
+  if (a.now && !a.frozen) a.looseSlot(a.thrownBy(a.now), true); // what they throw rejects it
   return f.f & ~O ? join(r, v) : r;
 };
 const same = (a, c, i, t, [ x ]) => { expose(a, x); return x; };

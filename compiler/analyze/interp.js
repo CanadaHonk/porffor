@@ -1,7 +1,7 @@
 // evaluates top-level code at compile time, a statement that reaches anything impure is undone and left for runtime
 
 import { SHARED, makesFunctions } from '../syntax/scope.js';
-import { Later } from './later.js';
+import { Later, RUNTIME, PROGRAM } from './later.js';
 import { symbolName, isSymbolName, isPrivate, nameOf, fold } from './value.js';
 
 const NO_CONSTRUCTOR = /\.prototype\b|^(Math|JSON|Reflect|Object|Array|Number|String|Symbol|Date|Promise)\.|^(Symbol|BigInt|parseInt|parseFloat|isNaN|isFinite)$/;
@@ -62,7 +62,10 @@ export class Interp {
     this.depth = 0;
     this.allocated = [];
     this.later = null; // what statements left for runtime do
+    this.giving = null; // writes to language objects replayed between those
+    this.late = new Map(); // names they add, with the old values
     this.symbols = new Map(); // made by Symbol.for
+    this.runtime = new Set(); // runtime module units
     this.watched = null; // program variables the global object is not to be asked for
     this.language = nextId; // objects from before are the language's own
     this.touched = new Map(); // given to those by the program, done again at startup
@@ -216,6 +219,13 @@ export class Interp {
     o.props.set(key, p);
     if (o.id < this.language) {
       const l = this.touched.get(o);
+      if (this.later?.runtime() && old?.at !== (p.at = this.giving)) {
+        if (l?.has(key)) stop('order: ' + key);
+        const { list } = this.giving;
+        list.push([ o, key ]);
+        this.late.set(key, old?.v);
+        this.record(null, () => list.pop());
+      }
       if (l) l.add(key); else this.touched.set(o, new Set([ key ]));
     }
   }
@@ -1002,6 +1012,7 @@ export class Interp {
     this.hoist(program.body, this.rootEnv);
     const frame = { env: this.rootEnv, thisv: root.module ? undefined : this.realm.global, args: [], fn: root, value: undefined };
     const left = [];
+    for (const x of program._units ?? []) if (x.runtime) this.runtime.add(x.id);
     // a loop can make far more than is worth writing down
     const sizeOf = (from = 0) => { let n = 0; for (let i = from; i < this.allocated.length; i++) { const o = this.allocated[i]; n += 2 + o.props.size + (o.elems?.length ?? 0); } return n; };
     let size = 0;
@@ -1010,19 +1021,21 @@ export class Interp {
       this.undo.length = 0;
       this.steps = 0;
       const mark = this.allocated.length;
+      this.giving = left.at(-1)?.type === 'Given' ? left.at(-1) : { type: 'Given', list: [] };
       try {
         this.stmt(program.body[i], this.rootEnv, frame);
         if (this.deep(mark)) stop('nested too deep');
         const now = this.steps > 4096 ? sizeOf() : size + sizeOf(mark);
         if (now - size > 16384 + (program.body[i].end - program.body[i].start)) stop('makes too much');
         size = now;
+        if (this.giving.list.length && this.giving !== left.at(-1)) left.push(this.giving);
       } catch (e) {
         if (!(e instanceof Stop) && !(e instanceof Thrown) && !(e instanceof RangeError)) throw e;
         while (this.undo.length) this.undo.pop()();
         this.allocated.length = mark;
         const x = program.body[i];
         left.push(x);
-        (this.later ??= new Later(this)).add(x, this.rootEnv);
+        (this.later ??= new Later(this)).add(x, this.rootEnv, this.runtime.has(x._unit) ? RUNTIME : PROGRAM);
       }
     }
     return left;

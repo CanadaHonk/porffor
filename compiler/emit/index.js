@@ -531,7 +531,7 @@ export class Body {
     this.temps = 0;
     this.fast = slow !== null;
     // all are set here so objects have one shape
-    this.f = this.first = this.used = this.at = this.out = this.liveIn = this.tracked = this.folded = this.loops = this.depths = this.views = this.extended = this.growing = this.clean = this.cuts = this.range = this.falls = this.proofs = this.tries = this.tryStacks = undefined;
+    this.f = this.first = this.used = this.at = this.out = this.liveIn = this.tracked = this.folded = this.loops = this.depths = this.views = this.extended = this.growing = this.clean = this.cuts = this.range = this.falls = this.proofs = this.tries = undefined;
     this.entries = this.results = this.moreVars = this.points = this.iters = this.reads = this.dom = this.sums = this.shown = this.on = undefined;
     this.mark();
     this.findFolds();
@@ -544,7 +544,7 @@ export class Body {
     b.f = this.f; b.first = this.first; b.used = this.used; b.at = this.at; b.out = this.out; b.liveIn = this.liveIn;
     b.tracked = this.tracked; b.folded = this.folded; b.loops = this.loops; b.depths = this.depths; b.views = this.views; b.extended = this.extended;
     b.growing = this.growing; b.clean = this.clean; b.cuts = this.cuts; b.range = this.range; b.falls = this.falls; b.proofs = this.proofs;
-    b.tries = this.tries; b.tryStacks = this.tryStacks; b.entries = this.entries; b.results = this.results; b.moreVars = this.moreVars; b.points = this.points;
+    b.tries = this.tries; b.entries = this.entries; b.results = this.results; b.moreVars = this.moreVars; b.points = this.points;
     b.iters = this.iters; b.reads = this.reads; b.dom = this.dom; b.sums = this.sums; b.on = this.on;
     b.shown = null;
     return b;
@@ -2240,7 +2240,7 @@ export class Body {
       case 'forinhas': return this.assign(i, this.forInHas(i));
       case 'call': case 'callm': return this.call(i);
       case 'new': return this.construct(i);
-      case 'catch': return this.assign(i, { av: this.a.thrown.av, rep: 'box', code: 'porf_pack(porf_exception)' });
+      case 'catch': return this.assign(i, { av: this.av(i), rep: 'box', code: 'porf_pack(porf_exception)' });
     }
     this.general(i);
   }

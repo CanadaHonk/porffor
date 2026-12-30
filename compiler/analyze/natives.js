@@ -65,15 +65,10 @@ const pure = {
     if (e.f & (O | SYM) || e.o.some(x => !V.isTyped(x))) a.unknown();
     const outer = a.joining, seen = a.joining ??= new Set();
     try {
-      // not again for a class while its method is the same
-      const known = a.now && !outer ? a.now.strung ??= new Map() : null;
       for (const x of e.o) if (V.isTyped(x) && !seen.has(x)) {
         seen.add(x);
         x.strung = true;
-        const f = known && a.lookup(x, 'toString', c, i), of = f && !f.f && f.o.length === 1 ? f.o[0] : null, was = of && known.get(x);
-        if (was && was.of === of && was.at === a.retirals) continue;
         a.toPrim(c, i, x, 'string');
-        if (of) known.set(x, { of, at: a.retirals });
       }
     } finally { a.joining = outer; }
     return STRING;
@@ -287,13 +282,15 @@ const moved = (a, name, thisv) => {
   }
 };
 const LENGTHS = /\.prototype\.(push|unshift|\w*[iI]ndex(Of)?|search)$/;
+// these ignore their receiver
+const STATIC = /^(Object|Reflect|JSON|Math|Number|String|Symbol)\.\w+$/;
 export const generalCall = (a, c, i, name, thisv, args, isNew) => {
   moved(a, name, thisv);
   // classes extending these make their own
   if (!isNew && /^(\w*Array\.(from|of)|Promise\.\w+)$/.test(name) && thisv.o.some(x => x.kind === 'func')) { a.callUnknown([ thisv, ...args ]); return OBJECT; }
   const known = !isNew || name === 'RegExp' || name === 'Array' || ERRORS.includes(name) ? effects(a, c, i, name, thisv, args, isNew) : null;
   if (known) return known;
-  a.callUnknown([ thisv, ...args ]);
+  a.callUnknown(STATIC.test(name) ? args : [ thisv, ...args ]);
   if (/^(Object\.(defineProperty|fromEntries)|Reflect\.(defineProperty|set)|Proxy)$/.test(name)) a.renamed(args.length > 1 && name !== 'Proxy' ? args[1] : STRING, args[2] ?? ANY);
   if (name === 'Reflect.deleteProperty' && args.length > 1) { const k = args[1].sym ? V.symbolName(args[1].sym) : constOf(args[1])?.v; for (const x of args[0].o) a.removes(x, k == null ? null : String(k)); }
   if (/^(Object\.(defineProperty|defineProperties|assign)|Reflect\.(defineProperty|set))$/.test(name) && args.length > 1) {

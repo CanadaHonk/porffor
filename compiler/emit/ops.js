@@ -4,6 +4,7 @@ import { declared, doubles, isInt } from '../library/annotations.js';
 import { known, repOf } from './intrinsics.js';
 import { TYPES } from '../types.js';
 import { C, piece, num32, callValue } from './c.js';
+import { tries } from '../analyze/build.js';
 
 // made here and not by syntax/walk.js: nodes of one place share a layout, and a program's have none
 export const ident = name => ({ type: 'Identifier', name });
@@ -286,6 +287,7 @@ export default B => {
         if (x.av.f & NIL) this.throwNil(x, i);
         return;
       }
+      case 'given': for (const [ o, k ] of i.x.list) this.given(o, k); return;
       case 'constwrite': return this.line(this.throwText('TypeError', `Assignment to constant variable '${i.x.key}'`));
       case 'badprivate': return this.line(this.throwText('TypeError', `Private element ${i.x.key} ${i.x.why}`));
       case 'badassign': return this.line(this.throwText('ReferenceError', 'Invalid left-hand side in assignment'));
@@ -443,23 +445,7 @@ export default B => {
     return `porf_pack(${t})`;
   };
   // outermost first
-  B.triesAt = function (i) {
-    if (!this.tryStacks) {
-      const stacks = this.tryStacks = new Map(), { blocks } = this.c.ssa, work = [ [ blocks[0], [] ] ], seen = new Set();
-      while (work.length) {
-        let [ b, s ] = work.pop();
-        if (seen.has(b)) continue;
-        seen.add(b);
-        for (const x of b.ins) {
-          stacks.set(x, s);
-          if (x.op === 'trypop') s = s.slice(0, s.indexOf(x.x.n));
-        }
-        const last = b.ins.at(-1);
-        b.succs.forEach((t, k) => work.push([ t, last.op === 'trypush' && k === 0 ? [ ...s, last.x.n ] : s ]));
-      }
-    }
-    return this.tryStacks.get(i);
-  };
+  B.triesAt = function (i) { return tries(this.c.ssa).get(i).map(x => x.n); };
   B.suspend = function (i) {
     const done = r => this.assign(i, r), { fn } = this.c;
     switch (i.op) {

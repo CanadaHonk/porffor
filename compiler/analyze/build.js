@@ -1035,6 +1035,7 @@ export default (fn, body, rootScope) => {
         if (completion) write(completion, expr(node.expression)); else expr(node.expression);
         return;
       case 'EmptyStatement': case 'DebuggerStatement': return;
+      case 'Given': rt('given', [], { list: node.list }); return;
       case 'TSTypeAliasDeclaration': case 'TSInterfaceDeclaration': case 'TSDeclareFunction': case 'TSEnumDeclaration': case 'TSModuleDeclaration': return;
       case 'FunctionDeclaration':
         // sloppy functions in blocks are also variables of the function
@@ -1445,7 +1446,25 @@ const finish = blocks => {
     const { a } = x;
     for (let n = 0; n < a.length; n++) if (n === 0 || a.indexOf(a[n]) === n) { const y = a[n]; if (y.uses === NONE) y.uses = [ x ]; else y.uses.push(x); }
   }
-  return { blocks: order, instrs, ops, edges, makes: undefined, scopes: undefined, looped: undefined, checked: undefined, sees: undefined, calls: undefined };
+  return { blocks: order, instrs, ops, edges, makes: undefined, scopes: undefined, looped: undefined, checked: undefined, sees: undefined, calls: undefined, tries: undefined };
+};
+
+// enclosing try blocks per instruction, outermost first
+export const tries = ssa => {
+  if (ssa.tries) return ssa.tries;
+  const stacks = ssa.tries = new Map(), work = [ [ ssa.blocks[0], [] ] ], seen = new Set();
+  while (work.length) {
+    let [ b, s ] = work.pop();
+    if (seen.has(b)) continue;
+    seen.add(b);
+    for (const x of b.ins) {
+      stacks.set(x, s);
+      if (x.op === 'trypop') s = s.slice(0, s.indexOf(x.x));
+    }
+    const last = b.ins.at(-1);
+    b.succs.forEach((t, k) => work.push([ t, last.op === 'trypush' && k === 0 ? [ ...s, last.x ] : s ]));
+  }
+  return stacks;
 };
 
 // which writes a read of a variable kept in memory can see, handlers see any in the try block
