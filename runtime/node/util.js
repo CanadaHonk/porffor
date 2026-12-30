@@ -190,19 +190,31 @@ const reopen = (text, close, open) => {
   return out + text.slice(last);
 };
 
+const hexColor = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+
+const hexToAnsi = hex => {
+  const rgb = parseInt(hex.length === 4 ? hex[1] + hex[1] + hex[2] + hex[2] + hex[3] + hex[3] : hex.slice(1), 16);
+  return `38;2;${rgb >> 16};${(rgb >> 8) & 255};${rgb & 255}`;
+};
+
 export const styleText = (format, text, { validateStream = true, stream = process.stdout } = {}) => {
   const formats = Array.isArray(format) ? format : [ format ];
   for (const key of formats) {
-    if (key !== 'none' && inspect.colors[key] == null) validateOneOf(key, 'format', Object.keys(inspect.colors));
+    if (typeof key === 'string' && key[0] === '#') {
+      if (!hexColor.test(key)) throw errInvalidArgValue('format', key, 'must be a valid hex color (#RGB or #RRGGBB)');
+    } else if (key !== 'none' && inspect.colors[key] == null) validateOneOf(key, 'format', Object.keys(inspect.colors));
   }
   if (validateStream && !shouldColorize(stream)) return text;
-  for (let i = formats.length - 1; i >= 0; i--) {
-    if (formats[i] === 'none') continue;
-    const [ openCode, closeCode ] = inspect.colors[formats[i]];
+  let opens = '', closes = '';
+  for (const key of formats) {
+    if (key === 'none') continue;
+    const [ openCode, closeCode ] = key[0] === '#' ? [ hexToAnsi(key), 39 ] : inspect.colors[key];
     const open = `\x1b[${openCode}m`, close = `\x1b[${closeCode}m`;
-    text = open + reopen(text, close, open) + close;
+    text = reopen(text, close, open);
+    opens += open;
+    closes = close + closes;
   }
-  return text;
+  return opens + text + closes;
 };
 
 const getOwn = (obj, prop) => Object.hasOwn(obj, prop) ? obj[prop] : undefined;
