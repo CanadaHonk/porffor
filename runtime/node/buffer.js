@@ -4,6 +4,10 @@ import { validateInteger, validateNumber, validateString } from './internal/vali
 import { Blob, File } from './internal/blob.js';
 import { DOMException } from './internal/domexception.js';
 
+// programs can replace or remove these
+const toBase64 = Uint8Array.prototype.toBase64, toHex = Uint8Array.prototype.toHex;
+const fromBase64 = Uint8Array.fromBase64, fromHex = Uint8Array.fromHex;
+
 export const kMaxLength = 2 ** 53 - 1;
 export const kStringMaxLength = 2 ** 29 - 24;
 export const constants = Object.defineProperties({}, {
@@ -22,7 +26,7 @@ class FastBuffer extends Uint8Array {}
 const decodeHex = s => {
   const bad = /[^0-9a-fA-F]/.exec(s);
   const n = bad ? bad.index : s.length;
-  return Uint8Array.fromHex(s.slice(0, n - n % 2));
+  return fromHex.call(Uint8Array, s.slice(0, n - n % 2));
 };
 
 // encode: string -> bytes, unit: bytes per code unit when writing (utf16le never splits one)
@@ -62,9 +66,9 @@ const slice = (buf, encoding, start, end) => {
     case 'latin1': return decodeLatin1(buf, start, end);
     case 'ascii': return decodeAscii(buf, start, end);
     case 'utf16le': return decodeUtf16le(buf, start, end - (end - start) % 2);
-    case 'hex': return buf.subarray(start, end).toHex();
-    case 'base64': return buf.subarray(start, end).toBase64();
-    case 'base64url': return buf.subarray(start, end).toBase64({ alphabet: 'base64url', omitPadding: true });
+    case 'hex': return toHex.call(buf.subarray(start, end));
+    case 'base64': return toBase64.call(buf.subarray(start, end));
+    case 'base64url': return toBase64.call(buf.subarray(start, end), { alphabet: 'base64url', omitPadding: true });
   }
 };
 
@@ -619,7 +623,7 @@ for (const name of Object.getOwnPropertyNames(proto)) {
 export const btoa = input => {
   input = `${input}`;
   if (/[^\x00-\xff]/.test(input)) throw new DOMException('Invalid character', 'InvalidCharacterError');
-  return encodeLatin1(input).toBase64();
+  return toBase64.call(encodeLatin1(input));
 };
 
 // forgiving-base64 decode
@@ -629,7 +633,7 @@ export const atob = input => {
   if (s.length % 4 === 1 || /[^A-Za-z0-9+/]/.test(s)) {
     throw new DOMException(/[^A-Za-z0-9+/=]/.test(s) ? 'Invalid character' : 'The string to be decoded is not correctly encoded.', 'InvalidCharacterError');
   }
-  const bytes = Uint8Array.fromBase64(s, { lastChunkHandling: 'loose' });
+  const bytes = fromBase64.call(Uint8Array, s, { lastChunkHandling: 'loose' });
   return decodeLatin1(bytes, 0, bytes.length);
 };
 
