@@ -1605,6 +1605,7 @@ const parseSubscript = (base, startPos, noCalls, maybeAsyncArrow, optionalChaine
     yieldPos = oldYieldPos || yieldPos;
     awaitPos = oldAwaitPos || awaitPos;
     awaitIdentPos = oldAwaitIdentPos || awaitIdentPos;
+    if (exprList.length === 1) exprList[0] = plainString(exprList[0]);
     return { type: 'CallExpression', start: startPos, end: prevEnd, callee: base, arguments: exprList, optional };
   }
 
@@ -1776,7 +1777,7 @@ const parseExprAtom = (refDE, noIn, forNew) => {
 // current token is (
 const parseDynamicImport = (start, phase) => {
   next(); // (
-  const source = parseMaybeAssign(false);
+  const source = plainString(parseMaybeAssign(false));
   let options = null;
   if (eat(T_COMMA) && tokKind !== T_RPAREN) {
     options = parseMaybeAssign(false);
@@ -1925,6 +1926,9 @@ const parseAwait = noIn => {
   const argument = parseMaybeUnary(null, true, false, noIn);
   return { type: 'AwaitExpression', start, end: prevEnd, argument };
 };
+
+// minifiers write module names as templates
+const plainString = x => x.type === 'TemplateLiteral' && x.expressions.length === 0 ? { type: 'Literal', start: x.start, end: x.end, value: x.quasis[0].value.cooked } : x;
 
 const parseExprList = (close, allowTrailingComma, allowEmpty, refDE) => {
   const elts = [];
@@ -4288,6 +4292,7 @@ const tsParseSubscript = (base, startPos, noCalls, optional, optionalChained) =>
     if (tokKind === T_LPAREN && !noCalls) {
       next();
       const exprList = parseExprList(T_RPAREN, true, false);
+      if (exprList.length === 1) exprList[0] = plainString(exprList[0]);
       return { type: 'CallExpression', start: startPos, end: prevEnd, callee: base, arguments: exprList, optional, typeParameters };
     }
     if (tokKind === T_BACKQUOTE) {
