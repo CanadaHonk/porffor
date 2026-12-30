@@ -763,6 +763,12 @@ export class Analysis {
     const f = this.field(c, key);
     if (f.exists) { this.maybeGone(f); this.write(f, UNDEF); } else for (const n of f.readers) this.push(n);
   }
+  // a runtime name can be any of them
+  removes(c, key) {
+    if (!c.realm) return;
+    if (key !== null) return this.gone(c, key);
+    for (const k of c.single?.props.keys() ?? []) if (!c.deleted?.has(k)) this.gone(c, k);
+  }
   maybeGone(f) {
     const { deleted } = f.cls;
     if (!deleted || f.absent || !deleted.has(null) && !deleted.has(f.name)) return;
@@ -1566,7 +1572,7 @@ export class Analysis {
         } else {
           this.escape(objOf(x));
           if (key === this.ITERATOR && x === this.clsOf(this.realm.ArrayPrototype) && !this.noIterator) { this.noIterator = true; for (const n of this.implicit.readers) this.push(n); }
-          if (x.realm && key !== null) this.gone(x, key);
+          this.removes(x, key);
         }
         return BOOLEAN;
       }

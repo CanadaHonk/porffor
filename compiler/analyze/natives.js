@@ -295,6 +295,7 @@ export const generalCall = (a, c, i, name, thisv, args, isNew) => {
   if (known) return known;
   a.callUnknown([ thisv, ...args ]);
   if (/^(Object\.(defineProperty|fromEntries)|Reflect\.(defineProperty|set)|Proxy)$/.test(name)) a.renamed(args.length > 1 && name !== 'Proxy' ? args[1] : STRING, args[2] ?? ANY);
+  if (name === 'Reflect.deleteProperty' && args.length > 1) { const k = args[1].sym ? V.symbolName(args[1].sym) : constOf(args[1])?.v; for (const x of args[0].o) a.removes(x, k == null ? null : String(k)); }
   if (/^(Object\.(defineProperty|defineProperties|assign)|Reflect\.(defineProperty|set))$/.test(name) && args.length > 1) {
     if (args[1].sym) a.defines(V.symbolName(args[1].sym));
     const to = name === 'Reflect.set' && args[3] || args[0], own = to.o.filter(x => x.realm), k = /ies$|assign$/.test(name) ? null : constOf(args[1]);
