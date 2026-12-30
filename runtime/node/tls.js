@@ -1003,7 +1003,12 @@ const caCertificates = (useSystem, useExtra) => {
   Porffor.c`{
   X509_STORE *s = X509_STORE_new();
   porf_tls_load_roots(s, (i32)porf_jv_val(${useSystem}), (i32)porf_jv_val(${useExtra}));
+  // get1 needs openssl 3.3, get0 is deprecated in 4
+#if OPENSSL_VERSION_NUMBER >= 0x30300000L
   STACK_OF(X509_OBJECT) *objects = X509_STORE_get1_objects(s);
+#else
+  STACK_OF(X509_OBJECT) *objects = X509_STORE_get0_objects(s);
+#endif
   BIO *b = BIO_new(BIO_s_mem());
   for (i32 i = 0; i < sk_X509_OBJECT_num(objects); i++) {
     X509 *cert = X509_OBJECT_get0_X509(sk_X509_OBJECT_value(objects, i));
@@ -1013,7 +1018,9 @@ const caCertificates = (useSystem, useExtra) => {
   const long len = BIO_get_mem_data(b, &data);
   ${list} = porf_bstr_of(data, len);
   BIO_free(b);
+#if OPENSSL_VERSION_NUMBER >= 0x30300000L
   sk_X509_OBJECT_pop_free(objects, X509_OBJECT_free);
+#endif
   X509_STORE_free(s);
 }`;
   return list.split(/\n(?=-----BEGIN)/).filter(Boolean).map(pem => pem.trimEnd());

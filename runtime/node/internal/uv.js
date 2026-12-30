@@ -8,6 +8,12 @@ Porffor.link`static libuv`;
 Porffor.c`
 #include <uv.h>
 
+// reusePort needs libuv 1.49
+#if UV_VERSION_HEX < 0x013100
+#define UV_TCP_REUSEPORT 0
+#define UV_UDP_REUSEPORT 0
+#endif
+
 enum { PORF_UV_READ = 1, PORF_UV_CONNECTION, PORF_UV_CONNECT, PORF_UV_WRITE, PORF_UV_SHUTDOWN, PORF_UV_CLOSE, PORF_UV_DNS, PORF_UV_EXIT, PORF_UV_WORK, PORF_UV_RECV, PORF_UV_SEND, PORF_UV_FS_EVENT, PORF_UV_FS_POLL, PORF_UV_SIGNAL };
 
 typedef struct { i32 kind, id; i64 status; char *data; size_t len; } porf_uv_event;
@@ -516,6 +522,7 @@ export const tcpBind = (handle, host, port, flags) => {
   struct sockaddr_storage addr;
   const i32 f = (i32)porf_jv_val(${flags});
   ${err} = porf_uv_sockaddr(${host}, porf_jv_val(${port}), &addr);
+  if (f & 2 && !UV_TCP_REUSEPORT) ${err} = UV_ENOTSUP;
   if (${err} == 0) ${err} = uv_tcp_bind(&PORF_UV_H(${handle})->h.tcp, (struct sockaddr*)&addr, (f & 1 ? UV_TCP_IPV6ONLY : 0) | (f & 2 ? UV_TCP_REUSEPORT : 0));
 }`;
   return err;
@@ -751,6 +758,7 @@ export const udpBind = (handle, host, port, flags) => {
   struct sockaddr_storage addr;
   const i32 f = (i32)porf_jv_val(${flags});
   ${err} = porf_uv_sockaddr(${host}, porf_jv_val(${port}), &addr);
+  if (f & 4 && !UV_UDP_REUSEPORT) ${err} = UV_ENOTSUP;
   if (${err} == 0) ${err} = uv_udp_bind(&PORF_UV_H(${handle})->h.udp, (struct sockaddr*)&addr, (f & 1 ? UV_UDP_IPV6ONLY : 0) | (f & 2 ? UV_UDP_REUSEADDR : 0) | (f & 4 ? UV_UDP_REUSEPORT : 0));
 }`;
   return err;

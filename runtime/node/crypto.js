@@ -400,7 +400,12 @@ const hashUpdate = (ctx, data) => {
 
 const hashCopy = ctx => {
   let out = 0;
-  Porffor.c`${out} = (f64)(u64)EVP_MD_CTX_dup((EVP_MD_CTX*)(u64)porf_jv_val(${ctx}));`;
+  // EVP_MD_CTX_dup needs openssl 3.1
+  Porffor.c`{
+  EVP_MD_CTX *copy = EVP_MD_CTX_new();
+  if (!EVP_MD_CTX_copy_ex(copy, (EVP_MD_CTX*)(u64)porf_jv_val(${ctx}))) { EVP_MD_CTX_free(copy); copy = NULL; }
+  ${out} = (f64)(u64)copy;
+}`;
   return out;
 };
 
