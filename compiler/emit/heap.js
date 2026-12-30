@@ -163,7 +163,8 @@ static inline __attribute__((always_inline)) u32 clampi(double x, u32 n) { retur
 #else
 static NOINLINE u32 alloc_large(u32 size) { return porf_alloc_slow(size, ${TYPES.__porffor_typed}); }
 static inline __attribute__((always_inline)) u32 ALLOC(u32 size) { return size > PORF_GC_MAX_SMALL ? alloc_large(size) : porf_alloc_window(porf_gc_cls_lut[(size + 7u) >> 3], ${TYPES.__porffor_typed}); }
-#define WB(o, off, x) (porf_gc_cards[((u32)(o) + (u32)(off)) >> 9] = 1)
+// a new block's card would only rescan its old neighbours
+#define WB(o, off, x) do { const u32 _o = (u32)(o); if (porf_gc_old_block(_o)) porf_gc_cards[(_o + (u32)(off)) >> 9] = 1; } while (0)
 #endif
 
 struct type { u32 slots; u64 refs, boxes; }; // of slots: from where in typed_slots, how many
