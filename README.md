@@ -26,6 +26,13 @@ Porffor is a 100% AOT compiled JS engine/runtime. There is nothing interpreted o
 - it avoids directly depending on a backend like LLVM or Cranelift
 - is easily modifiable post-compile for diverse environments
 
+<details>
+<summary>Nix</summary>
+
+From a checkout, run Porffor with `nix run . -- app.ts` or enter the development shell with `nix develop`.
+
+</details>
+
 ## Versioning
 Porffor releases use a single increasing release number. Releases are automatically published every git push after CI testing.
 
